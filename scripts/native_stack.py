@@ -480,10 +480,21 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
 
 
 def build_colcon(stack: Stack) -> None:
+    """colcon build from a clean ws/build and ws/install.
+
+    trajopt builds osqp, OsqpEigen, piqp and qpOASES through ExternalProject_Add only when
+    find_package does not find them, and with --merge-install it finds the previous build's
+    copies in ws/install: a changed build of one of them would never replace the old one. The
+    stage runs only when its identity changed, so it starts clean, as `sources` does; ccache
+    keeps the recompile cheap.
+    """
     if not stack.vcpkg_prefix.is_dir():
         raise MissingInputError(f"{stack.vcpkg_prefix}: run the vcpkg stage first")
     if not stack.src.is_dir():
         raise MissingInputError(f"{stack.src}: run the sources stage first")
+    for output in (stack.root / "ws" / "build", stack.install):
+        if output.exists():
+            shutil.rmtree(output)
     args, env = colcon_command(stack)
     meta = {"names": {name: {"cmake-args": list(a)} for name, a in PACKAGE_CMAKE_ARGS.items()}}
     stack.colcon_meta.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")

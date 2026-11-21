@@ -62,8 +62,8 @@ macOS (`DeploymentTargetExceededError`).
 
 A sub-build that has configured once keeps its cached `CMAKE_OSX_DEPLOYMENT_TARGET`, and with
 `--merge-install` trajopt's `find_package` finds the four libraries already in `ws/install` and
-skips the sub-builds. Changing the target therefore needs a fresh `ws/build` and `ws/install`;
-ccache recompiles, since the target is part of every compile command.
+skips the sub-builds. The `colcon` stage therefore starts from a clean `ws/build` and
+`ws/install` whenever it runs (only when its identity changed); ccache keeps the recompile cheap.
 
 ## Plugin search path
 

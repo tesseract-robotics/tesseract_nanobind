@@ -164,3 +164,49 @@ def test_vcpkg_osx_triplets_declare_the_same_deployment_target(triplet):
     """vcpkg reads its target from the triplet overlay, a CMake file; it must agree."""
     text = (native_stack.TRIPLET_OVERLAYS / f"{triplet}.cmake").read_text()
     assert f"set(VCPKG_OSX_DEPLOYMENT_TARGET {native_stack.OSX_DEPLOYMENT_TARGET})" in text
+
+
+def _stale_colcon_tree(stack: "native_stack.Stack") -> list[Path]:
+    """A ws/build and ws/install left by a colcon stage of another identity."""
+    stale = [
+        stack.root / "ws" / "build" / "osqp-build" / "CMakeCache.txt",
+        stack.install / "lib" / "libosqp.dylib",
+    ]
+    for path in stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    native_stack.write_identity(stack.install, {"rosinstall": "previous"})
+    return stale
+
+
+def test_changed_colcon_identity_rebuilds_from_a_clean_build_and_install(tmp_path, monkeypatch):
+    """A colcon stage whose inputs changed does not build on the previous ws/build and ws/install.
+
+    trajopt builds osqp, OsqpEigen, piqp and qpOASES through ExternalProject_Add only when
+    find_package does not find them, and with --merge-install it finds the previous build's
+    copies in ws/install: a changed OSQP build (#455) would never reach the local stack.
+    """
+    stack = _stack(tmp_path, "arm64-osx-dynamic-release", monkeypatch)
+    stale = _stale_colcon_tree(stack)
+    stack.vcpkg_prefix.mkdir(parents=True)
+    stack.src.mkdir(parents=True)
+    seen_at_build: list[bool] = []
+
+    def colcon(args, env=None, cwd=None):
+        seen_at_build.extend(path.exists() for path in stale)
+        stack.install.mkdir(parents=True)
+
+    monkeypatch.setattr(native_stack, "colcon_identity", lambda _stack: {"rosinstall": "current"})
+    monkeypatch.setattr(native_stack, "run", colcon)
+    native_stack.stage("colcon", stack)
+    assert seen_at_build == [False, False]
+    assert native_stack.read_identity(stack.install) == {"rosinstall": "current"}
+
+
+def test_up_to_date_colcon_stage_keeps_its_build_and_install(tmp_path, monkeypatch):
+    stack = _stack(tmp_path, "arm64-osx-dynamic-release", monkeypatch)
+    stale = _stale_colcon_tree(stack)
+    monkeypatch.setattr(native_stack, "colcon_identity", lambda _stack: {"rosinstall": "previous"})
+    monkeypatch.setattr(native_stack, "build_colcon", lambda _stack: pytest.fail("rebuilt"))
+    native_stack.stage("colcon", stack)
+    assert all(path.exists() for path in stale)
