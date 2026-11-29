@@ -15,6 +15,9 @@ and tags the wheel for the native stack's macOS deployment target
 (DeploymentTargetExceededError). The original --env-lib mode remains available for older
 conda-built wheels.
 
+Both modes then refuse a wheel whose bundled images still carry the build lib directory as a
+string (BakedBuildPathError); --allow-baked-build-path downgrades that to a warning.
+
 Usage:
     python scripts/repair_macos_wheel.py dist/<wheel>.whl --lib-dir ws/install/lib --out wheelhouse
 """
@@ -27,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -84,12 +88,37 @@ class UnrepairedWheelError(RuntimeError):
     """The repaired wheel still reaches outside itself."""
 
 
+class BakedBuildPathError(RuntimeError):
+    """A bundled image carries the build's lib directory as an absolute path string."""
+
+
 class DeploymentTargetExceededError(RuntimeError):
     """A bundled image needs a newer macOS than the declared deployment target."""
 
 
 class UninstallableTagError(RuntimeError):
     """The deployment target makes a macOS wheel tag pip matches on no Mac."""
+
+
+class BakedBuildPathWarning(UserWarning):
+    """BakedBuildPathError, downgraded by --allow-baked-build-path."""
+
+
+# What the baked path does and how to stop it; shared by the error and the opt-out warning.
+_BAKED_PATH_CONSEQUENCE = (
+    "The tesseract CMake projects bake ${CMAKE_INSTALL_PREFIX}/lib in as the default plugin "
+    "search path. On the build host that directory exists, so every plugin factory loads a "
+    "second copy of the whole C++ stack from it, beside the bundled one."
+)
+_BAKED_PATH_FIX = (
+    "Fix, in two steps. (1) tesseract_planning/task_composer, tesseract/kinematics, "
+    "tesseract/collision and tesseract/visualization each set their plugin path "
+    "unconditionally in CMakeLists.txt, which shadows a -D cache value: guard each set() "
+    "(e.g. if(NOT DEFINED ...)) so a value passed on the command line wins for "
+    "TESSERACT_TASK_COMPOSER_PLUGIN_PATH, TESSERACT_KINEMATICS_PLUGIN_PATH, "
+    "TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH and TESSERACT_VISUALIZATION_PLUGIN_PATH. "
+    "(2) The wheel's C++ build then passes all four with a value naming no build directory."
+)
 
 
 @dataclass(frozen=True)
@@ -303,6 +332,71 @@ def verify(root: Path) -> None:
         raise UnrepairedWheelError("\n".join(problems))
 
 
+def build_lib_needles(lib_dirs: tuple[Path, ...]) -> tuple[bytes, ...]:
+    """The byte strings a build lib directory can appear as inside an image.
+
+    Args:
+        lib_dirs: The build's lib directories, as given on the command line.
+
+    Returns:
+        Each directory's absolute path and, where it differs, its realpath, without repeats.
+    """
+    forms = (form for d in lib_dirs for form in (d.absolute(), d.resolve()))
+    return tuple(dict.fromkeys(str(form).encode() for form in forms))
+
+
+def baked_paths_in(image: Path, needles: tuple[bytes, ...]) -> tuple[str, ...]:
+    """The build lib paths found verbatim anywhere in `image`'s bytes.
+
+    Args:
+        image: A bundled dylib or extension module.
+        needles: From `build_lib_needles`.
+
+    Returns:
+        Every needle present in the file, decoded; empty for a clean image.
+    """
+    data = image.read_bytes()
+    return tuple(needle.decode() for needle in needles if needle in data)
+
+
+def check_baked_build_paths(root: Path, lib_dirs: tuple[Path, ...], *, allow: bool) -> None:
+    """Refuse a wheel whose bundled images still name the build lib directory.
+
+    `verify` checks load commands only; this checks the bytes, which also covers the plugin
+    search path the C++ compiles in as a string constant. Run it after the load commands are
+    rewritten: the repair deletes every build rpath, so a hit is never an LC_RPATH.
+
+    Args:
+        root: The unpacked wheel.
+        lib_dirs: The build's lib directories, as given on the command line.
+        allow: Warn instead of raising (--allow-baked-build-path).
+
+    Raises:
+        BakedBuildPathError: Some image carries a build lib path and `allow` is false.
+    """
+    needles = build_lib_needles(lib_dirs)
+    hits = [(image, baked_paths_in(image, needles)) for image in _images(root)]
+    lines = [
+        f"{image.relative_to(root).as_posix()}: {', '.join(paths)}"
+        for image, paths in hits
+        if paths
+    ]
+    if not lines:
+        return
+    found = "\n".join(lines)
+    if not allow:
+        raise BakedBuildPathError(
+            f"{len(lines)} bundled image(s) carry the build lib directory:\n{found}\n"
+            f"{_BAKED_PATH_CONSEQUENCE}\n{_BAKED_PATH_FIX}"
+        )
+    warnings.warn(
+        f"--allow-baked-build-path: shipping {len(lines)} image(s) that carry the build lib "
+        f"directory:\n{found}\n{_BAKED_PATH_CONSEQUENCE}",
+        BakedBuildPathWarning,
+        stacklevel=2,
+    )
+
+
 def patch_plugin_path(source: str) -> str:
     """Replace the hardcoded plugin directory with the placeholder `__init__.py` resolves."""
     return source.replace("/usr/local/lib", '"@PLUGIN_PATH@"')
@@ -363,16 +457,27 @@ def pack(root: Path, wheel: Path) -> None:
             archive.write(path, path.relative_to(root).as_posix())
 
 
-def repair(wheel: Path, env_lib: Path, out: Path) -> Path:
-    """Repair `wheel` into `out` and return the new wheel's path."""
+def repair(wheel: Path, env_lib: Path, out: Path, *, allow_baked_build_path: bool = False) -> Path:
+    """Repair `wheel` into `out` and return the new wheel's path.
+
+    Args:
+        wheel: The wheel `pip wheel` built.
+        env_lib: The build env's lib directory, as given.
+        out: Where the repaired wheel goes.
+        allow_baked_build_path: Warn instead of raising BakedBuildPathError.
+
+    Returns:
+        The repaired wheel's path.
+    """
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         root = Path(scratch)
         with zipfile.ZipFile(wheel) as archive:
             archive.extractall(root)
-        bundle_closure(root, env_lib)
+        bundle_closure(root, env_lib.resolve())
         patch_yaml(root)
         verify(root)
+        check_baked_build_paths(root, (env_lib,), allow=allow_baked_build_path)
         write_record(root)
         repaired = out / wheel.name
         pack(root, repaired)
@@ -557,14 +662,16 @@ def repair_anchored(
     lib_dirs: tuple[Path, ...],
     out: Path,
     *,
+    allow_baked_build_path: bool = False,
     deployment_target: OsVersion = DEPLOYMENT_TARGET,
 ) -> Path:
     """Repair an anchored vcpkg wheel without changing its packaged YAML.
 
     Args:
         wheel: The wheel `pip wheel` built.
-        lib_dirs: The library directories the closure may come from.
+        lib_dirs: The build's lib directories, as given.
         out: Where the repaired wheel goes.
+        allow_baked_build_path: Warn instead of raising BakedBuildPathError.
         deployment_target: The macOS the wheel is tagged for; no bundled image may need newer.
 
     Returns:
@@ -574,6 +681,7 @@ def repair_anchored(
         DeploymentTargetExceededError: A bundled image needs a newer macOS.
     """
     out.mkdir(parents=True, exist_ok=True)
+    given = lib_dirs
     lib_dirs = tuple(directory.resolve(strict=True) for directory in lib_dirs)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         root = Path(scratch).resolve()
@@ -582,6 +690,7 @@ def repair_anchored(
         minimum_os = bundle_anchored_closure(root, lib_dirs)
         check_deployment_target(minimum_os, deployment_target)
         verify(root)
+        check_baked_build_paths(root, given, allow=allow_baked_build_path)
         name = retag_macos(root, wheel.name, deployment_target)
         # RECORD checksums are mandated by the wheel format, not an application identity.
         write_record(root)
@@ -598,11 +707,23 @@ def main() -> int:
     sources.add_argument("--env-lib", type=Path)
     sources.add_argument("--lib-dir", type=Path, action="append")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--allow-baked-build-path",
+        action="store_true",
+        help=(
+            "Ship a wheel whose bundled libraries still carry the build lib directory as a "
+            "string, with a warning listing them, instead of failing. Exists only until the "
+            "C++ build stops baking that path in as the plugin search path."
+        ),
+    )
     args = parser.parse_args()
+    allow = args.allow_baked_build_path
     if args.lib_dir:
-        print(repair_anchored(args.wheel, tuple(args.lib_dir), args.out))
+        print(
+            repair_anchored(args.wheel, tuple(args.lib_dir), args.out, allow_baked_build_path=allow)
+        )
     else:
-        print(repair(args.wheel, args.env_lib.resolve(), args.out))
+        print(repair(args.wheel, args.env_lib, args.out, allow_baked_build_path=allow))
     return 0
 
 
