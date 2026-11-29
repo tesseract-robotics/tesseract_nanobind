@@ -207,7 +207,8 @@ def create_ompl_planner_configurators(
 
     Every `OMPLPlannerType` name is accepted: SBL, EST, LBKPIECE1, BKPIECE1,
     KPIECE1, BiTRRT, RRT, RRTConnect, RRTstar, TRRT, PRM, PRMstar,
-    LazyPRMstar, SPARS. Each maps to its `<name>Configurator` class.
+    LazyPRMstar, SPARS, BITstar, AITstar, EITstar. Each maps to its
+    `<name>Configurator` class.
 
     Args:
         planners: Planner type names (default: ["RRTConnect"]).

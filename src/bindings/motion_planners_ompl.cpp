@@ -14,9 +14,11 @@
 #include <tesseract/common/profile_dictionary.h>
 
 // tesseract_motion_planners OMPL
+#include <tesseract/motion_planners/ompl/clearance_errors.h>
 #include <tesseract/motion_planners/ompl/ompl_motion_planner.h>
 #include <tesseract/motion_planners/ompl/ompl_planner_configurator.h>
 #include <tesseract/motion_planners/ompl/ompl_solver_config.h>
+#include <tesseract/motion_planners/ompl/planner_validator_compatibility.h>
 #include <tesseract/motion_planners/ompl/profile/ompl_real_vector_move_profile.h>
 
 // tesseract_collision for CollisionCheckConfig
@@ -186,7 +188,7 @@ public:
 
 }  // namespace
 
-NB_MODULE(motion_planners_ompl, m) {
+NB_MODULE(_motion_planners_ompl, m) {
     m.doc() = "tesseract_motion_planners_ompl Python bindings";
 
     // Import Profile type from tesseract_command_language for cross-module inheritance
@@ -206,6 +208,9 @@ NB_MODULE(motion_planners_ompl, m) {
     nb::exception<ObjectiveReturnTypeError>(m, "OMPLObjectiveReturnTypeError", PyExc_TypeError);
     nb::exception<StateCostReturnTypeError>(m, "OMPLStateCostError", PyExc_TypeError);
     nb::exception<StateSpaceTypeError>(m, "OMPLStateSpaceTypeError", PyExc_TypeError);
+    nb::exception<tp::PlannerValidatorIncompatibleError>(m, "PlannerValidatorIncompatibleError", PyExc_RuntimeError);
+    nb::exception<tp::ClearanceDistanceOutOfRangeError>(m, "ClearanceDistanceOutOfRangeError", PyExc_ValueError);
+    nb::exception<tp::ClearanceCollisionTypeError>(m, "ClearanceCollisionTypeError", PyExc_ValueError);
     register_python_error_translator();  // createOptimizationObjective and stateCost trampolines
 
     // ========== ompl::base optimization objectives (#362) ==========
@@ -221,8 +226,10 @@ NB_MODULE(motion_planners_ompl, m) {
         .def("__repr__", [](const ob::Cost& c) { return "Cost(" + std::to_string(c.value()) + ")"; });
 
     nb::class_<ob::OptimizationObjective>(m, "OptimizationObjective",
-        "Base of the OMPL optimization objectives. The planner's optimize loop ends when "
-        "isSatisfied(cost of the best path) is true, or at planning_time.")
+        "Base of the OMPL optimization objectives. The planner's optimize loop ends once the "
+        "best exact solution meets one of: isSatisfied(its cost); OMPLSolverConfig.cost_threshold; "
+        "OMPLSolverConfig.cost_convergence; OMPLSolverConfig.max_solutions; or at "
+        "OMPLSolverConfig.planning_time. OMPLTerminationReason names the criterion met.")
         .def("isSatisfied", &ob::OptimizationObjective::isSatisfied, "cost"_a,
             "True if cost is better than the cost threshold")
         .def("getCostThreshold", &ob::OptimizationObjective::getCostThreshold)
@@ -234,9 +241,13 @@ NB_MODULE(motion_planners_ompl, m) {
         .def(nb::init<const ob::SpaceInformationPtr&>(), "si"_a);
 
     nb::class_<ob::MaximizeMinClearanceObjective, ob::OptimizationObjective>(m, "MaximizeMinClearanceObjective",
-        "Maximise the smallest clearance the state validity checker reports along the path. "
-        "tesseract's OMPL state validators do not report clearance (OMPL's default, 0, for every "
-        "state), so on this stack the term is constant.")
+        "Stand-alone, a max-min: a path's cost is the smallest clearance the state validity "
+        "checker reports along it, and a larger cost is better. Inside a "
+        "MultiOptimizationObjective it isn't one: each motion contributes that motion's minimum, "
+        "and the Multi sums them over the path. With RRTConnect the term decides when the "
+        "optimize loop stops, never which path returns. Needs clearance_distance > 0 on the "
+        "profile: at 0 every state reports 0. The constructor's cost threshold, +inf, is never "
+        "satisfied; set one with setCostThreshold.")
         .def(nb::init<const ob::SpaceInformationPtr&>(), "si"_a);
 
     nb::class_<ob::MechanicalWorkOptimizationObjective, ob::OptimizationObjective>(
@@ -260,6 +271,58 @@ NB_MODULE(motion_planners_ompl, m) {
         .def("getObjectiveWeight", &ob::MultiOptimizationObjective::getObjectiveWeight, "index"_a)
         .def("setObjectiveWeight", &ob::MultiOptimizationObjective::setObjectiveWeight, "index"_a, "weight"_a);
 
+    // ========== Termination reasons (#362) ==========
+    nb::enum_<tp::OMPLTerminationReason>(m, "OMPLTerminationReason",
+        "Which criterion the solution returned for a planned segment satisfies; its token is the "
+        "member's name. With optimize, the strongest that holds for the returned exact solution, "
+        "in the order OBJECTIVE_SATISFIED, COST_THRESHOLD, COST_CONVERGED, MAX_SOLUTIONS, whether "
+        "or not the solve ran to planning_time; TIME_LIMIT when none holds. Only an exact "
+        "solution meets a criterion. FIRST_SOLUTION without optimize; NO_OBJECTIVE when the "
+        "problem has no objective. Whether the deadline was reached is a separate fact: each "
+        "entry of the response message is '<TOKEN> deadline_reached=<true|false>'.")
+        .value("FIRST_SOLUTION", tp::OMPLTerminationReason::FIRST_SOLUTION)
+        .value("NO_OBJECTIVE", tp::OMPLTerminationReason::NO_OBJECTIVE)
+        .value("OBJECTIVE_SATISFIED", tp::OMPLTerminationReason::OBJECTIVE_SATISFIED)
+        .value("COST_THRESHOLD", tp::OMPLTerminationReason::COST_THRESHOLD)
+        .value("COST_CONVERGED", tp::OMPLTerminationReason::COST_CONVERGED)
+        .value("MAX_SOLUTIONS", tp::OMPLTerminationReason::MAX_SOLUTIONS)
+        .value("TIME_LIMIT", tp::OMPLTerminationReason::TIME_LIMIT);
+
+    m.def("toString", static_cast<std::string (*)(tp::OMPLTerminationReason)>(&tp::toString), "reason"_a,
+        "The token of a termination reason: its member name");
+    m.def("terminationReasonFromString", &tp::terminationReasonFromString, "token"_a,
+        "The termination reason a token names. Raises ValueError if it names none.");
+
+    // ========== OMPLCostConvergence ==========
+    // An immutable value in Python: def_ro fields, set through the constructor only. A writable
+    // field needs a getter on the optional, and a def_rw getter would be a view into the config
+    // (read after destroy once the option is reset), a by-value one a silently lost edit.
+    // The struct has no constructor: a lambda init, whose keyword defaults read the struct's own.
+    nb::class_<tp::OMPLCostConvergence> cost_convergence(m, "OMPLCostConvergence",
+        "End the optimize loop once the moving average of the best path cost stops changing. "
+        "Fed every exact solution a planner reports through OMPL's intermediate-solution "
+        "callback (RRTstar, BITstar, AITstar, EITstar), and the solve ends as soon as it "
+        "converges; a planner that reports nothing is fed its best exact cost once per solve. "
+        "Checked at solve, not at assignment. "
+        "With r the new cost over the moving average so far, a positive average fires on a full "
+        "window exactly when 1 - window x epsilon < r < 1 + window x epsilon: the default's "
+        "window x epsilon = 1 lets it fire at the tenth solve, without a stall, and a smaller "
+        "epsilon is what discriminates. A non-positive average never fires, so an objective with "
+        "non-positive costs doesn't converge this way. "
+        "Fields are read-only: construct a new OMPLCostConvergence and assign it.");
+    cost_convergence
+        .def("__init__", [](tp::OMPLCostConvergence* self, std::size_t solutions_window, double epsilon) {
+            new (self) tp::OMPLCostConvergence{ solutions_window, epsilon };
+        }, "solutions_window"_a = tp::OMPLCostConvergence{}.solutions_window,
+           "epsilon"_a = tp::OMPLCostConvergence{}.epsilon)
+        .def_ro("solutions_window", &tp::OMPLCostConvergence::solutions_window,
+            "Solutions the moving average spans, and the minimum before convergence can be "
+            "declared. Must be at least 1.")
+        .def_ro("epsilon", &tp::OMPLCostConvergence::epsilon,
+            "Relative change of the moving average below which the cost has converged "
+            "(dimensionless). Must be positive and finite.");
+    bind_value_equality(cost_convergence);
+
     // ========== OMPLSolverConfig ==========
     nb::class_<tp::OMPLSolverConfig> solver_config(m, "OMPLSolverConfig");
     solver_config
@@ -267,7 +330,10 @@ NB_MODULE(motion_planners_ompl, m) {
         .def_rw("planning_time", &tp::OMPLSolverConfig::planning_time,
             "Max planning time allowed in seconds (default: 5.0)")
         .def_rw("max_solutions", &tp::OMPLSolverConfig::max_solutions,
-            "Max number of solutions to find before exiting (default: 10)")
+            "With optimize, the loop stops between solves once the problem holds this many "
+            "solutions, an exact one among them, after a solve that returned before "
+            "planning_time, and reports MAX_SOLUTIONS (default: 10). A solve that ran to the "
+            "deadline never reports it, whatever the count.")
         .def_rw("simplify", &tp::OMPLSolverConfig::simplify,
             "Simplify trajectory (default: false). Ignores n_output_states if true.")
         .def_rw("simplify_time", &tp::OMPLSolverConfig::simplify_time,
@@ -275,14 +341,32 @@ NB_MODULE(motion_planners_ompl, m) {
             "<= 0 runs simplification to completion (unbounded); > 0 time-bounds it.")
         .def_rw("optimize", &tp::OMPLSolverConfig::optimize,
             "Use all planning time to optimize trajectory (default: true)")
+        .def_rw("cost_threshold", &tp::OMPLSolverConfig::cost_threshold,
+            "End the solve once the best exact solution's cost is at least as good as this value "
+            "(objective cost units), reporting COST_THRESHOLD whether or not the solve ran to "
+            "planning_time (default: None). Requires optimize "
+            "and must be finite; both are checked at solve.")
+        // By value, both ways: no Python object views the config's optional.
+        .def_prop_rw("cost_convergence",
+            [](const tp::OMPLSolverConfig& self) { return self.cost_convergence; },
+            [](tp::OMPLSolverConfig& self, const std::optional<tp::OMPLCostConvergence>& value) {
+                self.cost_convergence = value;
+            },
+            "End the optimize loop once the best path cost converges, reporting COST_CONVERGED "
+            "whether convergence cut the solve short or the deadline ended it (default: None). "
+            "Requires optimize; checked at solve. The getter returns a value "
+            "and the fields are read-only, so cfg.cost_convergence.epsilon = x raises "
+            "AttributeError, set or unset: construct a new OMPLCostConvergence and assign it, "
+            "or assign None.")
         .def("addPlanner", [](tp::OMPLSolverConfig& self, std::shared_ptr<tp::OMPLPlannerConfigurator> planner) {
             self.planners.push_back(planner);
         }, "planner"_a, "Add a planner configurator (each runs in parallel)")
         .def("clearPlanners", [](tp::OMPLSolverConfig& self) {
             self.planners.clear();
         }, "Clear all planners");
-    // Compares planning_time, max_solutions, simplify, optimize and the planner *count*
-    // (upstream ompl_solver_config.cpp), not the configurators themselves.
+    // Compares planning_time, max_solutions, simplify, simplify_time, optimize, the planner
+    // *count*, cost_threshold and cost_convergence (upstream ompl_solver_config.cpp), not the
+    // configurators themselves.
     bind_value_equality(solver_config);
 
     // ========== OMPLPlannerType enum ==========
@@ -300,7 +384,10 @@ NB_MODULE(motion_planners_ompl, m) {
         .value("PRM", tp::OMPLPlannerType::PRM)
         .value("PRMstar", tp::OMPLPlannerType::PRMstar)
         .value("LazyPRMstar", tp::OMPLPlannerType::LazyPRMstar)
-        .value("SPARS", tp::OMPLPlannerType::SPARS);
+        .value("SPARS", tp::OMPLPlannerType::SPARS)
+        .value("BITstar", tp::OMPLPlannerType::BITstar)
+        .value("AITstar", tp::OMPLPlannerType::AITstar)
+        .value("EITstar", tp::OMPLPlannerType::EITstar);
 
     // ========== OMPLPlannerConfigurator (base) ==========
     // create(ompl::base::SpaceInformationPtr) stays unbound: it takes and returns OMPL types.
@@ -388,6 +475,41 @@ NB_MODULE(motion_planners_ompl, m) {
         .def_rw("sparse_delta_fraction", &tp::SPARSConfigurator::sparse_delta_fraction)
         .def_rw("stretch_factor", &tp::SPARSConfigurator::stretch_factor);
 
+    nb::class_<tp::BITstarConfigurator, tp::OMPLPlannerConfigurator>(m, "BITstarConfigurator")
+        .def(nb::init<>())
+        .def_rw("rewire_factor", &tp::BITstarConfigurator::rewire_factor)
+        .def_rw("average_num_of_allowed_failed_attempts_when_sampling",
+            &tp::BITstarConfigurator::average_num_of_allowed_failed_attempts_when_sampling)
+        .def_rw("samples_per_batch", &tp::BITstarConfigurator::samples_per_batch)
+        .def_rw("use_k_nearest", &tp::BITstarConfigurator::use_k_nearest)
+        .def_rw("pruning", &tp::BITstarConfigurator::pruning)
+        .def_rw("prune_threshold_fraction", &tp::BITstarConfigurator::prune_threshold_fraction)
+        .def_rw("just_in_time_sampling", &tp::BITstarConfigurator::just_in_time_sampling)
+        .def_rw("drop_samples_on_prune", &tp::BITstarConfigurator::drop_samples_on_prune)
+        .def_rw("stop_on_soln_improvement", &tp::BITstarConfigurator::stop_on_soln_improvement)
+        .def_rw("consider_approximate_solutions", &tp::BITstarConfigurator::consider_approximate_solutions);
+
+    nb::class_<tp::AITstarConfigurator, tp::OMPLPlannerConfigurator>(m, "AITstarConfigurator")
+        .def(nb::init<>())
+        .def_rw("batch_size", &tp::AITstarConfigurator::batch_size)
+        .def_rw("rewire_factor", &tp::AITstarConfigurator::rewire_factor)
+        .def_rw("track_approximate_solutions", &tp::AITstarConfigurator::track_approximate_solutions)
+        .def_rw("enable_pruning", &tp::AITstarConfigurator::enable_pruning)
+        .def_rw("use_k_nearest", &tp::AITstarConfigurator::use_k_nearest)
+        .def_rw("max_number_of_goals", &tp::AITstarConfigurator::max_number_of_goals);
+
+    nb::class_<tp::EITstarConfigurator, tp::OMPLPlannerConfigurator>(m, "EITstarConfigurator")
+        .def(nb::init<>())
+        .def_rw("batch_size", &tp::EITstarConfigurator::batch_size)
+        .def_rw("initial_number_of_sparse_collision_checks",
+            &tp::EITstarConfigurator::initial_number_of_sparse_collision_checks)
+        .def_rw("radius_factor", &tp::EITstarConfigurator::radius_factor)
+        .def_rw("suboptimality_factor", &tp::EITstarConfigurator::suboptimality_factor)
+        .def_rw("enable_pruning", &tp::EITstarConfigurator::enable_pruning)
+        .def_rw("track_approximate_solutions", &tp::EITstarConfigurator::track_approximate_solutions)
+        .def_rw("use_k_nearest", &tp::EITstarConfigurator::use_k_nearest)
+        .def_rw("max_number_of_goals", &tp::EITstarConfigurator::max_number_of_goals);
+
     // Bound after the configurators so the stub names them; the element type is
     // shared_ptr<const OMPLPlannerConfigurator>, cast to the bound derived class.
     solver_config.def_rw("planners", &tp::OMPLSolverConfig::planners,
@@ -416,7 +538,13 @@ NB_MODULE(motion_planners_ompl, m) {
         .def_rw("contact_manager_config", &tp::OMPLRealVectorMoveProfile::contact_manager_config,
             "The contact manager configuration (collision margins)")
         .def_rw("collision_check_config", &tp::OMPLRealVectorMoveProfile::collision_check_config,
-            "The collision check configuration");
+            "The collision check configuration")
+        .def_rw("clearance_distance", &tp::OMPLRealVectorMoveProfile::clearance_distance,
+            "Reporting distance (m) of the state collision validator's clearance(); 0 (default) "
+            "means not computed. Checked at solve: a value that is negative or not finite raises "
+            "ClearanceDistanceOutOfRangeError, and a value > 0 with a collision_check_config.type "
+            "other than DISCRETE or LVS_DISCRETE raises ClearanceCollisionTypeError. Both derive "
+            "from ValueError.");
     bind_value_equality(real_vector_move_profile);
     bind_from_yaml(real_vector_move_profile,
         "Nested sub-configs are replaced, not merged: a key naming one rebuilds it from that "

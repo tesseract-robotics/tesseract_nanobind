@@ -90,6 +90,7 @@ class TestPlannerRequest:
         assert request is not None
 
 
+@pytest.mark.ompl
 class TestOMPLSolverConfig:
     """Test OMPLSolverConfig bindings."""
 
@@ -136,6 +137,7 @@ class TestOMPLSolverConfig:
         assert len(config.planners) == 0
 
 
+@pytest.mark.ompl
 class TestOMPLMotionPlanner:
     """Test OMPL motion planner."""
 
@@ -148,6 +150,7 @@ class TestOMPLMotionPlanner:
         assert profile is not None
 
 
+@pytest.mark.ompl
 class TestOMPLPlanning:
     """Integration test for OMPL motion planning with ABB robot."""
 
@@ -225,6 +228,7 @@ class TestOMPLPlanning:
 class TestSimplePlanner:
     """Test simple motion planner utilities."""
 
+    @pytest.mark.ompl
     def test_generate_interpolated_program(self, abb_irb2400_environment):
         """Test generateInterpolatedProgram function."""
         t_env = abb_irb2400_environment

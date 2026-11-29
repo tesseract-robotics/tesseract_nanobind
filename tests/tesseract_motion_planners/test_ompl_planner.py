@@ -46,6 +46,8 @@ from tesseract_robotics.planning.profiles import (
 from ..planning_validity import assert_trajectory_valid
 from .planned_result import planning_result
 
+pytestmark = pytest.mark.ompl
+
 OMPL_DEFAULT_NAMESPACE = "OMPLMotionPlannerTask"
 
 # Every OMPLPlannerConfigurator subclass with its public fields
@@ -112,6 +114,48 @@ CONFIGURATORS = [
         "SPARSConfigurator",
         OMPLPlannerType.SPARS,
         ["max_failures", "dense_delta_fraction", "sparse_delta_fraction", "stretch_factor"],
+    ),
+    (
+        "BITstarConfigurator",
+        OMPLPlannerType.BITstar,
+        [
+            "rewire_factor",
+            "average_num_of_allowed_failed_attempts_when_sampling",
+            "samples_per_batch",
+            "use_k_nearest",
+            "pruning",
+            "prune_threshold_fraction",
+            "just_in_time_sampling",
+            "drop_samples_on_prune",
+            "stop_on_soln_improvement",
+            "consider_approximate_solutions",
+        ],
+    ),
+    (
+        "AITstarConfigurator",
+        OMPLPlannerType.AITstar,
+        [
+            "batch_size",
+            "rewire_factor",
+            "track_approximate_solutions",
+            "enable_pruning",
+            "use_k_nearest",
+            "max_number_of_goals",
+        ],
+    ),
+    (
+        "EITstarConfigurator",
+        OMPLPlannerType.EITstar,
+        [
+            "batch_size",
+            "initial_number_of_sparse_collision_checks",
+            "radius_factor",
+            "suboptimality_factor",
+            "enable_pruning",
+            "track_approximate_solutions",
+            "use_k_nearest",
+            "max_number_of_goals",
+        ],
     ),
 ]
 
@@ -214,7 +258,7 @@ class TestOMPLSeedDeterminism:
 
 
 class TestPlannerConfigurators:
-    """#301: all 14 OMPLPlannerType values have a bound configurator."""
+    """#301: all 17 OMPLPlannerType values have a bound configurator."""
 
     def test_every_planner_type_has_a_configurator(self):
         assert {t for _, t, _ in CONFIGURATORS} == set(OMPLPlannerType.__members__.values())

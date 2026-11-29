@@ -17,6 +17,15 @@ class OMPLStateCostError(TypeError):
 class OMPLStateSpaceTypeError(TypeError):
     pass
 
+class PlannerValidatorIncompatibleError(RuntimeError):
+    pass
+
+class ClearanceDistanceOutOfRangeError(ValueError):
+    pass
+
+class ClearanceCollisionTypeError(ValueError):
+    pass
+
 class SpaceInformation:
     """
     The planning problem's OMPL space information (opaque). The objectives are built on it.
@@ -35,7 +44,7 @@ class Cost:
 
 class OptimizationObjective:
     """
-    Base of the OMPL optimization objectives. The planner's optimize loop ends when isSatisfied(cost of the best path) is true, or at planning_time.
+    Base of the OMPL optimization objectives. The planner's optimize loop ends once the best exact solution meets one of: isSatisfied(its cost); OMPLSolverConfig.cost_threshold; OMPLSolverConfig.cost_convergence; OMPLSolverConfig.max_solutions; or at OMPLSolverConfig.planning_time. OMPLTerminationReason names the criterion met.
     """
 
     def isSatisfied(self, cost: Cost) -> bool:
@@ -54,7 +63,7 @@ class PathLengthOptimizationObjective(OptimizationObjective):
 
 class MaximizeMinClearanceObjective(OptimizationObjective):
     """
-    Maximise the smallest clearance the state validity checker reports along the path. tesseract's OMPL state validators do not report clearance (OMPL's default, 0, for every state), so on this stack the term is constant.
+    Stand-alone, a max-min: a path's cost is the smallest clearance the state validity checker reports along it, and a larger cost is better. Inside a MultiOptimizationObjective it isn't one: each motion contributes that motion's minimum, and the Multi sums them over the path. With RRTConnect the term decides when the optimize loop stops, never which path returns. Needs clearance_distance > 0 on the profile: at 0 every state reports 0. The constructor's cost threshold, +inf, is never satisfied; set one with setCostThreshold.
     """
 
     def __init__(self, si: SpaceInformation) -> None: ...
@@ -86,6 +95,58 @@ class MultiOptimizationObjective(OptimizationObjective):
 
     def setObjectiveWeight(self, index: int, weight: float) -> None: ...
 
+class OMPLTerminationReason(enum.Enum):
+    """
+    Which criterion the solution returned for a planned segment satisfies; its token is the member's name. With optimize, the strongest that holds for the returned exact solution, in the order OBJECTIVE_SATISFIED, COST_THRESHOLD, COST_CONVERGED, MAX_SOLUTIONS, whether or not the solve ran to planning_time; TIME_LIMIT when none holds. Only an exact solution meets a criterion. FIRST_SOLUTION without optimize; NO_OBJECTIVE when the problem has no objective. Whether the deadline was reached is a separate fact: each entry of the response message is '<TOKEN> deadline_reached=<true|false>'.
+    """
+
+    FIRST_SOLUTION = 0
+
+    NO_OBJECTIVE = 1
+
+    OBJECTIVE_SATISFIED = 2
+
+    COST_THRESHOLD = 3
+
+    COST_CONVERGED = 4
+
+    MAX_SOLUTIONS = 5
+
+    TIME_LIMIT = 6
+
+def toString(reason: OMPLTerminationReason) -> str:
+    """The token of a termination reason: its member name"""
+
+def terminationReasonFromString(token: str) -> OMPLTerminationReason:
+    """
+    The termination reason a token names. Raises ValueError if it names none.
+    """
+
+class OMPLCostConvergence:
+    """
+    End the optimize loop once the moving average of the best path cost stops changing. Fed every exact solution a planner reports through OMPL's intermediate-solution callback (RRTstar, BITstar, AITstar, EITstar), and the solve ends as soon as it converges; a planner that reports nothing is fed its best exact cost once per solve. Checked at solve, not at assignment. With r the new cost over the moving average so far, a positive average fires on a full window exactly when 1 - window x epsilon < r < 1 + window x epsilon: the default's window x epsilon = 1 lets it fire at the tenth solve, without a stall, and a smaller epsilon is what discriminates. A non-positive average never fires, so an objective with non-positive costs doesn't converge this way. Fields are read-only: construct a new OMPLCostConvergence and assign it.
+    """
+
+    def __init__(self, solutions_window: int = 10, epsilon: float = 0.1) -> None: ...
+
+    @property
+    def solutions_window(self) -> int:
+        """
+        Solutions the moving average spans, and the minimum before convergence can be declared. Must be at least 1.
+        """
+
+    @property
+    def epsilon(self) -> float:
+        """
+        Relative change of the moving average below which the cost has converged (dimensionless). Must be positive and finite.
+        """
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __ne__(self, other: object, /) -> bool: ...
+
+    __hash__: None = None
+
 class OMPLSolverConfig:
     def __init__(self) -> None: ...
 
@@ -98,7 +159,9 @@ class OMPLSolverConfig:
 
     @property
     def max_solutions(self) -> int:
-        """Max number of solutions to find before exiting (default: 10)"""
+        """
+        With optimize, the loop stops between solves once the problem holds this many solutions, an exact one among them, after a solve that returned before planning_time, and reports MAX_SOLUTIONS (default: 10). A solve that ran to the deadline never reports it, whatever the count.
+        """
 
     @max_solutions.setter
     def max_solutions(self, arg: int, /) -> None: ...
@@ -125,6 +188,24 @@ class OMPLSolverConfig:
 
     @optimize.setter
     def optimize(self, arg: bool, /) -> None: ...
+
+    @property
+    def cost_threshold(self) -> float | None:
+        """
+        End the solve once the best exact solution's cost is at least as good as this value (objective cost units), reporting COST_THRESHOLD whether or not the solve ran to planning_time (default: None). Requires optimize and must be finite; both are checked at solve.
+        """
+
+    @cost_threshold.setter
+    def cost_threshold(self, arg: float | None) -> None: ...
+
+    @property
+    def cost_convergence(self) -> OMPLCostConvergence | None:
+        """
+        End the optimize loop once the best path cost converges, reporting COST_CONVERGED whether convergence cut the solve short or the deadline ended it (default: None). Requires optimize; checked at solve. The getter returns a value and the fields are read-only, so cfg.cost_convergence.epsilon = x raises AttributeError, set or unset: construct a new OMPLCostConvergence and assign it, or assign None.
+        """
+
+    @cost_convergence.setter
+    def cost_convergence(self, arg: OMPLCostConvergence | None) -> None: ...
 
     def addPlanner(self, planner: OMPLPlannerConfigurator) -> None:
         """Add a planner configurator (each runs in parallel)"""
@@ -175,6 +256,12 @@ class OMPLPlannerType(enum.Enum):
     LazyPRMstar = 12
 
     SPARS = 13
+
+    BITstar = 14
+
+    AITstar = 15
+
+    EITstar = 16
 
 class OMPLPlannerConfigurator:
     def getType(self) -> OMPLPlannerType: ...
@@ -449,6 +536,159 @@ class SPARSConfigurator(OMPLPlannerConfigurator):
     @stretch_factor.setter
     def stretch_factor(self, arg: float, /) -> None: ...
 
+class BITstarConfigurator(OMPLPlannerConfigurator):
+    def __init__(self) -> None: ...
+
+    @property
+    def rewire_factor(self) -> float: ...
+
+    @rewire_factor.setter
+    def rewire_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def average_num_of_allowed_failed_attempts_when_sampling(self) -> int: ...
+
+    @average_num_of_allowed_failed_attempts_when_sampling.setter
+    def average_num_of_allowed_failed_attempts_when_sampling(self, arg: int, /) -> None: ...
+
+    @property
+    def samples_per_batch(self) -> int: ...
+
+    @samples_per_batch.setter
+    def samples_per_batch(self, arg: int, /) -> None: ...
+
+    @property
+    def use_k_nearest(self) -> bool: ...
+
+    @use_k_nearest.setter
+    def use_k_nearest(self, arg: bool, /) -> None: ...
+
+    @property
+    def pruning(self) -> bool: ...
+
+    @pruning.setter
+    def pruning(self, arg: bool, /) -> None: ...
+
+    @property
+    def prune_threshold_fraction(self) -> float: ...
+
+    @prune_threshold_fraction.setter
+    def prune_threshold_fraction(self, arg: float, /) -> None: ...
+
+    @property
+    def just_in_time_sampling(self) -> bool: ...
+
+    @just_in_time_sampling.setter
+    def just_in_time_sampling(self, arg: bool, /) -> None: ...
+
+    @property
+    def drop_samples_on_prune(self) -> bool: ...
+
+    @drop_samples_on_prune.setter
+    def drop_samples_on_prune(self, arg: bool, /) -> None: ...
+
+    @property
+    def stop_on_soln_improvement(self) -> bool: ...
+
+    @stop_on_soln_improvement.setter
+    def stop_on_soln_improvement(self, arg: bool, /) -> None: ...
+
+    @property
+    def consider_approximate_solutions(self) -> bool: ...
+
+    @consider_approximate_solutions.setter
+    def consider_approximate_solutions(self, arg: bool, /) -> None: ...
+
+class AITstarConfigurator(OMPLPlannerConfigurator):
+    def __init__(self) -> None: ...
+
+    @property
+    def batch_size(self) -> int: ...
+
+    @batch_size.setter
+    def batch_size(self, arg: int, /) -> None: ...
+
+    @property
+    def rewire_factor(self) -> float: ...
+
+    @rewire_factor.setter
+    def rewire_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def track_approximate_solutions(self) -> bool: ...
+
+    @track_approximate_solutions.setter
+    def track_approximate_solutions(self, arg: bool, /) -> None: ...
+
+    @property
+    def enable_pruning(self) -> bool: ...
+
+    @enable_pruning.setter
+    def enable_pruning(self, arg: bool, /) -> None: ...
+
+    @property
+    def use_k_nearest(self) -> bool: ...
+
+    @use_k_nearest.setter
+    def use_k_nearest(self, arg: bool, /) -> None: ...
+
+    @property
+    def max_number_of_goals(self) -> int: ...
+
+    @max_number_of_goals.setter
+    def max_number_of_goals(self, arg: int, /) -> None: ...
+
+class EITstarConfigurator(OMPLPlannerConfigurator):
+    def __init__(self) -> None: ...
+
+    @property
+    def batch_size(self) -> int: ...
+
+    @batch_size.setter
+    def batch_size(self, arg: int, /) -> None: ...
+
+    @property
+    def initial_number_of_sparse_collision_checks(self) -> int: ...
+
+    @initial_number_of_sparse_collision_checks.setter
+    def initial_number_of_sparse_collision_checks(self, arg: int, /) -> None: ...
+
+    @property
+    def radius_factor(self) -> float: ...
+
+    @radius_factor.setter
+    def radius_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def suboptimality_factor(self) -> float: ...
+
+    @suboptimality_factor.setter
+    def suboptimality_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def enable_pruning(self) -> bool: ...
+
+    @enable_pruning.setter
+    def enable_pruning(self, arg: bool, /) -> None: ...
+
+    @property
+    def track_approximate_solutions(self) -> bool: ...
+
+    @track_approximate_solutions.setter
+    def track_approximate_solutions(self, arg: bool, /) -> None: ...
+
+    @property
+    def use_k_nearest(self) -> bool: ...
+
+    @use_k_nearest.setter
+    def use_k_nearest(self, arg: bool, /) -> None: ...
+
+    @property
+    def max_number_of_goals(self) -> int: ...
+
+    @max_number_of_goals.setter
+    def max_number_of_goals(self, arg: int, /) -> None: ...
+
 class OMPLMoveProfile(tesseract_robotics.command_language.Profile):
     def getKey(self) -> int: ...
 
@@ -481,6 +721,15 @@ class OMPLRealVectorMoveProfile(OMPLMoveProfile):
 
     @collision_check_config.setter
     def collision_check_config(self, arg: tesseract_robotics.collision.CollisionCheckConfig, /) -> None: ...
+
+    @property
+    def clearance_distance(self) -> float:
+        """
+        Reporting distance (m) of the state collision validator's clearance(); 0 (default) means not computed. Checked at solve: a value that is negative or not finite raises ClearanceDistanceOutOfRangeError, and a value > 0 with a collision_check_config.type other than DISCRETE or LVS_DISCRETE raises ClearanceCollisionTypeError. Both derive from ValueError.
+        """
+
+    @clearance_distance.setter
+    def clearance_distance(self, arg: float, /) -> None: ...
 
     def __eq__(self, other: object, /) -> bool: ...
 

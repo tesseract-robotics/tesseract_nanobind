@@ -1,21 +1,34 @@
 """Freespace clearance objective example: end OMPL's optimize loop on cost, not on time.
 
 A KUKA IIWA sweeps joint_a1 from -1.2 to 1.2 rad through six cubes of different sizes
-and orientations, staggered in radius and height along the tool's arc. It is planned twice
-with RRTConnect + `FreespaceIfoptPipeline` (#362):
+and orientations, staggered in radius and height along the tool's arc. It is planned three
+times with RRTConnect + `FreespaceIfoptPipeline` (#362), with no solution-count exit; each
+case's optimize loop ends another way, and the OMPL node reports the criterion its returned
+solution meets, and whether the solve reached `planning_time`:
 
-1. The default objective: path length, `optimize = True`. With no solution-count exit the
-   optimize loop runs for the whole `planning_time`.
-2. A Python `OMPLRealVectorMoveProfile` subclass whose `createOptimizationObjective`
-   returns `MultiOptimizationObjective(PathLength x 1, MaximizeMinClearance x w)` with a
-   cost threshold. The loop ends at the first path whose cost meets it. Here the first
-   path OMPL finds usually meets it already, so the loop usually ends at the first
-   solution. With one planner that is the path `optimize = False` gives on 4 of 5 seeds;
-   `PATH_LENGTH_THRESHOLD_RAD` states what was measured with two.
+1. `default`: path length, `optimize = True`. No criterion holds, so `planning_time` ends the
+   loop (`TIME_LIMIT`, deadline reached).
+2. `threshold`: a Python `OMPLRealVectorMoveProfile` subclass whose
+   `createOptimizationObjective` returns `MultiOptimizationObjective(PathLength x 1,
+   MaximizeMinClearance x w)`, `w < 0`, with a cost threshold. The loop ends at the first
+   priced path that costs less than `COST_THRESHOLD` (`OBJECTIVE_SATISFIED`, before the
+   deadline). As shipped, `run()` plans it first on `THRESHOLD_SEED` with one planner, whose
+   first path already costs less than `COST_THRESHOLD`: the loop ends at the first solution,
+   however fast the machine. It checks that pick first, in fresh processes, and raises
+   `StaleSeedPickError` where the seed draws another first path. `threshold_seed=None` opts
+   into the unseeded run instead: a race against the clock, which may end `TIME_LIMIT`;
+   `run()` then raises `TerminationReasonError`. `COST_THRESHOLD`'s comment gives the
+   measured miss rates; one sample of the cost held at the cap is not a bound.
+3. `convergence`: path length with `solver_config.cost_convergence = OMPLCostConvergence()`.
+   Its default window and epsilon fire at the tenth priced solve, whether or not the cost
+   stopped improving (`COST_CONVERGED`, before the deadline). RRTConnect reports no
+   intermediate solutions, so the check is fed once per solve.
 
-The clearance term is inert on this stack: tesseract's OMPL state validators do not
-implement `clearance()`, so OMPL reports 0 for every state and the objective reduces to
-path length.
+Case 2's clearance term is live: its profile sets `clearance_distance`, so the state
+validator reports each state's clearance past the collision margin, up to
+`CLEARANCE_DISTANCE_M`. The term is a sum over motions of each motion's minimum clearance, not
+a max-min. With RRTConnect the shortest path found so far is what the loop prices and returns:
+the term decides when to stop, not which path comes back.
 
 Related examples:
 - freespace_hybrid_example.py - one sphere, the default objective
@@ -23,8 +36,11 @@ Related examples:
 
 from __future__ import annotations
 
+import math
+import multiprocessing
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -42,8 +58,16 @@ from tesseract_robotics.motion_planners_ompl import (
     Cost,
     MaximizeMinClearanceObjective,
     MultiOptimizationObjective,
+    OMPLCostConvergence,
     OMPLRealVectorMoveProfile,
+    OMPLTerminationReason,
     PathLengthOptimizationObjective,
+    RNG_setSeed,
+    toString,
+)
+from tesseract_robotics.motion_planners_ompl.termination import (
+    SegmentTermination,
+    parse_segment_terminations,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptOSQPSolverProfile,
@@ -92,22 +116,90 @@ CUBES = (
 NUM_PLANNERS = 2  # the C++ example's parallel RRTConnect planners
 PLANNER_RANGE_RAD = 0.01  # the C++ example's RRTConnect range
 
-# The freespace profile helpers' default planning_time: the cap of OMPL's optimize loop, which
-# `check_loop_exits` compares the OMPL node's time with.
+# s: the freespace profile helpers' default planning_time, every case's cap on the optimize
+# loop. `default` has no other exit and runs to it; a `threshold` run that misses ends at it too.
 PLANNING_TIME_S = 10.0
-# No solution-count exit: only the objective or the time cap ends the optimize loop.
+# No solution-count exit: only the objective, the convergence check or the time cap ends the
+# optimize loop.
 UNREACHABLE_MAX_SOLUTIONS = 1_000_000
-# Case 2 stops at the first path no longer than this (joint-space length). On this
-# pipeline and these profiles the first path OMPL finds usually meets 4.0 rad already, so
-# the threshold usually ends the loop at the first solution. One planner, 5 seeds
-# (scripts/ompl_first_path_probe.py): on 4 that is the path `optimize = False` returns;
-# seed 2's first path is 4.21 rad and re-solving found a 3.95 rad path. Two planners, seeds 1
-# to 3, both modes: 1 of 42 runs differed, a longer `optimize = False` path on seed 3 (3.64 rad
-# against 3.57). The planners' race is the inferred cause; 36 repeats did not reproduce it.
-# The straight sweep, 2.4 rad, hits the cubes from 5 % to 92 % of the way.
-PATH_LENGTH_THRESHOLD_RAD = 4.0
-# Weight of the clearance term (inert on this stack, see the module docstring).
-CLEARANCE_WEIGHT = 0.5
+# m: reach of the state validator's clearance(), as the report's scan (CLEARANCE_REPORT_DISTANCE_M):
+# beyond the distances a path keeps from the cubes, so a cube's clearance is not clipped.
+CLEARANCE_DISTANCE_M = 0.3
+# 1: k·D, the share of a motion's length its clearance can pay back when nothing is within
+# CLEARANCE_DISTANCE_M. Under 1, so a full range-sized motion costs at least r(1 - k·D) > 0 and the
+# cost stays positive; at 0.5 a path saturated everywhere still pays half its length. Chosen, not
+# measured.
+CLEARANCE_SATURATED_DISCOUNT = 0.5
+# 1/m: k, the clearance rate.
+CLEARANCE_RATE_PER_M = CLEARANCE_SATURATED_DISCOUNT / CLEARANCE_DISTANCE_M
+# rad/m: w = -k·r, negative so clearance lowers the cost. The Multi adds one minimum clearance per
+# motion; scaled by the planner range, w·sum(m_i) approximates -k times the integral of clearance
+# along the path, so C ≈ L(1 - k·mean m_i) whatever the state count. Valid for RRTConnect at
+# PLANNER_RANGE_RAD only: a planner with longer edges adds fewer minima.
+CLEARANCE_WEIGHT = -CLEARANCE_RATE_PER_M * PLANNER_RANGE_RAD
+# rad: the `threshold` case's cost threshold, the objective's own (`[OBJECTIVE_SATISFIED]`); OMPL's
+# test is strict, a path must cost less. Picked 2026-11-11 as the smallest 3-decimal value above
+# the highest cost the optimize loop held at the 10 s cap in one batch (B2: 2 planners, seeds 1-30,
+# max 3.4815 on seed 7, priced by scripts/ompl_cost_distribution.py; 1-min load 83-199). That max
+# is one sample, not a bound: the cost held at the cap depends on how many solves fit in it, so on
+# the clock and the load, and two planners race. What was measured is a rate, libc++ macOS arm64,
+# binding 63b64464, each run the case alone in a fresh process:
+# - 2 planners, held-out seeds 31-60 (batch V, load 9 at its start, 210 at its end): 30 of 30 met
+#   it, a miss rate below 9.5 % at 95 % confidence on that setup.
+# - 1 planner, seeds 1-30 (batch V1): 7 of 30 missed (TIME_LIMIT). 3 of the 7 (seeds 3, 13, 14)
+#   report 949-983 s of OMPL: the machine slept through their solves (steady_clock counts sleep).
+#   Awake, seed 3 misses the same way: 3 of 3 repeats, same path (scripts/ompl_threshold_repeats.py).
+# - Repeats, seeds 1-10 x 3 (scripts/ompl_threshold_repeats.py, commit 100d4bdc, 1-min load
+#   8-274): every seed's path repeated in all 3 runs, 2 planners too; 2 planners 0 of 60 missed;
+#   1 planner, seeds 2 and 3 missed 3 of 3 each at load < 16. A miss here was the seed's, not the
+#   load's.
+# - 2 planners, per-seed report rerun 2026-11-11 (1-min load 17 -> 43): 1 of 10 missed (seed 5,
+#   TIME_LIMIT at 3.5347 after 10.38 s of OMPL).
+# A run that misses meets no criterion and ends at planning_time with TIME_LIMIT. `run()` as
+# shipped does not race: it seeds the case (THRESHOLD_SEED) so its first path already meets this.
+COST_THRESHOLD = 3.482
+# The `threshold` case's seed as shipped. Of seeds 1-30, the one whose one-planner first path
+# (`optimize = False`) costs least, THRESHOLD_SEED_FIRST_PATH_COST_RAD (batch F1 of
+# scripts/ompl_cost_distribution.py, 2026-11-11, libc++ macOS arm64, binding 63b64464); its
+# thresholded run ended OBJECTIVE_SATISFIED on that same path (batch V1, same path digest). Another
+# standard library, architecture or a rebuilt binary can draw another stream: `check_seed_pick`
+# refuses the pick there.
+THRESHOLD_SEED = 9
+# One planner: two race, so a seed does not pin which first path the loop prices.
+THRESHOLD_PLANNERS = 1
+# rad: THRESHOLD_SEED's one-planner first path, priced in Python by
+# `ompl_cost_distribution.run_one` (batch F1 row of seed 9). The planner's own cost of that path is
+# the same double: its strict threshold test flips between this value and the next double up
+# (`check_seed_pick`). 0.20 rad under COST_THRESHOLD.
+THRESHOLD_SEED_FIRST_PATH_COST_RAD = 3.2820945342420997
+# Whether `RNG_setSeed` reaches the planner (#103): on every platform the binding and the planner
+# share one seed generator per process (a shared libompl on Linux and macOS; on Windows the wheel
+# keeps OMPL's RNG state in the shared `ompl_runtime.dll`, docs/developer/windows-wheels.md). The
+# wheel CI's Windows suite passes `test_ompl_output_variant_is_bit_identical_to_stock`, which needs
+# it. False only in tests that exercise the unseeded path.
+OMPL_SEED_REACHES_PLANNER = True
+# The seed check's solution count: the loop stops after the first solution, so the reason says
+# whether that first path met the threshold (OBJECTIVE_SATISFIED) or not (MAX_SOLUTIONS).
+FIRST_SOLUTION = 1
+# s: a child process's time outside OMPL's capped solves (imports, plugin loading, TrajOptIfopt,
+# clearance scans): 3 x the worst whole three-case child seen. Per-child wall time was not
+# recorded; the worst child is reconstructed from what was (`ompl-seed-report`, N = 10 sequential
+# children, 2026-11-11, macOS arm64, load 99.6 -> 293): report wall 09:01:08 -> 09:12:00 = 652 s;
+# composer planning ("total (s)", summed over a child's 3 cases) 187.12 s over all 10, at most
+# 24.72 s (seed 8). Worst child ~ 24.72 + (652 - 187.12) / 10 = 24.72 + 46.49 = 71.21 s: the worst
+# planning plus the mean time outside planning. 3 x 71.21 = 213.6, rounded up.
+CHILD_OVERHEAD_S = 214.0
+# s: how long one seed-check child may run: its one capped OMPL solve plus a child's overhead.
+SEED_CHECK_TIMEOUT_S = PLANNING_TIME_S + CHILD_OVERHEAD_S
+# Why each case's optimize loop ends when it works as built, one reason per planned segment (one
+# here). `default` has no exit but the cap (UNREACHABLE_MAX_SOLUTIONS, and a length objective's
+# base threshold of 0 no positive length meets); `convergence`'s default OMPLCostConvergence fires
+# at its tenth priced solve, which says the count was reached, not that the cost stalled.
+EXPECTED_TERMINATION = {
+    "default": (OMPLTerminationReason.TIME_LIMIT,),
+    "threshold": (OMPLTerminationReason.OBJECTIVE_SATISFIED,),
+    "convergence": (OMPLTerminationReason.COST_CONVERGED,),
+}
 
 # Contact reporting distance of the clearance scan (m): beyond the farthest cube a path
 # keeps its distance from, so each cube's closest approach is measured, not clipped.
@@ -141,12 +233,20 @@ class ObjectiveNotUsedError(RuntimeError):
     """The planner did not build its objective from the Python profile exactly once."""
 
 
-class ThresholdDidNotEndLoopError(RuntimeError):
-    """Case 2's OMPL node took `planning_time` or longer: nothing showed the threshold ended it."""
+class TerminationReasonError(RuntimeError):
+    """A case's OMPL solve ended for another reason than the one the case is built to end on."""
 
 
-class DefaultEndedEarlyError(RuntimeError):
-    """Case 1's OMPL node took less than `planning_time`: its optimize loop stopped before the cap."""
+class SeedDoesNotReachPlannerError(RuntimeError):
+    """A seed was asked for where `RNG_setSeed` does not reach the planner (#103)."""
+
+
+class StaleSeedPickError(RuntimeError):
+    """`THRESHOLD_SEED`'s first path here is not the one it was picked on."""
+
+
+class SeedCheckHungError(RuntimeError):
+    """A seed-check child outlived `SEED_CHECK_TIMEOUT_S`."""
 
 
 class NodeInfoMissingError(LookupError):
@@ -154,7 +254,11 @@ class NodeInfoMissingError(LookupError):
 
 
 class CubeContactError(RuntimeError):
-    """Case 2's path touches a cube."""
+    """The `threshold` case's path touches a cube."""
+
+
+class CubeOutOfReachError(RuntimeError):
+    """A cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the path, so its closest approach is unmeasured."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +280,19 @@ class Clearance:
     cube_point_m: np.ndarray
 
 
+def termination_tokens(reasons: Sequence[OMPLTerminationReason]) -> str:
+    """The reasons' tokens, joined by `, `."""
+    return ", ".join(toString(reason) for reason in reasons)
+
+
+def termination_entries(segments: Sequence[SegmentTermination]) -> str:
+    """The segments' entries, written and joined as the planner's message writes them."""
+    return ", ".join(
+        f"{toString(segment.reason)} deadline_reached={str(segment.deadline_reached).lower()}"
+        for segment in segments
+    )
+
+
 def node_info(result: PlanningResult, name: str) -> TaskComposerNodeInfo:
     """The run's one info for node `name`.
 
@@ -188,44 +305,29 @@ def node_info(result: PlanningResult, name: str) -> TaskComposerNodeInfo:
     return infos[0]
 
 
-# --8<-- [start:loop_checks]
-def check_loop_exits(
-    default: PlanningResult, threshold: PlanningResult, planning_time_s: float
-) -> None:
-    """Check each case's optimize loop against its cap, from the OMPL node's own time.
+# --8<-- [start:reason_checks]
+def check_termination_reasons(reasons: Mapping[str, Sequence[OMPLTerminationReason]]) -> None:
+    """Check that each case's OMPL solve ended for the reason the case is built to end on.
 
-    The loop's cap is wall clock, so a node that returned inside `planning_time_s` stopped before
-    the cap, whatever the machine's load. Load only lengthens a node's time: it cannot raise
-    `DefaultEndedEarlyError`, and raises `ThresholdDidNotEndLoopError` only if it pushes case 2's
-    OMPL node itself past the cap. The rest of the pipeline does not count.
-
-    A default-case pass is only a lower bound: the node's time also holds setup and whatever load
-    adds, so a loop that stopped early, plus setup or load reaching the cap, passes as well.
+    Each reason is the OMPL node's own report (`run_case` reads it), so neither the machine's load
+    nor the rest of the pipeline enters the verdict.
 
     Args:
-        default: Case 1's plan; nothing but the cap ends its loop.
-        threshold: Case 2's plan; its cost threshold ends the loop.
-        planning_time_s: OMPL `planning_time` of both cases (s).
+        reasons: Per case name, the reasons its OMPL node reported (`run_case`'s `termination`).
 
     Raises:
-        NodeInfoMissingError: a plan has not exactly one OMPL node info.
-        DefaultEndedEarlyError: case 1's OMPL node took less than `planning_time_s`.
-        ThresholdDidNotEndLoopError: case 2's OMPL node took `planning_time_s` or longer.
+        TerminationReasonError: a case reports another reason than `EXPECTED_TERMINATION`'s.
     """
-    default_s = node_info(default, OMPL_NODE).elapsed_time
-    if default_s < planning_time_s:
-        raise DefaultEndedEarlyError(
-            f"default case's OMPL node took {default_s:.2f} s < planning_time {planning_time_s} s"
-        )
-    threshold_s = node_info(threshold, OMPL_NODE).elapsed_time
-    if threshold_s >= planning_time_s:
-        raise ThresholdDidNotEndLoopError(
-            f"threshold case's OMPL node took {threshold_s:.2f} s "
-            f">= planning_time {planning_time_s} s"
-        )
+    for name, expected in EXPECTED_TERMINATION.items():
+        reported = reasons[name]
+        if list(reported) != list(expected):
+            raise TerminationReasonError(
+                f"{name} case ended on [{termination_tokens(reported)}], "
+                f"expected [{termination_tokens(expected)}]"
+            )
 
 
-# --8<-- [end:loop_checks]
+# --8<-- [end:reason_checks]
 
 
 def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
@@ -239,6 +341,9 @@ def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
 
     Returns:
         One `Clearance` per cube, in `CUBES` order.
+
+    Raises:
+        CubeOutOfReachError: a cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the path.
     """
     env = robot.env
     joint_names = robot.get_joint_names("manipulator")
@@ -278,21 +383,33 @@ def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
                     robot_point_m=np.array(points[1 - cube_side]),
                     cube_point_m=np.array(points[cube_side]),
                 )
+    unseen = [cube for cube in cubes if cube not in closest]
+    if unseen:
+        raise CubeOutOfReachError(
+            f"{unseen} never within {CLEARANCE_REPORT_DISTANCE_M} m of the path: "
+            "their closest approach is unmeasured"
+        )
     return [closest[cube] for cube in cubes]
 
 
 # --8<-- [start:objective_profile]
 class LengthAndClearanceProfile(OMPLRealVectorMoveProfile):
-    """OMPL move profile: path length x 1 + max-min clearance x w, with a cost threshold.
+    """OMPL move profile: path length + w x the sum over motions of that motion's minimum clearance.
+
+    Not a max-min: inside a `MultiOptimizationObjective` each motion adds its own minimum. With a
+    cost threshold, the objective's own, so the planner reports `OBJECTIVE_SATISFIED`.
 
     Args:
-        cost_threshold: The optimize loop ends at the first path with a cost at or below it.
+        cost_threshold: The optimize loop ends at the first priced path whose cost is below it.
+            OMPL's `isSatisfied` is strict: a path costing exactly the threshold does not end it.
     """
 
     def __init__(self, cost_threshold: float) -> None:
         super().__init__()
         self.cost_threshold = cost_threshold
         self.objective_calls = 0
+        # At 0 the validator reports 0 clearance for every state and the term prices nothing.
+        self.clearance_distance = CLEARANCE_DISTANCE_M
 
     def createOptimizationObjective(self, si, env, manip):
         """Build the weighted objective the planner's optimize loop checks.
@@ -314,6 +431,26 @@ class LengthAndClearanceProfile(OMPLRealVectorMoveProfile):
 
 
 # --8<-- [end:objective_profile]
+
+
+def _cases(
+    cost_threshold: float = COST_THRESHOLD,
+) -> tuple[tuple[str, OMPLRealVectorMoveProfile | None], ...]:
+    """The example's cases, in planning order: name and OMPL move profile (None: the default).
+
+    `_profiles` gives every profile the same planners, time cap and collision margin. Only
+    `threshold` sets `clearance_distance`.
+
+    Args:
+        cost_threshold: The `threshold` case's cost threshold (rad).
+    """
+    convergence = OMPLRealVectorMoveProfile()
+    convergence.solver_config.cost_convergence = OMPLCostConvergence()
+    return (
+        ("default", None),
+        ("threshold", LengthAndClearanceProfile(cost_threshold)),
+        ("convergence", convergence),
+    )
 
 
 def _scene() -> tuple[Robot, MotionProgram]:
@@ -341,12 +478,13 @@ def _profiles(
     *,
     num_planners: int,
     sqp_callback: SQPCallback | None,
+    max_solutions: int = UNREACHABLE_MAX_SOLUTIONS,
 ):
     profiles = create_freespace_ifopt_pipeline_profiles(
         num_planners=num_planners,
         planner_range=PLANNER_RANGE_RAD,
         planning_time=planning_time_s,
-        max_solutions=UNREACHABLE_MAX_SOLUTIONS,
+        max_solutions=max_solutions,
     )
     add_ifopt_profiles(profiles)
     if sqp_callback is not None:
@@ -360,7 +498,7 @@ def _profiles(
             num_planners=num_planners, range=PLANNER_RANGE_RAD
         )
         ompl_profile.solver_config.planning_time = planning_time_s
-        ompl_profile.solver_config.max_solutions = UNREACHABLE_MAX_SOLUTIONS
+        ompl_profile.solver_config.max_solutions = max_solutions
         ompl_profile.solver_config.optimize = True
         # A fresh OMPLRealVectorMoveProfile has no collision margin; case 1's profile, from the
         # helpers, has OMPL_CONTACT_MARGIN_M. The cases differ only in the objective.
@@ -375,9 +513,10 @@ def run_case(
     planning_time_s: float,
     *,
     composer: TaskComposer,
+    num_planners: int,
     sqp_callback: SQPCallback | None = None,
     pipeline: str = PIPELINE,
-    num_planners: int = NUM_PLANNERS,
+    max_solutions: int = UNREACHABLE_MAX_SOLUTIONS,
 ) -> dict:
     """Plan the sweep once with `ompl_profile` (None: the default objective).
 
@@ -386,70 +525,225 @@ def run_case(
         ompl_profile: The OMPL move profile, or None for the profile helpers' default.
         planning_time_s: OMPL `planning_time` (s).
         composer: Composer to plan with; it must provide `pipeline`.
+        num_planners: Parallel OMPL planners. One plans reproducibly on a seed; two race, so a
+            seed does not pin their plan. No default: each caller says which it runs.
         sqp_callback: Registered on the TrajOptIfopt solver profile, if given.
         pipeline: `FreespaceIfoptPipeline`, or a variant of it with the same nodes.
-        num_planners: Parallel OMPL planners (one plans reproducibly on a seed).
+        max_solutions: OMPL's solution-count exit; by default unreachable.
 
     Returns:
-        dict with `robot`, `result`, `success` and `wall_time_s`.
+        dict with `robot`, `result`, `success`, `wall_time_s`, `termination`, the OMPL node's
+        reason per planned segment, and `deadline_reached`, per planned segment whether its
+        `planning_time` budget had run out when its solve ended.
 
     Raises:
         PlanningFailedError: the case did not plan.
+        NodeInfoMissingError: the run has not exactly one OMPL node info.
+        TerminationReasonMissingError: the OMPL node's message names no reason.
+        TerminationEntryMalformedError: a segment entry of the OMPL node's message is not two
+            space-separated fields.
+        TerminationReasonUnknownError: a token in the OMPL node's message names no
+            `OMPLTerminationReason`.
+        DeadlineReachedFieldError: an entry's `deadline_reached` field is missing or invalid.
     """
     robot, program = _scene()
     profiles = _profiles(
-        planning_time_s, ompl_profile, num_planners=num_planners, sqp_callback=sqp_callback
+        planning_time_s,
+        ompl_profile,
+        num_planners=num_planners,
+        sqp_callback=sqp_callback,
+        max_solutions=max_solutions,
     )
     start = time.perf_counter()
     result = composer.plan(robot, program, pipeline=pipeline, profiles=profiles)
     wall_time_s = time.perf_counter() - start
-    print(f"{name:>9}: success={result.successful} wall time {wall_time_s:.2f} s")
+    print(f"{name:>11}: success={result.successful} wall time {wall_time_s:.2f} s")
     if not result.successful:
         raise PlanningFailedError(f"{name} case: {result.message}")
-    return {"robot": robot, "result": result, "success": True, "wall_time_s": wall_time_s}
+    # Read after the success check: a failed solve's token is never a reason.
+    segments = parse_segment_terminations(node_info(result, OMPL_NODE).status_message)
+    print(f"{name:>11}: termination {termination_entries(segments)}")
+    return {
+        "robot": robot,
+        "result": result,
+        "success": True,
+        "wall_time_s": wall_time_s,
+        "termination": [segment.reason for segment in segments],
+        "deadline_reached": [segment.deadline_reached for segment in segments],
+    }
+
+
+def first_path_reasons(seed: int, cost_threshold: float) -> list[str]:
+    """The `threshold` case's reason after its first solution, on `seed` (run in a fresh process).
+
+    Plans the case with `THRESHOLD_PLANNERS` planners and `FIRST_SOLUTION` as the solution
+    count, so the loop prices the first path and stops: `OBJECTIVE_SATISFIED` if that path costs
+    less than `cost_threshold`, `MAX_SOLUTIONS` if not. The planner's own strict test judges it.
+
+    Args:
+        seed: OMPL RNG seed, set before any planning in this process.
+        cost_threshold: The objective's cost threshold (rad).
+
+    Returns:
+        The OMPL node's reason tokens, one per planned segment.
+    """
+    composer = TaskComposer.from_config()
+    composer.warmup([PIPELINE])
+    RNG_setSeed(seed)
+    case = run_case(
+        f"seed {seed} below {cost_threshold!r}",
+        LengthAndClearanceProfile(cost_threshold),
+        PLANNING_TIME_S,
+        composer=composer,
+        num_planners=THRESHOLD_PLANNERS,
+        max_solutions=FIRST_SOLUTION,
+    )
+    return [toString(reason) for reason in case["termination"]]
+
+
+# The seed check's two thresholds and the reason each must report when THRESHOLD_SEED draws its
+# picked first path: at its cost the strict test fails, one double above it holds. Together they
+# pin the planner's cost of that path to THRESHOLD_SEED_FIRST_PATH_COST_RAD exactly.
+SEED_CHECK_BRACKET = (
+    (THRESHOLD_SEED_FIRST_PATH_COST_RAD, ("MAX_SOLUTIONS",)),
+    (math.nextafter(THRESHOLD_SEED_FIRST_PATH_COST_RAD, math.inf), ("OBJECTIVE_SATISFIED",)),
+)
+
+
+def check_seed_pick() -> None:
+    """Check that `THRESHOLD_SEED` still draws the first path it was picked on.
+
+    Runs `first_path_reasons` at each threshold of `SEED_CHECK_BRACKET`, each in a fresh process
+    (OMPL's RNG takes a seed only before planning starts), both at once.
+
+    Raises:
+        SeedDoesNotReachPlannerError: `OMPL_SEED_REACHES_PLANNER` is false (#103).
+        StaleSeedPickError: a threshold's reason differs: the planner prices another first path.
+        SeedCheckHungError: a child outlived `SEED_CHECK_TIMEOUT_S`.
+    """
+    require_seed_reaches_planner()
+    with multiprocessing.get_context("spawn").Pool(len(SEED_CHECK_BRACKET)) as pool:
+        pending = [
+            (threshold, pool.apply_async(first_path_reasons, (THRESHOLD_SEED, threshold)))
+            for threshold, _expected in SEED_CHECK_BRACKET
+        ]
+        reported = []
+        for threshold, result in pending:
+            try:
+                reported.append(result.get(SEED_CHECK_TIMEOUT_S))
+            except multiprocessing.TimeoutError as hung:
+                raise SeedCheckHungError(
+                    f"seed {THRESHOLD_SEED}'s first-path check at threshold {threshold!r} still "
+                    f"running after {SEED_CHECK_TIMEOUT_S} s"
+                ) from hung
+    judge_seed_pick(reported)
+
+
+def judge_seed_pick(reported: Sequence[Sequence[str]]) -> None:
+    """Judge the seed check's reasons, one list per `SEED_CHECK_BRACKET` threshold, in its order.
+
+    Raises:
+        StaleSeedPickError: a threshold's reasons differ from the bracket's expected ones.
+    """
+    for (threshold, expected), tokens in zip(SEED_CHECK_BRACKET, reported, strict=True):
+        if tuple(tokens) != expected:
+            raise StaleSeedPickError(
+                f"seed {THRESHOLD_SEED}'s one-planner first path, thresholded at {threshold!r} "
+                f"rad, ended on {list(tokens)}, not {list(expected)}: its cost here is not "
+                f"{THRESHOLD_SEED_FIRST_PATH_COST_RAD!r} rad. The pick was made on libc++ (macOS "
+                "arm64); another standard library, architecture or a rebuilt binary can draw "
+                "another stream. Re-pick THRESHOLD_SEED and THRESHOLD_SEED_FIRST_PATH_COST_RAD "
+                "from batch F1 of scripts/ompl_cost_distribution.py run here, or pass "
+                "threshold_seed=None to run the unseeded race."
+            )
+
+
+def require_seed_reaches_planner() -> None:
+    """Refuse a seed where it cannot reach the planner.
+
+    Raises:
+        SeedDoesNotReachPlannerError: `OMPL_SEED_REACHES_PLANNER` is false (#103).
+    """
+    if not OMPL_SEED_REACHES_PLANNER:
+        raise SeedDoesNotReachPlannerError(
+            f"RNG_setSeed does not reach the planner on {sys.platform} (#103), so a seed cannot "
+            "pin the threshold case. Pass threshold_seed=None explicitly to run it unseeded: a "
+            "race against the clock that may end TIME_LIMIT."
+        )
 
 
 def run(
     planning_time_s: float = PLANNING_TIME_S,
-    path_length_threshold_rad: float = PATH_LENGTH_THRESHOLD_RAD,
+    cost_threshold: float = COST_THRESHOLD,
     *,
     composer: TaskComposer | None = None,
+    threshold_seed: int | None = THRESHOLD_SEED,
+    threshold_planners: int = THRESHOLD_PLANNERS,
 ) -> dict:
-    """Plan the sweep with the default objective, then with the thresholded one.
+    """Plan the sweep once per case of `_cases()`: default, thresholded, converging.
+
+    As shipped the `threshold` case plans first, on `THRESHOLD_SEED` with one planner, after
+    `check_seed_pick` confirmed that seed's first path in fresh processes. That path already
+    costs less than `COST_THRESHOLD`, so the loop ends at the first solution on any machine.
 
     Args:
-        planning_time_s: OMPL `planning_time` of both cases (s).
-        path_length_threshold_rad: Case 2's cost threshold (joint-space path length, rad).
+        planning_time_s: OMPL `planning_time` of every case (s).
+        cost_threshold: The `threshold` case's cost threshold (rad).
         composer: Composer to plan with; one is built (loading the plugins) if omitted.
+        threshold_seed: `RNG_setSeed(threshold_seed)` runs after the warmup and the `threshold`
+            case plans first, so the seed reaches it before any other planning in the process.
+            It pins the plan only in a fresh process, with one planner. `THRESHOLD_SEED` with
+            `THRESHOLD_PLANNERS` planners is checked first (`check_seed_pick`). None opts into
+            the unseeded run: a race against the clock, which may end `TIME_LIMIT`; `run()` then
+            raises `TerminationReasonError`.
+        threshold_planners: Parallel OMPL planners of the `threshold` case.
 
     Returns:
-        dict with `default` and `threshold` entries, each holding `robot`, `result`,
-        `success` and `wall_time_s`, plus `objective_calls` of case 2's profile and
-        `clearances`, each cube's closest approach along case 2's path.
+        dict with a `default`, `threshold` and `convergence` entry, each `run_case`'s dict, plus
+        `objective_calls` of the `threshold` profile and `clearances`, each cube's closest
+        approach along the `threshold` case's path.
 
     Raises:
+        SeedDoesNotReachPlannerError: a seed is given and `OMPL_SEED_REACHES_PLANNER` is false.
+        StaleSeedPickError: `THRESHOLD_SEED` draws another first path here.
+        SeedCheckHungError: a seed-check child outlived `SEED_CHECK_TIMEOUT_S`.
         PlanningFailedError: a case did not plan.
         ObjectiveNotUsedError: the Python objective was not built exactly once.
         NodeInfoMissingError: a plan has not exactly one OMPL node info.
-        DefaultEndedEarlyError: case 1's OMPL node took less than `planning_time_s`.
-        ThresholdDidNotEndLoopError: case 2's OMPL node took `planning_time_s` or longer.
-        CubeContactError: case 2's path touches a cube.
+        TerminationReasonError: a case's OMPL solve ended for another reason than
+            `EXPECTED_TERMINATION`'s.
+        CubeContactError: the `threshold` case's path touches a cube.
+        CubeOutOfReachError: a cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the
+            `threshold` case's path.
     """
+    if threshold_seed is not None:
+        require_seed_reaches_planner()
+        if (threshold_seed, threshold_planners) == (THRESHOLD_SEED, THRESHOLD_PLANNERS):
+            check_seed_pick()
     composer = composer or TaskComposer.from_config()
     composer.warmup([PIPELINE])
 
     cases: dict = {}
-    threshold_profile = LengthAndClearanceProfile(path_length_threshold_rad)
-    for name, ompl_profile in (("default", None), ("threshold", threshold_profile)):
-        cases[name] = run_case(name, ompl_profile, planning_time_s, composer=composer)
+    ompl_profiles = dict(_cases(cost_threshold))
+    order = list(ompl_profiles)
+    if threshold_seed is not None:
+        RNG_setSeed(threshold_seed)
+        order.sort(key=lambda name: name != "threshold")
+    for name in order:
+        planners = threshold_planners if name == "threshold" else NUM_PLANNERS
+        cases[name] = run_case(
+            name, ompl_profiles[name], planning_time_s, composer=composer, num_planners=planners
+        )
 
+    threshold_profile = ompl_profiles["threshold"]
+    if not isinstance(threshold_profile, LengthAndClearanceProfile):
+        raise ObjectiveNotUsedError(f"the threshold case planned with {threshold_profile!r}")
     cases["objective_calls"] = threshold_profile.objective_calls
     if threshold_profile.objective_calls != 1:
         raise ObjectiveNotUsedError(f"built {threshold_profile.objective_calls} times, not once")
     # --8<-- [start:checks]
-    # Case 1 has no exit but the time cap; case 2's threshold ends it, so its OMPL node returns
-    # inside the planning_time that case 1's OMPL node uses up.
-    check_loop_exits(cases["default"]["result"], cases["threshold"]["result"], planning_time_s)
+    # Each case's OMPL node names the criterion its returned solution meets.
+    check_termination_reasons({name: cases[name]["termination"] for name in ompl_profiles})
     cases["clearances"] = closest_approaches(
         cases["threshold"]["robot"], cases["threshold"]["result"]
     )
@@ -457,7 +751,7 @@ def run(
         print(f"{clearance.cube}: {clearance.distance_m * MM_PER_M:.1f} mm from {clearance.link}")
     touching = [c.cube for c in cases["clearances"] if c.distance_m <= 0]
     if touching:
-        raise CubeContactError(f"case 2's path touches {touching}")
+        raise CubeContactError(f"the threshold case's path touches {touching}")
     # --8<-- [end:checks]
     return cases
 
@@ -566,7 +860,7 @@ def main() -> int:
 
     from tesseract_robotics.viewer import TesseractViewer
 
-    # Case 2, the thresholded objective, is the one this example introduces.
+    # The thresholded objective is the one this example introduces.
     shown = cases["threshold"]
     with TesseractViewer() as viewer:
         # Open on the view the labels are laid out for.

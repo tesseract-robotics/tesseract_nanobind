@@ -1,13 +1,15 @@
 """Per-seed report of the clearance example's OMPL and TrajOptIfopt stages (#362).
 
-Runs `freespace_clearance_objective_example.py`'s two cases (default objective, cost
-threshold) once per seed, each seed in its own process: OMPL's RNG cannot be re-seeded once
-planning started (`RNG_setSeed`). It plans with `FreespaceIfoptOMPLOutputPipeline`
+Runs `freespace_clearance_objective_example.py`'s three cases (`_cases()`: default objective,
+cost threshold, cost convergence) once per seed, each seed in its own process: OMPL's RNG cannot
+be re-seeded once planning started (`RNG_setSeed`). With the example's two planners the planners
+race, so a seed labels a row but does not pin it. It plans with `FreespaceIfoptOMPLOutputPipeline`
 (`ompl_seed_report_task_composer.yaml`), stock `FreespaceIfoptPipeline` with the OMPL program
 kept under its own key, so one run yields both the OMPL path and TrajOptIfopt's final path.
 
 Usage: `pixi run ompl-seed-report` (all `REPORT_SEEDS`, JSON and Markdown into `--out-dir`),
-or `python scripts/ompl_seed_report.py --seed 1 --json` for one seed's rows.
+or `pixi run ompl-seed-report --seed 1 --json` for one seed's rows. `rows.json` writes an
+unpriced cost as `NaN`, Python's JSON, which `json.loads` reads back.
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
+import os
 import platform
 import subprocess
 import sys
@@ -23,9 +27,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+from ompl_path_cost import path_cost
 
 from tesseract_robotics.command_language import CompositeInstruction
-from tesseract_robotics.motion_planners_ompl import RNG_setSeed
+from tesseract_robotics.motion_planners_ompl import (
+    OMPLRealVectorMoveProfile,
+    RNG_setSeed,
+)
 from tesseract_robotics.planning import TaskComposer
 from tesseract_robotics.planning.composer import PlanningResult, TrajectoryPoint
 from tesseract_robotics.task_composer import (
@@ -38,7 +46,8 @@ example = importlib.import_module(
     "tesseract_robotics.examples.freespace_clearance_objective_example"
 )
 
-# N = 10 seeds: a seed plans both cases in about 2 x 14 s, so a report takes about 5 min.
+# N = 10 seeds, one child each. Measured once (2026-11-11, macOS arm64): 10 children in 10.9 min,
+# about 65 s each, of which about 13 s is OMPL (`default` runs to its 10 s cap), at load 100 -> 293.
 REPORT_SEEDS = range(1, 11)
 VARIANT_CONFIG = Path(__file__).with_name("ompl_seed_report_task_composer.yaml")
 VARIANT_PIPELINE = "FreespaceIfoptOMPLOutputPipeline"
@@ -49,12 +58,16 @@ OMPL_OUTPUT_KEY = "ompl_output_data"
 MOTION_PLANNING_NODE = "MotionPlanningTask"
 TRAJOPT_NODE = "TrajOptIfoptMotionPlannerTask"
 DEFAULT_OUT_DIR = Path("build/ompl_seed_report")
-# s: a child's time outside OMPL's capped solves (imports, plugin loading, TrajOptIfopt, clearance
-# scans): 3 x the worst whole-child pass seen (32.6, a first cold child on a loaded machine), 97.8
-# rounded up.
-CHILD_OVERHEAD_S = 100.0
-# s: both cases' OMPL stages, each capped at `planning_time`, plus the rest of the child.
-SEED_CHILD_TIMEOUT_S = 2 * example.PLANNING_TIME_S + CHILD_OVERHEAD_S
+# s: pricing one case's OMPL path, bounded. The Python price (`path_cost`) took at most 0.188 s
+# over the 175 rows of phase A's batches F2-P (B2, load 83-94); a C++ price inside the loop, which
+# can start just before the cap and end after it, took at most 0.102 s (batch P: OMPL node at
+# D = 0.3 minus D = 0 on the same path). 3 x (0.188 + 0.102) = 0.87, rounded up.
+CASE_PRICE_BOUND_S = 1.0
+# s: every case's OMPL stage, each capped at `planning_time` and priced, plus the rest of the child.
+SEED_CHILD_TIMEOUT_S = (
+    len(example._cases()) * (example.PLANNING_TIME_S + CASE_PRICE_BOUND_S)
+    + example.CHILD_OVERHEAD_S
+)
 GIT_COMMAND = ("git",)
 # s: one git call. 100 x the slowest seen (0.27, `git status` with warm caches, load 20 on 10
 # cores): cold caches are unmeasured, and this bound only costs the wait, 27 rounded up.
@@ -63,15 +76,26 @@ GIT_TIMEOUT_S = 30.0
 COLUMNS = (
     ("seed", "seed"),
     ("case", "case"),
+    ("termination", "termination"),
     ("ompl_wall_time_s", "OMPL (s)"),
-    ("ompl_min_clearance_m", "OMPL min clearance (mm)"),
+    ("ompl_cost", "OMPL cost (rad; nan: not priced by the clearance term)"),
+    (
+        "ompl_mean_clearance_m",
+        "OMPL planner clearance past margin, mean of motion minima, "
+        f"D = {example.CLEARANCE_DISTANCE_M * 1000.0:.0f} mm (mm)",
+    ),
+    ("ompl_min_clearance_m", "OMPL cube clearance, raw (mm)"),
     ("trajopt_iterations", "TrajOptIfopt iterations"),
     ("trajopt_status", "TrajOptIfopt status"),
-    ("final_min_clearance_m", "final min clearance (mm)"),
+    ("final_min_clearance_m", "final cube clearance, raw (mm)"),
     ("final_length_rad", "final length (rad)"),
     ("total_wall_time_s", "total (s)"),
 )
 MM_PER_M = 1000.0
+# Fields printed to 4 decimals: the cost is judged against a 3-decimal COST_THRESHOLD.
+FOUR_DECIMAL_FIELDS = frozenset({"ompl_cost"})
+# The cases whose objective the clearance term prices; the others' `ompl_cost` is nan.
+PRICED_CASES = frozenset({"threshold"})
 
 
 class OMPLProgramMissingError(LookupError):
@@ -133,9 +157,15 @@ class SeedRow:
 
     Attributes:
         seed: OMPL RNG seed of the run.
-        case: `default` or `threshold`.
+        case: A name of the example's `_cases()`: `default`, `threshold` or `convergence`.
+        termination: The OMPL node's termination reasons, tokens joined by ", ".
         ompl_wall_time_s: The OMPL node's elapsed time (s).
-        ompl_min_clearance_m: Smallest cube clearance along the OMPL path (m).
+        ompl_cost: The OMPL path's cost under the `threshold` objective (`path_cost`, rad); nan
+            for a case whose objective the clearance term does not price.
+        ompl_mean_clearance_m: Mean over the OMPL path's motions of each motion's minimum planner
+            clearance: past the collision margin, every pair, up to `CLEARANCE_DISTANCE_M` (m).
+        ompl_min_clearance_m: Smallest raw cube distance along the OMPL path, from the example's
+            scan (m).
         trajopt_iterations: SQP iterations TrajOptIfopt ran.
         trajopt_status: The TrajOptIfopt node's status message.
         final_min_clearance_m: Smallest cube clearance along the final path (m).
@@ -145,7 +175,10 @@ class SeedRow:
 
     seed: int
     case: str
+    termination: str
     ompl_wall_time_s: float
+    ompl_cost: float
+    ompl_mean_clearance_m: float
     ompl_min_clearance_m: float
     trajopt_iterations: int
     trajopt_status: str
@@ -208,35 +241,47 @@ def joint_length_rad(positions: Sequence[np.ndarray]) -> float:
 
 
 def run_seed(seed: int) -> list[SeedRow]:
-    """Plan both cases on `seed` with the variant pipeline (child process)."""
+    """Plan every case of the example's `_cases()` on `seed` with the variant pipeline (child)."""
     composer = TaskComposer.from_config(VARIANT_CONFIG)
     composer.warmup([VARIANT_PIPELINE])
     RNG_setSeed(seed)
     rows = []
-    cases = (
-        ("default", None),
-        ("threshold", example.LengthAndClearanceProfile(example.PATH_LENGTH_THRESHOLD_RAD)),
-    )
-    for name, ompl_profile in cases:
+    # rad: no case sets `longest_valid_segment_length`, so each plans at a fresh profile's.
+    lvs_rad = OMPLRealVectorMoveProfile().collision_check_config.longest_valid_segment_length
+    for name, ompl_profile in example._cases():
         counter = TrajOptIterationCounter()
         case = example.run_case(
             name,
             ompl_profile,
             example.PLANNING_TIME_S,
             composer=composer,
+            # The report's own planner count, not the example's seeded default: it labels each
+            # row by seed and compares with the page's per-seed table, both planned with two.
+            num_planners=example.NUM_PLANNERS,
             sqp_callback=counter,
             pipeline=VARIANT_PIPELINE,
         )
         robot, result = case["robot"], case["result"]
-        ompl_points = [
-            TrajectoryPoint(joint_names=[], positions=p)
-            for p in program_positions(ompl_program(result))
-        ]
+        ompl_positions = program_positions(ompl_program(result))
+        ompl_points = [TrajectoryPoint(joint_names=[], positions=p) for p in ompl_positions]
+        # Every case's path at the `threshold` objective's settings: `_profiles` gives all three
+        # the same margin, and the clearance reach is the example's whatever the case's profile.
+        price = path_cost(
+            robot,
+            ompl_positions,
+            clearance_distance_m=example.CLEARANCE_DISTANCE_M,
+            weight=example.CLEARANCE_WEIGHT,
+            margin_m=example.OMPL_CONTACT_MARGIN_M,
+            lvs_rad=lvs_rad,
+        )
         rows.append(
             SeedRow(
                 seed=seed,
                 case=name,
+                termination=example.termination_tokens(case["termination"]),
                 ompl_wall_time_s=example.node_info(result, example.OMPL_NODE).elapsed_time,
+                ompl_cost=price.cost if name in PRICED_CASES else math.nan,
+                ompl_mean_clearance_m=price.mean_clearance_m,
                 ompl_min_clearance_m=min_clearance_m(robot, ompl_points),
                 trajopt_iterations=counter.iterations,
                 trajopt_status=example.node_info(result, TRAJOPT_NODE).status_message,
@@ -295,16 +340,20 @@ def report(seeds: Sequence[int], *, timeout_s: float = SEED_CHILD_TIMEOUT_S) -> 
 def _cell(field: str, value) -> str:
     if field.endswith("_m"):
         return f"{value * MM_PER_M:.1f}"
+    if field in FOUR_DECIMAL_FIELDS:
+        return f"{value:.4f}"
     if isinstance(value, float):
         return f"{value:.2f}"
     return str(value)
 
 
-def to_markdown(rows: Sequence[SeedRow], *, commit: str, platform: str) -> str:
-    """A Markdown table of `rows`, headed by N (distinct seeds), commit and platform."""
+def to_markdown(rows: Sequence[SeedRow], *, commit: str, platform: str, load: str) -> str:
+    """A Markdown table of `rows`, headed by N (distinct seeds), commit, platform and load."""
     n_seeds = len({row.seed for row in rows})
     lines = [
-        f"N = {n_seeds} seeds, commit `{commit}`, {platform}, pipeline `{VARIANT_PIPELINE}`.",
+        f"N = {n_seeds} seeds, commit `{commit}`, {platform}, load {load} (1 / 5 / 15 min), "
+        f"pipeline `{VARIANT_PIPELINE}`, {example.NUM_PLANNERS} planners: they race, so a seed "
+        "does not pin a row. `ompl_cost` is nan where the clearance term does not price the case.",
         "",
         "| " + " | ".join(title for _, title in COLUMNS) + " |",
         "|" + "---|" * len(COLUMNS),
@@ -358,13 +407,16 @@ def main() -> int:
         if args.json:
             print(json.dumps([asdict(row) for row in rows]))
         else:
-            print(to_markdown(rows, commit=_commit(), platform=_platform()))
+            print(to_markdown(rows, commit=_commit(), platform=_platform(), load=_load()))
         return 0
 
+    load_before = _load()
     rows = report(REPORT_SEEDS)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "rows.json").write_text(json.dumps([asdict(row) for row in rows], indent=2))
-    table = to_markdown(rows, commit=_commit(), platform=_platform())
+    table = to_markdown(
+        rows, commit=_commit(), platform=_platform(), load=f"{load_before} -> {_load()}"
+    )
     (args.out_dir / "table.md").write_text(table)
     print(table)
     return 0
@@ -372,6 +424,11 @@ def main() -> int:
 
 def _platform() -> str:
     return f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
+
+
+def _load() -> str:
+    """Load averages over 1, 5 and 15 min."""
+    return " / ".join(f"{value:.2f}" for value in os.getloadavg())
 
 
 if __name__ == "__main__":
