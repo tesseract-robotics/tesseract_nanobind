@@ -286,8 +286,8 @@ def _zip_wheel(tmp_path: Path, env_lib: Path, name: str) -> Path:
     _wheel_tree(tree, env_lib)
     info = tree / "tesseract_robotics-1.dist-info"
     info.mkdir()
-    (info / "RECORD").write_text("")
-    (info / "WHEEL").write_text("Tag: cp312-abi3-macosx_14_0_arm64\n")
+    (info / "RECORD").write_text("", newline="\n")
+    (info / "WHEEL").write_text("Tag: cp312-abi3-macosx_14_0_arm64\n", newline="\n")
     wheel = tmp_path / name
     repair.pack(tree, wheel)
     return wheel
