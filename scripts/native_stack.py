@@ -52,6 +52,22 @@ LINUX_COLCON_WORKERS = "2"
 # Upstream headers use std::runtime_error without <stdexcept>; the distro Boost pulled it in
 # transitively, vcpkg's does not (tesseract-robotics/tesseract_planning#802).
 LINUX_CXXFLAGS = "-include stdexcept"
+# Coal and its tesseract contact-manager plugin, as the 0.36 reference build: no
+# Python interface, tests, docs or qhull; no hpp-fcl compatibility headers; no plugin benchmarks.
+# Coal finds its jrl-cmakemodules as the colcon package of that name (dependencies.rosinstall).
+# Per package, through a colcon meta file (colcon appends a package's meta cmake-args to the
+# command line's), so the other packages configure exactly as on public main.
+PACKAGE_CMAKE_ARGS: dict[str, tuple[str, ...]] = {
+    "coal": (
+        "-DBUILD_PYTHON_INTERFACE=OFF",
+        "-DBUILD_TESTING=OFF",
+        "-DINSTALL_DOCUMENTATION=OFF",
+        "-DCOAL_HAS_QHULL=OFF",
+        "-DCOAL_BACKWARD_COMPATIBILITY_WITH_HPP_FCL=OFF",
+    ),
+    "tesseract_collision_coal": ("-DTESSERACT_ENABLE_BENCHMARKING=OFF",),
+}
+COLCON_META = "colcon.meta"
 # The plugin loaders' compiled-in default search path. Left at its default, the install's lib
 # directory is baked into libtesseract_{collision,kinematics,visualization,task_composer}, and
 # repair_macos_wheel.py refuses them: on the build host that directory exists and every factory
@@ -149,6 +165,11 @@ class Stack:
     def install(self) -> Path:
         """TESSERACT_CPP_PREFIX."""
         return self.root / "ws" / "install"
+
+    @property
+    def colcon_meta(self) -> Path:
+        """Per-package colcon arguments (PACKAGE_CMAKE_ARGS), written by the colcon stage."""
+        return self.root / "ws" / COLCON_META
 
     @property
     def vcpkg_root(self) -> Path:
@@ -447,6 +468,8 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
         *ignore,
         "--event-handlers",
         "console_cohesion+",
+        "--metas",
+        str(stack.colcon_meta),
         "--cmake-args",
         *cmake_args,
     ]
@@ -459,6 +482,8 @@ def build_colcon(stack: Stack) -> None:
     if not stack.src.is_dir():
         raise MissingInputError(f"{stack.src}: run the sources stage first")
     args, env = colcon_command(stack)
+    meta = {"names": {name: {"cmake-args": list(a)} for name, a in PACKAGE_CMAKE_ARGS.items()}}
+    stack.colcon_meta.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
     run(args, env=env, cwd=stack.root / "ws")
 
 

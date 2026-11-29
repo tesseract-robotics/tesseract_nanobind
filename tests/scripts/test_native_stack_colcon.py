@@ -1,6 +1,7 @@
 """scripts/native_stack.py: the colcon cmake args the wheel build relies on."""
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -36,6 +37,56 @@ def test_macos_build_ignores_homebrew_prefixes(tmp_path, monkeypatch):
     assert "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" in _cmake_args(
         tmp_path, "arm64-osx-dynamic-release", monkeypatch
     )
+
+
+def test_coal_is_built_without_python_tests_docs_or_qhull(tmp_path, monkeypatch):
+    coal = native_stack.PACKAGE_CMAKE_ARGS["coal"]
+    for flag in (
+        "-DBUILD_PYTHON_INTERFACE=OFF",
+        "-DBUILD_TESTING=OFF",
+        "-DINSTALL_DOCUMENTATION=OFF",
+        "-DCOAL_HAS_QHULL=OFF",
+        "-DCOAL_BACKWARD_COMPATIBILITY_WITH_HPP_FCL=OFF",
+    ):
+        assert flag in coal
+    assert native_stack.PACKAGE_CMAKE_ARGS["tesseract_collision_coal"] == (
+        "-DTESSERACT_ENABLE_BENCHMARKING=OFF",
+    )
+
+
+@pytest.mark.parametrize(
+    "triplet", ["arm64-osx-dynamic-release", "x64-linux-dynamic-release", "x64-windows-release"]
+)
+def test_coal_args_reach_coal_only(tmp_path, monkeypatch, triplet):
+    """The Coal options go to coal and its plugin through the meta file, not to every package."""
+    args = _cmake_args(tmp_path, triplet, monkeypatch)
+    for flags in native_stack.PACKAGE_CMAKE_ARGS.values():
+        assert not set(flags) & set(args)
+    # On osx the stack needs a libomp prefix; _stack's stand-in satisfies it.
+    stack = _stack(tmp_path, triplet, monkeypatch)
+    full, _env = native_stack.colcon_command(stack)
+    assert full[full.index("--metas") + 1] == str(stack.colcon_meta)
+
+
+def test_colcon_meta_names_each_package_args(tmp_path, monkeypatch):
+    monkeypatch.setattr(native_stack, "require_tool", lambda name: name)
+    stack = native_stack.Stack(
+        triplet="x64-linux-dynamic-release",
+        root=tmp_path / "root",
+        binary_cache=tmp_path / "cache",
+        libomp_prefix=None,
+    )
+    stack.vcpkg_prefix.mkdir(parents=True)
+    stack.src.mkdir(parents=True)
+    monkeypatch.setattr(native_stack, "run", lambda args, env=None, cwd=None: None)
+    native_stack.build_colcon(stack)
+    meta = json.loads(stack.colcon_meta.read_text())
+    assert meta == {
+        "names": {
+            name: {"cmake-args": list(flags)}
+            for name, flags in native_stack.PACKAGE_CMAKE_ARGS.items()
+        }
+    }
 
 
 def test_colcon_without_sources_names_the_sources_stage(tmp_path, monkeypatch):

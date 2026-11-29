@@ -121,8 +121,9 @@ Which body lands in slot 0 is the contact manager's choice, and the bindings do 
 It is not alphabetical and not the map key's `first()`. In a two-object test, Bullet's default
 `BulletDiscreteBVHManager` put the object added last in slot 0, `BulletDiscreteSimpleManager`
 and `FCLDiscreteBVHManager` the object added first; renaming the objects or cloning the manager
-changed neither. For a cast
-of a moving object against a static one, Bullet's cast managers put the moving object in slot 1.
+changed neither; Coal's `CoalDiscreteBVHManager` put the object added last in slot 0. For a cast
+of a moving object against a static one, Bullet's cast managers and `CoalCastBVHManager` put the
+moving object in slot 1.
 Treat all of this as observed, not promised: find each body by its id, as below.
 
 ### Reading every result as arrays
@@ -304,6 +305,26 @@ manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
 ```
 
 Each continuous `ContactResult` says where along the sweep the contact happened. `cc_time[i]` is in `[0, 1]` for a cast link `i` and `-1` for a static one. `cc_type[i]` is a `ContinuousCollisionType`: `CCType_Time0`, `CCType_Time1`, `CCType_Between`, or `CCType_None` for a link that was not cast.
+
+### Counting narrowphase tests
+
+`narrowphaseStats()` returns the calling thread's totals of the tests its contact queries ran, as
+a read-only `NarrowphaseStats`. `leaf_tests` counts narrowphase calls on one mesh triangle
+against one convex shape, `primitive_tests` calls on two shapes neither of which is a triangle,
+and `box_tests` bounding-volume tests. The Bullet and Coal managers count; FCL does not.
+`box_tests` counts different tests in each engine, so compare it only within one engine.
+
+```python
+from tesseract_robotics.collision import narrowphaseStats, resetNarrowphaseStats
+
+resetNarrowphaseStats()
+manager.contactTest(contacts, request)
+stats = narrowphaseStats()
+print(stats.leaf_tests, stats.primitive_tests, stats.box_tests)
+```
+
+The totals are thread-local and never reset on their own. A query counts on the thread that runs
+it, and `resetNarrowphaseStats()` zeroes only the calling thread's totals.
 
 ## Check a trajectory
 

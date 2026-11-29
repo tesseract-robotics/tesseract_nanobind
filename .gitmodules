@@ -15,3 +15,11 @@
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git
 	branch = nanobind-pin/719de13c
+[submodule "upstream/coal"]
+	path = upstream/coal
+	url = https://github.com/jf---/coal.git
+	branch = nanobind-pin/06e72602
+[submodule "upstream/tesseract_collision_coal"]
+	path = upstream/tesseract_collision_coal
+	url = https://github.com/jf---/tesseract_collision_coal.git
+	branch = nanobind-pin/b8b96d21

@@ -52,6 +52,8 @@ SITE_PACKAGES_TO_ENV_LIB = 2
 # Loaded with dlopen, so no load command leads to them.
 PLUGINS = (
     "libtesseract_collision_bullet_factories.dylib",
+    # Its closure brings libtesseract_collision_coal_coal and libcoal.
+    "libtesseract_collision_coal_coal_factories.dylib",
     "libtesseract_collision_fcl_factories.dylib",
     "libtesseract_kinematics_factories.dylib",
     "libtesseract_kinematics_kdl_factories.dylib",

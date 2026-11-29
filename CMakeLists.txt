@@ -75,6 +75,8 @@ find_package(tesseract REQUIRED COMPONENTS collision_vhacd)
 find_package(tesseract REQUIRED COMPONENTS state_solver)
 find_package(tesseract REQUIRED COMPONENTS kinematics)
 find_package(tesseract REQUIRED COMPONENTS environment)
+# The Coal contact managers: a separate project (tesseract_collision_coal), installed beside tesseract.
+find_package(tesseract_collision_coal REQUIRED COMPONENTS coal)
 find_package(tesseract_planning REQUIRED COMPONENTS command_language)
 
 # Plugin factory libraries are loaded at runtime by boost_plugin_loader and are mostly not exported
@@ -106,6 +108,7 @@ endmacro()
 
 tesseract_nb_find_plugin_target(tesseract_collision_bullet_factories tesseract::collision)
 tesseract_nb_find_plugin_target(tesseract_collision_fcl_factories tesseract::collision)
+tesseract_nb_find_plugin_target(tesseract_collision_coal_coal_factories tesseract::tesseract_collision_coal_coal)
 tesseract_nb_find_plugin_target(tesseract_kinematics_kdl_factories tesseract::kinematics)
 tesseract_nb_find_plugin_target(tesseract_kinematics_opw_factory tesseract::kinematics)
 tesseract_nb_find_plugin_target(tesseract_kinematics_ur_factory tesseract::kinematics)
@@ -223,6 +226,8 @@ add_tesseract_nanobind_extension(
   tesseract::common
   tesseract::tesseract_collision_bullet_factories
   tesseract::tesseract_collision_fcl_factories
+  tesseract::tesseract_collision_coal_coal
+  tesseract::tesseract_collision_coal_coal_factories
 )
 
 # Add tesseract_state_solver module

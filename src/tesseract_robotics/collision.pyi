@@ -1034,6 +1034,37 @@ class ContinuousContactManager:
         The object's world transform; raises IndexError for an id the manager does not hold.
         """
 
+class NarrowphaseStats:
+    """
+    Narrowphase totals on one thread since its last resetNarrowphaseStats().
+    """
+
+    @property
+    def leaf_tests(self) -> int:
+        """
+        Narrowphase calls on one primitive (or its cast hull) against one mesh triangle.
+        """
+
+    @property
+    def primitive_tests(self) -> int:
+        """Narrowphase calls on two primitives, no triangle."""
+
+    @property
+    def box_tests(self) -> int:
+        """
+        Bounding-volume tests inside mesh hierarchies; counted per engine, not comparable across engines.
+        """
+
+def narrowphaseStats() -> NarrowphaseStats:
+    """
+    A copy of the calling thread's narrowphase totals since its last resetNarrowphaseStats().
+    """
+
+def resetNarrowphaseStats() -> None:
+    """
+    Zero the calling thread's narrowphase totals; other threads' totals are unchanged.
+    """
+
 class ImplicitSDFShape:
     """
     Callback representation of a signed-distance shape in world coordinates.

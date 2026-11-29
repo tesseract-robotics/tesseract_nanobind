@@ -10,6 +10,8 @@ packages = [
   "boost-serialization", "boost-filesystem",
   "boost-stacktrace", "boost-algorithm",
   "boost-format", "cereal",
+  # tesseract_collision_coal; coal itself needs only packages listed here.
+  "boost-system",
   "tinyxml2", "spdlog", "assimp",
   "urdfdom", "octomap", "orocos-kdl", "pcl",
   "gtest", "benchmark", "flann", "jsoncpp",
