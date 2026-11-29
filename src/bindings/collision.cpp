@@ -19,6 +19,7 @@
 #include <tesseract/collision/contact_managers_plugin_factory.h>
 #include <tesseract/collision/contact_result_validator.h>
 #include <tesseract/collision/implicit_sdf_collision_solver.h>
+#include <tesseract/collision/narrowphase_stats.h>
 
 // tesseract_common for types
 #include <tesseract/common/allowed_collision_matrix.h>
@@ -53,6 +54,7 @@
 // bundle them; the anchors register the bundled copies with the plugin loader at import
 #include <tesseract/collision/bullet/bullet_factories.h>
 #include <tesseract/collision/fcl/fcl_factories.h>
+#include <tesseract/collision/coal/coal_factories.h>
 #include <boost_plugin_loader/utils.h>
 // VHACD_GOOGOL_SIZE is defined only inside VHACD.h's implementation section: if it is set here, this
 // TU compiled a second V-HACD copy (an ODR and size hazard, not a link error). Fails the build on
@@ -284,6 +286,8 @@ public:
 NB_MODULE(collision, m) {
     boost_plugin_loader::addSymbolLibraryToSearchLibrariesEnv(tc::BulletFactoriesAnchor(), "TESSERACT_CONTACT_MANAGERS_PLUGINS");
     boost_plugin_loader::addSymbolLibraryToSearchLibrariesEnv(tc::FCLFactoriesAnchor(), "TESSERACT_CONTACT_MANAGERS_PLUGINS");
+    boost_plugin_loader::addSymbolLibraryToSearchLibrariesEnv(tc::tesseract_collision_coal::CoalFactoriesAnchor(),
+                                                              "TESSERACT_CONTACT_MANAGERS_PLUGINS");
 
     // Import geometry module for tesseract::geometry::{Geometry,Mesh,ConvexMesh} (else stubs quote the
     // C++ name). It imports tesseract_common in turn, which covers Isometry3d, ACM and CollisionMarginData.
@@ -820,6 +824,23 @@ NB_MODULE(collision, m) {
              nb::keep_alive<0, 1>(), "An independent copy; it keeps this object alive (gh-72).");
     // After the cast (pose1, pose2) overloads: a (dict, dict) call is the cast map overload.
     bind_batch_collision_objects(continuous_contact_manager);
+
+    // ========== Narrowphase counters (narrowphase_stats.h) ==========
+    // Thread-local totals that both engines' narrowphase sites increment; each call reads or resets
+    // the calling thread's totals only. Value reads: the GIL is held (never released for a getter).
+    nb::class_<tc::NarrowphaseStats>(m, "NarrowphaseStats",
+                                     "Narrowphase totals on one thread since its last resetNarrowphaseStats().")
+        .def_ro("leaf_tests", &tc::NarrowphaseStats::leaf_tests,
+                "Narrowphase calls on one primitive (or its cast hull) against one mesh triangle.")
+        .def_ro("primitive_tests", &tc::NarrowphaseStats::primitive_tests,
+                "Narrowphase calls on two primitives, no triangle.")
+        .def_ro("box_tests", &tc::NarrowphaseStats::box_tests,
+                "Bounding-volume tests inside mesh hierarchies; counted per engine, not comparable across "
+                "engines.");
+    m.def("narrowphaseStats", &tc::narrowphaseStats,
+          "A copy of the calling thread's narrowphase totals since its last resetNarrowphaseStats().");
+    m.def("resetNarrowphaseStats", &tc::resetNarrowphaseStats,
+          "Zero the calling thread's narrowphase totals; other threads' totals are unchanged.");
 
     // ========== Implicit SDF collision solver (implicit_sdf_collision_solver.h) ==========
     // `distance` / `gradient` may be Python callables; nanobind takes the GIL to call them, so
