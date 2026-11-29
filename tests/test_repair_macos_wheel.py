@@ -190,6 +190,147 @@ def test_verify_catches_a_reference_to_a_file_not_in_the_wheel(tmp_path):
     assert "libgone" in problems[0]
 
 
+def _image(path: Path, *chunks: bytes) -> Path:
+    """A stand-in Mach-O: the scan reads bytes, so the header doesn't matter."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0".join(chunks) + b"\0")
+    return path
+
+
+def _wheel_tree(root: Path, env_lib: Path) -> None:
+    bundle = root / repair.BUNDLE
+    _image(bundle / "libtesseract_task_composer.dylib", b"plugin", str(env_lib).encode())
+    _image(bundle / "libclean.dylib", b"@loader_path/libtesseract_task_composer.dylib")
+    _image(root / repair.PACKAGE / "_ext.abi3.so", b"x", str(env_lib).encode(), b"y")
+
+
+def test_needles_cover_the_path_as_given_and_its_realpath(tmp_path):
+    real = tmp_path / "real" / "lib"
+    real.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    given = tmp_path / "link" / "lib"
+    assert repair.build_lib_needles((given,)) == (str(given).encode(), str(real).encode())
+
+
+def test_needles_of_a_resolved_path_are_one(tmp_path):
+    assert repair.build_lib_needles((tmp_path, tmp_path)) == (str(tmp_path.resolve()).encode(),)
+
+
+def test_scan_finds_the_build_lib_baked_in(tmp_path):
+    env_lib = tmp_path / "env" / "lib"
+    image = _image(tmp_path / "libx.dylib", b"head", str(env_lib).encode(), b"tail")
+    assert repair.baked_paths_in(image, (str(env_lib).encode(),)) == (str(env_lib),)
+
+
+def test_scan_of_a_library_without_the_path_is_empty(tmp_path):
+    image = _image(tmp_path / "libx.dylib", b"/usr/lib/libSystem.B.dylib")
+    assert repair.baked_paths_in(image, (str(tmp_path / "env" / "lib").encode(),)) == ()
+
+
+def test_scan_ignores_the_wheels_own_relative_references(tmp_path):
+    image = _image(
+        tmp_path / "libx.dylib",
+        b"@rpath/libomp.dylib",
+        b"@loader_path/../../../..",
+        b"@loader_path/libtesseract_common.dylib",
+        b"lib",
+    )
+    assert repair.baked_paths_in(image, (str(tmp_path / "env" / "lib").encode(),)) == ()
+
+
+def test_a_baked_build_path_is_refused_naming_library_and_path(tmp_path):
+    env_lib = tmp_path / "env" / "lib"
+    _wheel_tree(tmp_path / "wheel", env_lib)
+    with pytest.raises(repair.BakedBuildPathError) as raised:
+        repair.check_baked_build_paths(tmp_path / "wheel", (env_lib,), allow=False)
+    message = str(raised.value)
+    assert "libtesseract_task_composer.dylib" in message
+    assert "_ext.abi3.so" in message
+    assert "libclean.dylib" not in message
+    assert str(env_lib) in message
+    assert "second copy" in message
+    for variable in (
+        "TESSERACT_TASK_COMPOSER_PLUGIN_PATH",
+        "TESSERACT_KINEMATICS_PLUGIN_PATH",
+        "TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH",
+        "TESSERACT_VISUALIZATION_PLUGIN_PATH",
+    ):
+        assert variable in message
+    # The CMake sets them unconditionally, so a bare -D is not enough.
+    assert "unconditionally" in message
+    assert "command line" in message
+    assert "no build directory" in message
+
+
+def test_the_opt_out_warns_listing_every_library_and_does_not_raise(tmp_path):
+    env_lib = tmp_path / "env" / "lib"
+    _wheel_tree(tmp_path / "wheel", env_lib)
+    with pytest.warns(repair.BakedBuildPathWarning) as caught:
+        repair.check_baked_build_paths(tmp_path / "wheel", (env_lib,), allow=True)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert "libtesseract_task_composer.dylib" in message
+    assert "_ext.abi3.so" in message
+    assert str(env_lib) in message
+
+
+def test_a_clean_wheel_passes_silently(tmp_path, recwarn):
+    root = tmp_path / "wheel"
+    _image(root / repair.BUNDLE / "libclean.dylib", b"@loader_path/liby.dylib")
+    repair.check_baked_build_paths(root, (tmp_path / "env" / "lib",), allow=False)
+    assert len(recwarn) == 0
+
+
+def _zip_wheel(tmp_path: Path, env_lib: Path, name: str) -> Path:
+    tree = tmp_path / "tree"
+    _wheel_tree(tree, env_lib)
+    info = tree / "tesseract_robotics-1.dist-info"
+    info.mkdir()
+    (info / "RECORD").write_text("")
+    (info / "WHEEL").write_text("Tag: cp312-abi3-macosx_14_0_arm64\n")
+    wheel = tmp_path / name
+    repair.pack(tree, wheel)
+    return wheel
+
+
+@pytest.fixture
+def no_otool(monkeypatch):
+    """Skip the Mach-O rewriting; the baked-path check reads bytes only."""
+    monkeypatch.setattr(repair, "bundle_closure", lambda root, env_lib: None)
+    monkeypatch.setattr(repair, "bundle_anchored_closure", lambda root, lib_dirs: {})
+    monkeypatch.setattr(repair, "verify", lambda root: None)
+
+
+_WHEEL_NAME = "tesseract_robotics-1-cp312-abi3-macosx_14_0_arm64.whl"
+
+
+def test_repair_refuses_a_baked_build_path_by_default(tmp_path, no_otool):
+    env_lib = tmp_path / "env" / "lib"
+    env_lib.mkdir(parents=True)
+    wheel = _zip_wheel(tmp_path, env_lib, _WHEEL_NAME)
+    with pytest.raises(repair.BakedBuildPathError):
+        repair.repair(wheel, env_lib, tmp_path / "out")
+
+
+def test_anchored_repair_refuses_a_baked_build_path_by_default(tmp_path, no_otool):
+    env_lib = tmp_path / "env" / "lib"
+    env_lib.mkdir(parents=True)
+    wheel = _zip_wheel(tmp_path, env_lib, _WHEEL_NAME)
+    with pytest.raises(repair.BakedBuildPathError):
+        repair.repair_anchored(wheel, (env_lib,), tmp_path / "out")
+
+
+def test_anchored_repair_with_the_opt_out_warns_and_writes_the_wheel(tmp_path, no_otool):
+    env_lib = tmp_path / "env" / "lib"
+    env_lib.mkdir(parents=True)
+    wheel = _zip_wheel(tmp_path, env_lib, _WHEEL_NAME)
+    with pytest.warns(repair.BakedBuildPathWarning):
+        repaired = repair.repair_anchored(
+            wheel, (env_lib,), tmp_path / "out", allow_baked_build_path=True
+        )
+    assert repaired.exists()
+
+
 def test_the_declared_target_is_the_native_stacks():
     import native_stack
 
@@ -301,7 +442,9 @@ def test_patched_yaml_keeps_its_bytes_on_every_platform(tmp_path, windows_text_i
 def test_repaired_wheel_record_hashes_the_metadata_bytes_it_packs(tmp_path, no_otool):
     lib = tmp_path / "lib"
     lib.mkdir()
-    repaired = repair.repair_anchored(_zip_wheel(tmp_path), (lib,), tmp_path / "out")
+    # The images carry another directory than the repair's lib dir: no baked build path.
+    wheel_in = _zip_wheel(tmp_path, tmp_path / "elsewhere" / "lib", _WHEEL_NAME)
+    repaired = repair.repair_anchored(wheel_in, (lib,), tmp_path / "out")
     with zipfile.ZipFile(repaired) as archive:
         wheel = archive.read("tesseract_robotics-1.dist-info/WHEEL")
         record = archive.read("tesseract_robotics-1.dist-info/RECORD").decode()
@@ -325,28 +468,6 @@ def test_a_tag_pip_never_matches_is_refused(tmp_path):
         repair.retag_macos(tmp_path, "pkg-1-cp312-abi3-macosx_12_0_arm64.whl", (15, 3, 0))
 
 
-_WHEEL_NAME = "tesseract_robotics-1-cp312-abi3-macosx_14_0_arm64.whl"
-
-
-def _zip_wheel(tmp_path: Path) -> Path:
-    """A wheel with only its metadata: the Mach-O stages are replaced in these tests."""
-    wheel = tmp_path / _WHEEL_NAME
-    with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr(
-            "tesseract_robotics-1.dist-info/WHEEL",
-            "Wheel-Version: 1.0\nTag: cp312-abi3-macosx_14_0_arm64\n",
-        )
-        archive.writestr("tesseract_robotics-1.dist-info/RECORD", "")
-    return wheel
-
-
-@pytest.fixture
-def no_otool(monkeypatch):
-    """Skip the Mach-O rewriting and verification; the tag decisions read no binary."""
-    monkeypatch.setattr(repair, "bundle_anchored_closure", lambda root, lib_dirs: {})
-    monkeypatch.setattr(repair, "verify", lambda root: None)
-
-
 def test_anchored_repair_refuses_a_closure_above_the_deployment_target(
     tmp_path, no_otool, monkeypatch
 ):
@@ -355,17 +476,22 @@ def test_anchored_repair_refuses_a_closure_above_the_deployment_target(
         "bundle_anchored_closure",
         lambda root, lib_dirs: {"tesseract_robotics/.dylibs/libqpOASES.3.2.dylib": (15, 3, 0)},
     )
-    lib = tmp_path / "lib"
-    lib.mkdir()
+    env_lib = tmp_path / "env" / "lib"
+    env_lib.mkdir(parents=True)
+    wheel = _zip_wheel(tmp_path, env_lib, _WHEEL_NAME)
     with pytest.raises(repair.DeploymentTargetExceededError, match="libqpOASES"):
-        repair.repair_anchored(_zip_wheel(tmp_path), (lib,), tmp_path / "out")
+        repair.repair_anchored(wheel, (env_lib,), tmp_path / "out", allow_baked_build_path=True)
     assert not list((tmp_path / "out").glob("*.whl"))
 
 
 def test_anchored_repair_names_the_wheel_for_the_deployment_target(tmp_path, no_otool):
-    lib = tmp_path / "lib"
-    lib.mkdir()
-    repaired = repair.repair_anchored(_zip_wheel(tmp_path), (lib,), tmp_path / "out")
+    env_lib = tmp_path / "env" / "lib"
+    env_lib.mkdir(parents=True)
+    wheel = _zip_wheel(tmp_path, env_lib, _WHEEL_NAME)
+    with pytest.warns(repair.BakedBuildPathWarning):
+        repaired = repair.repair_anchored(
+            wheel, (env_lib,), tmp_path / "out", allow_baked_build_path=True
+        )
     major, minor, _patch = repair.DEPLOYMENT_TARGET
     assert repaired.name == f"tesseract_robotics-1-cp312-abi3-macosx_{major}_{minor}_arm64.whl"
     with zipfile.ZipFile(repaired) as archive:

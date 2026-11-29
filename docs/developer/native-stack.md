@@ -60,6 +60,25 @@ A sub-build that has configured once keeps its cached `CMAKE_OSX_DEPLOYMENT_TARG
 skips the sub-builds. Changing the target therefore needs a fresh `ws/build` and `ws/install`;
 ccache recompiles, since the target is part of every compile command.
 
+## Plugin search path
+
+Left at their default, tesseract and tesseract_planning compile `${CMAKE_INSTALL_PREFIX}/lib` into
+`libtesseract_{collision,kinematics,visualization,task_composer}` as the plugin loaders' search
+path. On the build host that directory exists, so every plugin factory would load a second copy of
+the stack from it beside the wheel's. The colcon stage passes
+`TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH`, `TESSERACT_KINEMATICS_PLUGIN_PATH`,
+`TESSERACT_VISUALIZATION_PLUGIN_PATH` and `TESSERACT_TASK_COMPOSER_PLUGIN_PATH` as the placeholder
+`@PLUGIN_PATH@` (`PLUGIN_PATH_VARIABLES`), which names no directory: the wheel loads its factories
+by path through the binding's anchors. It needs tesseract `c2c50332` and tesseract_planning
+`719de13c`, whose CMake takes these from `-D` instead of setting them unconditionally.
+`repair_macos_wheel.py` refuses a wheel whose bundled images still carry the build lib directory
+as a string (`BakedBuildPathError`); `--allow-baked-build-path` downgrades it to a warning.
+
+On macOS colcon also configures with `CMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local`
+(`MACOS_IGNORED_PREFIXES`): an optional dependency vcpkg does not provide is then absent instead of
+a Homebrew library no wheel can bundle (tesseract's tinyvdb found `/opt/homebrew/lib/libblosc.dylib`).
+`find_program` still searches `PATH`, so Homebrew's ninja, cmake and pkg-config keep working.
+
 ## CI
 
 `wheels.yml` runs `sources`, `vcpkg` and `colcon` as separate steps (the vcpkg binary archives are

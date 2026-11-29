@@ -6,10 +6,12 @@
 	url = https://github.com/tesseract-robotics/boost_plugin_loader.git
 [submodule "upstream/tesseract"]
 	path = upstream/tesseract
-	url = https://github.com/tesseract-robotics/tesseract.git
+	url = https://github.com/jf---/tesseract.git
+	branch = nanobind-pin/c2c50332
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/tesseract-robotics/trajopt.git
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
-	url = https://github.com/tesseract-robotics/tesseract_planning.git
+	url = https://github.com/jf---/tesseract_planning.git
+	branch = nanobind-pin/719de13c

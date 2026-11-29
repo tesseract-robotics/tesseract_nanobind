@@ -52,6 +52,28 @@ LINUX_COLCON_WORKERS = "2"
 # Upstream headers use std::runtime_error without <stdexcept>; the distro Boost pulled it in
 # transitively, vcpkg's does not (tesseract-robotics/tesseract_planning#802).
 LINUX_CXXFLAGS = "-include stdexcept"
+# The plugin loaders' compiled-in default search path. Left at its default, the install's lib
+# directory is baked into libtesseract_{collision,kinematics,visualization,task_composer}, and
+# repair_macos_wheel.py refuses them: on the build host that directory exists and every factory
+# would load a second copy of the stack from it. The wheel loads its factories by path through the
+# binding's anchors, so the default names a placeholder (the one the env-lib repair writes into the
+# bundled task composer YAML), not a directory. Needs tesseract and tesseract_planning that take
+# these from -D (tesseract c2c50332 and tesseract_planning 719de13c, dependencies.rosinstall).
+PLUGIN_PATH_PLACEHOLDER = "@PLUGIN_PATH@"
+PLUGIN_PATH_VARIABLES = (
+    "TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH",
+    "TESSERACT_KINEMATICS_PLUGIN_PATH",
+    "TESSERACT_VISUALIZATION_PLUGIN_PATH",
+    "TESSERACT_TASK_COMPOSER_PLUGIN_PATH",
+)
+# macOS: find_package/find_library/find_path search vcpkg's prefix and the stack's, not Homebrew's,
+# so an optional dependency vcpkg does not provide is absent rather than a Homebrew library no wheel
+# can bundle. Observed: without it tesseract's tinyvdb finds /opt/homebrew/lib/libblosc.dylib
+# (find_library through the PATH-derived prefix /opt/homebrew); with it BLOSC_LIBRARY is NOTFOUND.
+# Tools are untouched: find_program still searches PATH directories (with it, colcon's configure
+# found /opt/homebrew/bin/dot), so CI's Homebrew ninja, cmake and pkg-config keep working, and
+# libomp is passed by path (openmp_args).
+MACOS_IGNORED_PREFIXES = ("/opt/homebrew", "/usr/local")
 
 
 class NativeStackError(RuntimeError):
@@ -389,6 +411,7 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
         "-DTESSERACT_PLUGIN_FACTORY_CALLBACKS=ON",
         "-DTESSERACT_BUILD_TRAJOPT_IFOPT=ON",
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        *(f"-D{variable}={PLUGIN_PATH_PLACEHOLDER}" for variable in PLUGIN_PATH_VARIABLES),
     ]
     extra: list[str] = []
     if host == "linux":
@@ -406,6 +429,7 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
             "-DVCPKG_APPLOCAL_DEPS=OFF",
             "-DTESSERACT_ENABLE_TESTING=OFF",
             f"-DCMAKE_OSX_DEPLOYMENT_TARGET={OSX_DEPLOYMENT_TARGET}",
+            f"-DCMAKE_IGNORE_PREFIX_PATH={';'.join(MACOS_IGNORED_PREFIXES)}",
             *stack.openmp_args(prefix="-D"),
             f"-Dtcmalloc_minimal_LIBRARY={stack.vcpkg_prefix / 'lib' / 'libtcmalloc_minimal.dylib'}",
         ]
@@ -432,6 +456,8 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
 def build_colcon(stack: Stack) -> None:
     if not stack.vcpkg_prefix.is_dir():
         raise MissingInputError(f"{stack.vcpkg_prefix}: run the vcpkg stage first")
+    if not stack.src.is_dir():
+        raise MissingInputError(f"{stack.src}: run the sources stage first")
     args, env = colcon_command(stack)
     run(args, env=env, cwd=stack.root / "ws")
 

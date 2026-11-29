@@ -1,4 +1,4 @@
-"""scripts/native_stack.py: the macOS deployment target reaches every build it starts."""
+"""scripts/native_stack.py: the colcon cmake args the wheel build relies on."""
 
 import importlib.util
 import sys
@@ -11,6 +11,59 @@ _spec = importlib.util.spec_from_file_location("native_stack", REPO / "scripts" 
 native_stack = importlib.util.module_from_spec(_spec)
 sys.modules["native_stack"] = native_stack
 _spec.loader.exec_module(native_stack)
+
+
+def _cmake_args(tmp_path: Path, triplet: str, monkeypatch) -> list[str]:
+    # The args are under test, not the machine: colcon need not be installed.
+    monkeypatch.setattr(native_stack, "require_tool", lambda name: name)
+    # openmp_args checks the libomp prefix's two files exist; empty stand-ins satisfy it.
+    libomp = tmp_path / "libomp"
+    (libomp / "include").mkdir(parents=True)
+    (libomp / "lib").mkdir()
+    (libomp / "include" / "omp.h").touch()
+    (libomp / "lib" / "libomp.dylib").touch()
+    stack = native_stack.Stack(
+        triplet=triplet,
+        root=tmp_path / "root",
+        binary_cache=tmp_path / "cache",
+        libomp_prefix=libomp,
+    )
+    args, _env = native_stack.colcon_command(stack)
+    return args[args.index("--cmake-args") + 1 :]
+
+
+def test_macos_build_ignores_homebrew_prefixes(tmp_path, monkeypatch):
+    assert "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" in _cmake_args(
+        tmp_path, "arm64-osx-dynamic-release", monkeypatch
+    )
+
+
+def test_colcon_without_sources_names_the_sources_stage(tmp_path, monkeypatch):
+    monkeypatch.setattr(native_stack, "require_tool", lambda name: name)
+    stack = native_stack.Stack(
+        triplet="x64-linux-dynamic-release",
+        root=tmp_path / "root",
+        binary_cache=tmp_path / "cache",
+        libomp_prefix=None,
+    )
+    stack.vcpkg_prefix.mkdir(parents=True)
+    monkeypatch.setattr(native_stack, "run", lambda args, env=None, cwd=None: None)
+    with pytest.raises(native_stack.MissingInputError, match="sources stage"):
+        native_stack.build_colcon(stack)
+
+
+@pytest.mark.parametrize(
+    "triplet", ["arm64-osx-dynamic-release", "x64-linux-dynamic-release", "x64-windows-release"]
+)
+def test_no_build_directory_is_the_plugin_search_path(tmp_path, monkeypatch, triplet):
+    args = _cmake_args(tmp_path, triplet, monkeypatch)
+    for variable in (
+        "TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH",
+        "TESSERACT_KINEMATICS_PLUGIN_PATH",
+        "TESSERACT_VISUALIZATION_PLUGIN_PATH",
+        "TESSERACT_TASK_COMPOSER_PLUGIN_PATH",
+    ):
+        assert f"-D{variable}=@PLUGIN_PATH@" in args
 
 
 def _stack(tmp_path: Path, triplet: str, monkeypatch) -> "native_stack.Stack":
