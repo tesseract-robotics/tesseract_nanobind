@@ -2,6 +2,7 @@
 
 import enum
 import json
+import math
 import re
 import subprocess
 import sys
@@ -21,6 +22,8 @@ sys.path.insert(0, str(SCRIPTS))
 
 import ompl_seed_report as report  # noqa: E402
 
+pytestmark = pytest.mark.ompl
+
 example = report.example
 
 # The remap check plans the threshold case with one planner, which reproduces on a seed. With the
@@ -30,11 +33,19 @@ example = report.example
 REMAP_CHECK_SEED = 1
 REMAP_CHECK_PLANNERS = 1
 REMAP_CHECK_PLANNING_TIME_S = 30.0
+# rad: the remap check's cost threshold. Lower is better for the Multi objective and `isSatisfied`
+# is `c < threshold`, so every finite cost meets +inf: the first pricing ends the loop, whatever
+# COST_THRESHOLD is, and a seed that would miss it cannot run time-limited and stop reproducing.
+# Not `MaximizeMinClearanceObjective`'s constructor default, also +inf, which is never satisfied
+# there because a larger clearance is better.
+REMAP_CHECK_THRESHOLD = math.inf
 
-# s: OMPL's cap on this child (30) + 3 x the worst whole-child pass seen (32.6, a first cold child
-# on a loaded macOS machine), 127.8 rounded up. The `--seed` child fits: 2 x 10 s caps + the same
-# 97.8.
-CHILD_HANG_DUMP_S = 130
+# s: the longest child this module runs. The remap child: OMPL's cap on it (30) + the report's
+# child overhead (`example.CHILD_OVERHEAD_S`, 214) = 244. The `--seed` child:
+# `report.SEED_CHILD_TIMEOUT_S`, 3 cases x (10 s cap + 1 s price bound) + 214 = 247. The larger, 247.
+CHILD_HANG_DUMP_S = max(
+    REMAP_CHECK_PLANNING_TIME_S + example.CHILD_OVERHEAD_S, report.SEED_CHILD_TIMEOUT_S
+)
 # s: the child dumps its stacks and exits this long before the parent would kill it, so a real hang
 # reports where it stuck (test_task_composer_lifetime.py).
 HANG_DUMP_MARGIN_S = 30
@@ -89,7 +100,7 @@ _REMAP_CHILD = textwrap.dedent(
     RNG_setSeed({seed})
     case = ex.run_case(
         "threshold",
-        ex.LengthAndClearanceProfile(ex.PATH_LENGTH_THRESHOLD_RAD),
+        ex.LengthAndClearanceProfile({threshold}),
         {planning_time},
         composer=composer,
         pipeline=pipeline,
@@ -193,14 +204,35 @@ def _run_child(
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-def _remap_child(arm: str) -> dict:
-    code = _REMAP_CHILD.format(
+def _source_of(value: float) -> str:
+    """`value` as child source that needs no import: `repr(math.inf)` is `inf`, a NameError there."""
+    return f"float({repr(value)!r})"
+
+
+def _remap_child_source() -> str:
+    return _REMAP_CHILD.format(
         scripts=str(SCRIPTS),
         seed=REMAP_CHECK_SEED,
+        threshold=_source_of(REMAP_CHECK_THRESHOLD),
         planning_time=REMAP_CHECK_PLANNING_TIME_S,
         planners=REMAP_CHECK_PLANNERS,
     )
-    return _run_child(arm, code, arm)
+
+
+def _remap_child(arm: str) -> dict:
+    return _run_child(arm, _remap_child_source(), arm)
+
+
+@pytest.mark.parametrize("value", [math.inf, example.COST_THRESHOLD])
+def test_a_threshold_reaches_the_child_source_as_itself(value):
+    """Evaluated with no names bound, as in the child before any import."""
+    assert eval(_source_of(value), {"__builtins__": {"float": float}}) == value
+
+
+def test_the_remap_child_plans_at_the_remap_threshold():
+    code = _remap_child_source()
+    compile(code, "<remap child>", "exec")
+    assert f"LengthAndClearanceProfile({_source_of(REMAP_CHECK_THRESHOLD)})" in code
 
 
 @pytest.fixture(scope="module")
@@ -344,11 +376,21 @@ def test_a_child_returns_its_last_line_as_json():
     assert _run_child(CANNED_ARM, code) == {"row": 1}
 
 
+CASES = ("default", "threshold", "convergence")
+CANNED_LOAD = "12.34 / 23.45 / 34.56"
+CANNED_PLATFORM = "Darwin arm64, Python 3.12.16"
+# rad: a canned threshold-case cost, with more decimals than the table prints.
+CANNED_COST = 3.123456
+
+
 def _row(seed: int, case: str) -> report.SeedRow:
     return report.SeedRow(
         seed=seed,
         case=case,
+        termination="OBJECTIVE_SATISFIED" if case == "threshold" else "TIME_LIMIT",
         ompl_wall_time_s=1.0,
+        ompl_cost=CANNED_COST if case == "threshold" else math.nan,
+        ompl_mean_clearance_m=0.025,
         ompl_min_clearance_m=0.03,
         trajopt_iterations=5,
         trajopt_status="Found valid solution",
@@ -358,32 +400,75 @@ def _row(seed: int, case: str) -> report.SeedRow:
     )
 
 
+def _table(rows) -> str:
+    return report.to_markdown(rows, commit="abc1234", platform=CANNED_PLATFORM, load=CANNED_LOAD)
+
+
 def test_to_markdown_has_one_row_per_seed_and_case():
-    rows = [_row(seed, case) for seed in (1, 2) for case in ("default", "threshold")]
+    rows = [_row(seed, case) for seed in (1, 2) for case in CASES]
 
-    table = report.to_markdown(rows, commit="abc1234", platform="Darwin arm64")
+    lines = _table(rows).splitlines()
 
-    lines = table.splitlines()
     data_rows = [line for line in lines if line.startswith("| ") and line[2].isdigit()]
-    assert len(data_rows) == 4
+    assert len(data_rows) == 6
     header = "\n".join(line for line in lines if not line.startswith("|"))
     assert "N = 2" in header
     assert "abc1234" in header
-    assert "Darwin arm64" in header
+    assert CANNED_PLATFORM in header
+    assert CANNED_LOAD in header
+
+
+def _cells(table: str, case: str) -> dict[str, str]:
+    lines = table.splitlines()
+    header = next(line for line in lines if line.startswith("| seed"))
+    titles = [cell.strip() for cell in header.split("|")]
+    row = next(line for line in lines if line.startswith("| ") and f"| {case} |" in line)
+    return dict(zip(titles, (cell.strip() for cell in row.split("|")), strict=True))
+
+
+def test_to_markdown_prints_the_cost_to_four_decimals_and_nan_where_unpriced():
+    table = _table([_row(1, case) for case in CASES])
+
+    cost = next(title for _, title in report.COLUMNS if title.startswith("OMPL cost"))
+    assert "nan" in cost
+    assert _cells(table, "threshold")[cost] == f"{CANNED_COST:.4f}"
+    assert _cells(table, "default")[cost] == "nan"
+    assert _cells(table, "convergence")[cost] == "nan"
+
+
+def test_to_markdown_tells_the_planner_clearance_from_the_raw_cube_clearance():
+    titles = dict(report.COLUMNS)
+    assert "past margin" in titles["ompl_mean_clearance_m"]
+    assert (
+        f"D = {example.CLEARANCE_DISTANCE_M * report.MM_PER_M:.0f} mm"
+        in (titles["ompl_mean_clearance_m"])
+    )
+    assert "raw" in titles["ompl_min_clearance_m"]
+    assert "termination" in titles
 
 
 @pytest.mark.planning
 def test_run_seed_child_emits_rows():
-    code = f"import runpy\nrunpy.run_path({str(SCRIPTS / 'ompl_seed_report.py')!r}, run_name='__main__')\n"
+    # `python <script>` puts the script's directory first on sys.path; run_path does not.
+    code = (
+        f"import runpy, sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n"
+        f"runpy.run_path({str(SCRIPTS / 'ompl_seed_report.py')!r}, run_name='__main__')\n"
+    )
     rows = _run_child("run_seed", code, "--seed", "1", "--json")
 
-    assert len(rows) == 2
-    assert {row["case"] for row in rows} == {"default", "threshold"}
+    assert len(rows) == 3
+    assert [row["case"] for row in rows] == list(CASES)
     for row in rows:
+        assert row["termination"]
         assert row["trajopt_iterations"] > 0
         assert row["final_min_clearance_m"] > 0
         assert row["ompl_min_clearance_m"] > 0
+        assert row["ompl_mean_clearance_m"] > 0
         assert row["ompl_wall_time_s"] > 0
+    costs = {row["case"]: row["ompl_cost"] for row in rows}
+    assert costs["threshold"] > 0
+    assert math.isnan(costs["default"])
+    assert math.isnan(costs["convergence"])
 
 
 def _seed_child(monkeypatch, tmp_path, source):

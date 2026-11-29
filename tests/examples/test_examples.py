@@ -1000,6 +1000,7 @@ def test_sdf_collision_example():
     assert outcome["proxy"].calcNumSubShapes() > 0
 
 
+@pytest.mark.ompl
 @pytest.mark.planning
 def test_freespace_ompl_example():
     outcome = tesseract_robotics.examples.freespace_ompl_example()
@@ -1124,22 +1125,75 @@ def test_freespace_hybrid_ifopt_example():
     assert_trajectory_valid(outcome["robot"], outcome["result"], FREESPACE_GOAL)
 
 
+@pytest.mark.ompl
 @pytest.mark.planning
-def test_freespace_clearance_objective_example():
-    """The example checks its own claims (timing, objective use, clearances) and raises if one fails.
+def test_freespace_clearance_objective_example_reports_reasons():
+    """The example's `run()`, as shipped, passes its own checks whatever the runner's speed.
 
-    Twice the example's planning_time: the threshold case's whole pipeline must finish inside it,
-    and on the macOS x86_64 runner, under the suite's parallel load, it took 11.5-12 s of 10 s.
+    `run()` raises unless each case's OMPL solve ends for the reason it is built to end on, and
+    checks its other claims (objective use, clearances) itself. It runs in a fresh process with
+    its defaults. `default` has no exit but the cap and `convergence` fires at its tenth solve, so
+    neither depends on the stream. `threshold` plans first on `THRESHOLD_SEED` with one planner,
+    after `check_seed_pick` confirmed that seed's first path, which already costs less than
+    `COST_THRESHOLD`: the loop ends at the first solution, before the deadline.
     """
-    tesseract_robotics.examples.freespace_clearance_objective_example(planning_time_s=20.0)
+    from tests.tesseract_motion_planners.ompl_helpers import run_child
+
+    ex = _clearance_example()
+    cases = run_child(
+        __name__,
+        "_child_clearance_run",
+        timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S + ex.SEED_CHECK_TIMEOUT_S,
+    )
+    for name, tokens in REASONS_AS_BUILT.items():
+        assert _reasons(*cases[name]["termination"]) == _reasons(*tokens), name
+    assert cases["threshold"]["deadline_reached"] == [False]
 
 
-# Canned node times (s) for the clearance example's loop checks; nothing here is measured.
-LOOP_CHECK_CAP_S = 10.0
-LOOP_CHECK_INSIDE_CAP_S = 0.1
-LOOP_CHECK_PAST_CAP_S = 12.0
-# Far past the cap: the time another node took, as on a loaded machine.
-LOOP_CHECK_OTHER_NODE_S = 30.0
+@pytest.mark.ompl
+@pytest.mark.planning
+def test_clearance_seed_pick_draws_its_first_path():
+    """`THRESHOLD_SEED`'s one-planner first path is the picked one, priced by the planner itself.
+
+    Each bracket threshold plans in a fresh process; `check_seed_pick` raises
+    `StaleSeedPickError` on another standard library, architecture or rebuilt binary.
+    """
+    _clearance_example().check_seed_pick()
+
+
+@pytest.mark.ompl
+def test_clearance_seed_pick_meets_the_threshold():
+    """The picked first path costs less than the threshold, so the seeded loop ends at it."""
+    ex = _clearance_example()
+    assert ex.THRESHOLD_SEED_FIRST_PATH_COST_RAD < ex.COST_THRESHOLD
+    assert ex.THRESHOLD_PLANNERS == 1
+
+
+def _child_clearance_run() -> dict:
+    """The example's `run()` with its defaults in this (fresh) process; each case's report."""
+    from tesseract_robotics.motion_planners_ompl import toString
+
+    cases = _clearance_example().run()
+    return {
+        name: {
+            "termination": [toString(r) for r in cases[name]["termination"]],
+            "deadline_reached": cases[name]["deadline_reached"],
+        }
+        for name in REASONS_AS_BUILT
+    }
+
+
+def _seed_report():
+    """`scripts/ompl_seed_report.py`: whether the seed reaches the planner, its child bounds.
+
+    Imported on use: it imports the clearance example, whose bindings the default env lacks.
+    """
+    from tests.tesseract_motion_planners.ompl_helpers import REPO_ROOT
+
+    scripts = str(REPO_ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    return importlib.import_module("ompl_seed_report")
 
 
 def _clearance_example():
@@ -1148,104 +1202,206 @@ def _clearance_example():
     )
 
 
-def _canned_plan(ompl_s):
-    """A result whose infos hold the OMPL node at `ompl_s` and a slower TrajOptIfopt node."""
-    from tesseract_robotics.planning.composer import PlanningResult
+def _reasons(*tokens):
+    from tesseract_robotics.motion_planners_ompl import terminationReasonFromString
 
-    return PlanningResult(
-        successful=True,
-        task_infos=[
-            SimpleNamespace(name=_clearance_example().OMPL_NODE, elapsed_time=ompl_s),
-            SimpleNamespace(
-                name="TrajOptIfoptMotionPlannerTask", elapsed_time=LOOP_CHECK_OTHER_NODE_S
-            ),
-        ],
-    )
+    return [terminationReasonFromString(token) for token in tokens]
 
 
-@pytest.mark.parametrize("default_s", [LOOP_CHECK_CAP_S, LOOP_CHECK_PAST_CAP_S])
-def test_clearance_loop_checks_pass_on_the_ompl_nodes_time(default_s):
-    """Another node's time, past the cap in both cases, changes neither verdict."""
-    _clearance_example().check_loop_exits(
-        _canned_plan(default_s), _canned_plan(LOOP_CHECK_INSIDE_CAP_S), LOOP_CHECK_CAP_S
-    )
+# Each case's reason when it ends as it is built to; canned, nothing is planned.
+REASONS_AS_BUILT = {
+    "default": ("TIME_LIMIT",),
+    "threshold": ("OBJECTIVE_SATISFIED",),
+    "convergence": ("COST_CONVERGED",),
+}
+# m: a canned closest approach clear of the cube.
+CANNED_CLEARANCE_M = 0.03
 
 
-def test_clearance_default_check_judges_the_ompl_node():
+def _canned_record() -> dict:
+    """What `_canned_run` records: `seeds` set, `checks` run, `planned` (name, planners) in order."""
+    return {"seeds": [], "checks": 0, "planned": []}
+
+
+def _canned_run(monkeypatch, reasons, record=None, **run_kwargs):
+    """`run()` on canned cases: `reasons` per case name, no planning and no clearance scan.
+
+    Seeding and the seed check are recorded into `record` (`_canned_record`), not run.
+    """
     ex = _clearance_example()
-    with pytest.raises(ex.DefaultEndedEarlyError):
-        ex.check_loop_exits(
-            _canned_plan(LOOP_CHECK_INSIDE_CAP_S),
-            _canned_plan(LOOP_CHECK_INSIDE_CAP_S),
-            LOOP_CHECK_CAP_S,
-        )
+    record = _canned_record() if record is None else record
+
+    def planned(name, ompl_profile, _planning_time_s, *, composer, num_planners):
+        record["planned"].append((name, num_planners))
+        if isinstance(ompl_profile, ex.LengthAndClearanceProfile):
+            ompl_profile.objective_calls += 1
+        return {"robot": None, "result": None, "termination": _reasons(*reasons[name])}
+
+    def checked():
+        record["checks"] += 1
+
+    clearance = ex.Clearance(
+        cube="cube_0",
+        link="link_7",
+        distance_m=CANNED_CLEARANCE_M,
+        robot_point_m=np.zeros(3),
+        cube_point_m=np.zeros(3),
+    )
+    monkeypatch.setattr(ex, "run_case", planned)
+    monkeypatch.setattr(ex, "closest_approaches", lambda _robot, _result: [clearance])
+    monkeypatch.setattr(ex, "RNG_setSeed", record["seeds"].append)
+    monkeypatch.setattr(ex, "check_seed_pick", checked)
+    return ex.run(composer=SimpleNamespace(warmup=lambda _pipelines: None), **run_kwargs)
 
 
-@pytest.mark.parametrize("threshold_s", [LOOP_CHECK_CAP_S, LOOP_CHECK_PAST_CAP_S])
-def test_clearance_threshold_check_judges_the_ompl_node(threshold_s):
+@pytest.mark.ompl
+def test_clearance_run_seeds_the_threshold_case_by_default(monkeypatch):
+    """As shipped, `run()` checks the pick, seeds, and plans `threshold` first with one planner."""
     ex = _clearance_example()
-    with pytest.raises(ex.ThresholdDidNotEndLoopError):
-        ex.check_loop_exits(
-            _canned_plan(LOOP_CHECK_PAST_CAP_S), _canned_plan(threshold_s), LOOP_CHECK_CAP_S
+    record = _canned_record()
+    _canned_run(monkeypatch, REASONS_AS_BUILT, record)
+    assert record["checks"] == 1
+    assert record["seeds"] == [ex.THRESHOLD_SEED]
+    assert record["planned"] == [
+        ("threshold", ex.THRESHOLD_PLANNERS),
+        ("default", ex.NUM_PLANNERS),
+        ("convergence", ex.NUM_PLANNERS),
+    ]
+
+
+@pytest.mark.ompl
+def test_clearance_run_races_only_when_asked(monkeypatch):
+    """`threshold_seed=None` runs the unseeded two-planner race, and a miss raises its named error.
+
+    Canned: the race's miss is `TIME_LIMIT` on the `threshold` case; nothing is planned.
+    """
+    ex = _clearance_example()
+    missed = {**REASONS_AS_BUILT, "threshold": ("TIME_LIMIT",)}
+    record = _canned_record()
+    with pytest.raises(ex.TerminationReasonError, match="threshold case ended on \\[TIME_LIMIT\\]"):
+        _canned_run(
+            monkeypatch, missed, record, threshold_seed=None, threshold_planners=ex.NUM_PLANNERS
         )
+    assert record["checks"] == 0
+    assert record["seeds"] == []
+    assert record["planned"] == [
+        ("default", ex.NUM_PLANNERS),
+        ("threshold", ex.NUM_PLANNERS),
+        ("convergence", ex.NUM_PLANNERS),
+    ]
+
+
+@pytest.mark.ompl
+def test_clearance_run_refuses_a_seed_that_cannot_reach_the_planner(monkeypatch):
+    """Where the seed cannot reach the planner (#103) the default fails loud, before planning.
+
+    It names the explicit opt-in; it never degrades to the race by itself.
+    """
+    ex = _clearance_example()
+    check_seed_pick = ex.check_seed_pick  # before `_canned_run` replaces it with a recorder
+    monkeypatch.setattr(ex, "OMPL_SEED_REACHES_PLANNER", False)
+    record = _canned_record()
+    with pytest.raises(ex.SeedDoesNotReachPlannerError, match="threshold_seed=None"):
+        _canned_run(monkeypatch, REASONS_AS_BUILT, record)
+    assert record == _canned_record()
+    with pytest.raises(ex.SeedDoesNotReachPlannerError):
+        check_seed_pick()
+
+
+@pytest.mark.ompl
+@pytest.mark.parametrize("side", [0, 1], ids=["at the picked cost", "one double above it"])
+def test_clearance_seed_pick_refuses_another_first_path(side):
+    """A bracket threshold reporting the other side's reason means another first path: refused."""
+    ex = _clearance_example()
+    reported = [list(expected) for _threshold, expected in ex.SEED_CHECK_BRACKET]
+    ex.judge_seed_pick(reported)
+    reported[side] = list(ex.SEED_CHECK_BRACKET[1 - side][1])
+    with pytest.raises(ex.StaleSeedPickError, match=f"seed {ex.THRESHOLD_SEED}'s"):
+        ex.judge_seed_pick(reported)
+
+
+@pytest.mark.ompl
+def test_clearance_run_passes_when_each_case_ends_as_built(monkeypatch):
+    cases = _canned_run(monkeypatch, REASONS_AS_BUILT)
+    for name, tokens in REASONS_AS_BUILT.items():
+        assert cases[name]["termination"] == _reasons(*tokens)
 
 
 @pytest.mark.parametrize(
-    ("default_s", "threshold_s", "error"),
+    ("case", "tokens"),
     [
-        (LOOP_CHECK_INSIDE_CAP_S, LOOP_CHECK_INSIDE_CAP_S, "DefaultEndedEarlyError"),
-        (LOOP_CHECK_PAST_CAP_S, LOOP_CHECK_PAST_CAP_S, "ThresholdDidNotEndLoopError"),
+        pytest.param("default", ("OBJECTIVE_SATISFIED",), id="default ended before the cap"),
+        pytest.param("threshold", ("TIME_LIMIT",), id="threshold missed, cap ended it"),
+        pytest.param("threshold", ("COST_CONVERGED",), id="threshold case converged"),
+        pytest.param("convergence", ("TIME_LIMIT",), id="convergence never fired"),
+        pytest.param("threshold", ("OBJECTIVE_SATISFIED", "TIME_LIMIT"), id="a second segment"),
     ],
 )
-def test_clearance_run_applies_the_loop_checks(monkeypatch, default_s, threshold_s, error):
-    """`run()` judges the plans it made: canned plans, nothing planned and no clock read."""
+@pytest.mark.ompl
+def test_clearance_run_refuses_a_case_ending_on_another_reason(monkeypatch, case, tokens):
+    """`run()` judges the reasons its plans report: canned, nothing planned and no clock read."""
     ex = _clearance_example()
-    canned = {"default": default_s, "threshold": threshold_s}
-
-    def planned(name, ompl_profile, _planning_time_s, *, composer):
-        if ompl_profile is not None:
-            ompl_profile.objective_calls += 1
-        return {"result": _canned_plan(canned[name])}
-
-    monkeypatch.setattr(ex, "run_case", planned)
-    composer = SimpleNamespace(warmup=lambda _pipelines: None)
-    with pytest.raises(getattr(ex, error)):
-        ex.run(LOOP_CHECK_CAP_S, composer=composer)
+    reasons = {**REASONS_AS_BUILT, case: tokens}
+    with pytest.raises(ex.TerminationReasonError) as refused:
+        _canned_run(monkeypatch, reasons)
+    message = str(refused.value)
+    assert case in message
+    for token in (*tokens, *REASONS_AS_BUILT[case]):
+        assert token in message
 
 
+@pytest.mark.ompl
 @pytest.mark.parametrize("count", [0, 2])
 def test_clearance_node_lookup_needs_exactly_one_info(count):
     from tesseract_robotics.planning.composer import PlanningResult
 
     ex = _clearance_example()
-    info = SimpleNamespace(name=ex.OMPL_NODE, elapsed_time=LOOP_CHECK_INSIDE_CAP_S)
+    info = SimpleNamespace(name=ex.OMPL_NODE)
     with pytest.raises(ex.NodeInfoMissingError):
         ex.node_info(PlanningResult(successful=True, task_infos=[info] * count), ex.OMPL_NODE)
 
 
-def test_freespace_clearance_objective_cases_share_the_ompl_margin():
-    """Both cases' OMPL profiles check states at the profile helpers' collision margin.
+@pytest.mark.ompl
+def test_clearance_scan_names_a_cube_out_of_reach():
+    """A path that stays at the start pose never comes within reach of the far cubes.
 
-    The cases may differ only in the objective: a Python profile starts with no margin, and
-    without the helpers' margin its paths may touch the cubes.
+    The cubes sit at joint_a1 -0.85 ... 0.85; parked at -1.2 rad the arm is beyond the report
+    distance of the far side's, so the scan has no closest approach for them. Nothing is planned.
+    """
+    ex = _clearance_example()
+    robot, _program = ex._scene()
+    parked = [SimpleNamespace(positions=ex.JOINT_START)] * 2
+    with pytest.raises(ex.CubeOutOfReachError, match=f"cube_{len(ex.CUBES) - 1}"):
+        ex.closest_approaches(robot, parked)
+
+
+@pytest.mark.ompl
+def test_freespace_clearance_objective_cases_share_the_ompl_margin():
+    """Every case's OMPL profile checks states at the profile helpers' collision margin.
+
+    The cases may differ only in how the optimize loop ends: a Python profile starts with no
+    margin, and without the helpers' margin its paths may touch the cubes. Only `threshold`
+    prices clearance, so only it reaches past the margin.
     """
     ex = importlib.import_module(
         "tesseract_robotics.examples.freespace_clearance_objective_example"
     )
     from tesseract_robotics.planning.profiles import OMPL_DEFAULT_NAMESPACE
 
-    def ompl_margin(ompl_profile):
+    def planned_profile(ompl_profile):
         profiles = ex._profiles(
             ex.PLANNING_TIME_S, ompl_profile, num_planners=ex.NUM_PLANNERS, sqp_callback=None
         )
         (by_name,) = profiles.getAllProfileEntries()[OMPL_DEFAULT_NAMESPACE].values()
-        return by_name[ex.PROFILE].contact_manager_config.default_margin
+        return by_name[ex.PROFILE]
 
-    default_margin = ompl_margin(None)
-    threshold_margin = ompl_margin(ex.LengthAndClearanceProfile(ex.PATH_LENGTH_THRESHOLD_RAD))
+    profiles = {name: planned_profile(ompl_profile) for name, ompl_profile in ex._cases()}
 
-    assert default_margin is not None
-    assert threshold_margin == default_margin
+    assert set(profiles) == {"default", "threshold", "convergence"}
+    margins = {p.contact_manager_config.default_margin for p in profiles.values()}
+    assert margins == {profiles["default"].contact_manager_config.default_margin}
+    assert None not in margins
+    assert [name for name, p in profiles.items() if p.clearance_distance > 0] == ["threshold"]
 
 
 @pytest.mark.planning
@@ -1298,6 +1454,7 @@ def test_lowlevel_scene_graph_example():
     assert outcome["tree_links"] == set(outcome["env"].getLinkIds())
 
 
+@pytest.mark.ompl
 @pytest.mark.lowlevel
 @pytest.mark.planning
 def test_lowlevel_freespace_ompl_example():
@@ -1390,6 +1547,7 @@ def test_lowlevel_trajopt_ifopt_example():
 SEEDS_THAT_BROKE_TOTG = (1, 9, 16, 22, 23, 30, 38)
 
 
+@pytest.mark.ompl
 @pytest.mark.lowlevel
 @pytest.mark.planning
 @pytest.mark.parametrize("seed", SEEDS_THAT_BROKE_TOTG)
@@ -1408,6 +1566,7 @@ def test_lowlevel_trajopt_ifopt_example_on_seeds_that_broke_totg(seed):
 SEEDS_THAT_GRAZED_THE_SPHERE = (39, 43, 96)
 
 
+@pytest.mark.ompl
 @pytest.mark.planning
 @pytest.mark.parametrize("seed", SEEDS_THAT_GRAZED_THE_SPHERE)
 def test_freespace_ompl_example_on_seeds_that_grazed_the_sphere(seed):
@@ -1461,6 +1620,7 @@ def _min_distance_to(obstacle, env, joint_names, positions):
     return closest
 
 
+@pytest.mark.ompl
 @pytest.mark.planning
 def test_freespace_ompl_example_keeps_half_the_cost_margin_from_the_sphere():
     """The TrajOpt collision cost holds the freespace path off the sphere, whatever path OMPL found.

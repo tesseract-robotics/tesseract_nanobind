@@ -280,12 +280,24 @@ from tesseract_robotics.motion_planners_ompl import (
 )
 
 
+# rad/m: negative, so clearance lowers the cost; the example's CLEARANCE_WEIGHT,
+# -(0.5 / 0.3 m) x 0.01 rad, its RRTConnect range.
+CLEARANCE_WEIGHT = -0.5 / 0.3 * 0.01
+# Objective cost, not a length: path length (rad) + CLEARANCE_WEIGHT x the sum over motions of
+# each motion's minimum clearance (m). The example's COST_THRESHOLD, picked for its scene.
+COST_THRESHOLD = 3.482
+
+
 class LengthAndClearance(OMPLRealVectorMoveProfile):
+    def __init__(self):
+        super().__init__()
+        self.clearance_distance = 0.3  # m; at 0 the clearance term prices nothing
+
     def createOptimizationObjective(self, si, env, manip):
         objective = MultiOptimizationObjective(si)
         objective.addObjective(PathLengthOptimizationObjective(si), 1.0)
-        objective.addObjective(MaximizeMinClearanceObjective(si), 0.5)
-        objective.setCostThreshold(Cost(6.0))  # rad of joint-space path length
+        objective.addObjective(MaximizeMinClearanceObjective(si), CLEARANCE_WEIGHT)
+        objective.setCostThreshold(Cost(COST_THRESHOLD))
         return objective
 ```
 
@@ -307,27 +319,72 @@ The override may return `None` for no objective; anything else that is not an
 raised in it propagates from `solve` as itself. Of the objectives, only
 `StateCostIntegralObjective` can be subclassed in Python.
 
-A threshold that the first path meets ends the loop at that path. On
-`freespace_clearance_objective_example.py`, a 4.0 rad threshold ended OMPL in 0.04 to 0.07 s
-against 10.81 to 11.98 s for the default objective at `planning_time = 10`
-([evidence and per-seed table](../examples/ompl.md#evidence)); on the sphere sweep of
-`freespace_hybrid_example.py`, `tests/tesseract_motion_planners/test_ompl_objective.py` asserts
+The planner reports, per planned segment, which criterion the returned solution meets and,
+separately, whether its solve reached `planning_time`. The message holds one entry per segment,
+`<TOKEN> deadline_reached=<true|false>`. `parse_segment_terminations(response.message)`
+(`tesseract_robotics.motion_planners_ompl.termination`) returns one
+`SegmentTermination(reason, deadline_reached)` per segment of a successful solve, and
+`parse_termination_reasons` the reasons alone. Both raise a named error on a failed solve's
+message and on each malformed part of an entry (`SegmentTermination.build`).
+
+The reason is the strongest criterion the returned exact solution meets, in the order
+`OBJECTIVE_SATISFIED` (the objective's own threshold), `COST_THRESHOLD`
+(`solver_config.cost_threshold`), `COST_CONVERGED` (`cost_convergence`), `MAX_SOLUTIONS`, whether
+or not the solve ran to the deadline; `TIME_LIMIT` when none holds. Only an exact solution meets
+a criterion. `MAX_SOLUTIONS` is reported only when the loop stopped on the count between solves:
+an anytime planner (AIT\*, EIT\*) solves once and files each improvement as a solution, so it can
+hold `max_solutions` solutions when the deadline ends it, and with no other criterion set that
+reports `TIME_LIMIT deadline_reached=true` (`test_solve_run_to_deadline_reports_time_limit`).
+`deadline_reached=true` means the segment's `planning_time` budget had run out when its solve
+ended: the last solve ran to the deadline, or pricing its path used up the rest.
+`deadline_reached=false` means the solve ended with budget left. `TIME_LIMIT` always carries
+`deadline_reached=true`; a met criterion can carry either. `SegmentTermination.build`, and both
+parsers through it, refuse a `TIME_LIMIT deadline_reached=false` entry with
+`TimeLimitWithoutDeadlineError`. `cost_convergence` is also fed every
+solution an anytime planner (RRTstar, BIT\*, AIT\*, EIT\*) reports during its solve, so
+convergence can end that solve early (`test_cost_convergence_ends_eit_solve`).
+
+Measured on `freespace_clearance_objective_example.py` (the KUKA IIWA sweeps joint_a1
+from -1.2 to 1.2 rad through six rotated cubes; `FreespaceIfoptOMPLOutputPipeline`, the report's copy of
+`FreespaceIfoptPipeline` that also keeps OMPL's program; two RRTConnect
+planners, no solution-count exit, `planning_time = 10`, the profile helpers' default;
+osx-arm64, one run of 10 seeds, all three cases at the helpers' 10 mm OMPL collision margin,
+[per-seed table](../examples/ompl.md#per-seed); timings are load-sensitive, load rose from 100
+to 293 during the run): the default objective reported `TIME_LIMIT` on all 10 seeds after
+10.61 to 13.12 s of OMPL, 12.57 to 18.53 s end to end. The `threshold` case, path length plus a
+clearance term with a cost threshold of 3.482 rad, reported `OBJECTIVE_SATISFIED` on all 10 after
+0.13 to 1.60 s of OMPL, 1.81 to 6.33 s end to end, at costs of 3.1945 to 3.4794 rad. That is one
+run, not a bound: a rerun the same day missed once in 10 (seed 5, `TIME_LIMIT`). The
+`convergence` case, `OMPLCostConvergence()`'s defaults, reported `COST_CONVERGED` on all 10 after
+0.05 to 0.22 s. How the threshold was picked, how often unseeded runs miss it, and why the example
+as shipped seeds that case are on
+[the example's page](../examples/ompl.md#ending-the-optimize-loop-on-cost).
+On the sphere sweep of `freespace_hybrid_example.py`,
+`tests/tesseract_motion_planners/test_ompl_objective.py` asserts
 that an infinite threshold returns in under 2 s at `planning_time = 10.0`.
 
-!!! warning "Clearance is not reported on this stack"
-    tesseract's OMPL state validators do not implement `clearance()`, so OMPL's default,
-    0, applies to every state and `MaximizeMinClearanceObjective` adds a constant. A
-    clearance-weighted objective therefore optimizes path length alone.
+!!! warning "Clearance is reported only with `clearance_distance > 0`"
+    The state validator's `clearance()` is computed when the move profile's
+    `clearance_distance` (m) is above 0: a state's smallest distance past the collision margin,
+    capped at `clearance_distance`. At the default, 0, every state reports 0 and
+    `MaximizeMinClearanceObjective` adds a constant, so a clearance-weighted objective optimizes
+    path length alone. At solve, a negative or non-finite value raises
+    `ClearanceDistanceOutOfRangeError`, and a value above 0 with a `collision_check_config.type`
+    other than `DISCRETE` or `LVS_DISCRETE` raises `ClearanceCollisionTypeError`. Inside a `MultiOptimizationObjective` the term is not a
+    max-min: each motion contributes its minimum and the sum runs over the path. With RRTConnect
+    the loop prices only the shortest path found so far, so the term decides when the loop
+    stops, not which path comes back.
 
 #### A per-state cost in Python
 
-`StateCostIntegralObjective` prices each state with `stateCost` and integrates the cost along
-each motion: the mean of the two end states' costs times the motion's length, or the sum over
-`validSegmentCount` sub-motions with `enable_motion_cost_interpolation=True`. Without an override
-every state costs 1, so the integral is path length. Override `stateCost(self, values) -> float`
-to price states in Python; `values` is a copy of the state's joint positions (rad, or m for a
-prismatic joint, in the group's joint order). Since the validators report no clearance, this is
-the way to price clearance.
+`StateCostIntegralObjective` prices each state with `stateCost` and integrates the cost
+along each motion: the mean of the two end states' costs times the motion's length, or the
+sum over `validSegmentCount` sub-motions with `enable_motion_cost_interpolation=True`.
+Without an override every state costs 1, so the integral is path length. Override
+`stateCost(self, values) -> float` to price states in Python. `values` is a copy of the
+state's joint positions (rad, or m for a prismatic joint, in the group's joint order).
+Use it to price what the state validator does not report; clearance it reports itself once
+`clearance_distance > 0` (above).
 
 ```python
 from tesseract_robotics.motion_planners_ompl import (
@@ -356,7 +413,7 @@ so `stateCost` is never called.
 |---|---|
 | `OMPLStateCostError` (a `TypeError`), from `solve` | `stateCost` returned something other than a `float` (a numpy float qualifies) |
 | `OMPLStateSpaceTypeError` (a `TypeError`), building the subclass | the planning space is not a `RealVectorStateSpace` |
-| the override's own exception, from `solve` | `stateCost` raised on the thread that called `solve` (see the warning below) |
+| the override's own exception, from `solve` | `stateCost` raised, on the thread that called `solve` or on a planner thread (see the note below) |
 
 `scripts/bench_state_cost.py` measures what the Python calls cost: one RRTConnect planner on
 seed 1 on the sphere sweep, an infinite cost threshold so the loop prices the first path once,
@@ -368,12 +425,15 @@ processes. Run it on your machine; the figures depend on the hardware and the sc
     that price states serialise on the GIL while they do, and a slow `stateCost` slows
     every planner thread.
 
-!!! warning "Optimizing planners: a raising `stateCost` aborts the process"
+!!! note "Optimizing planners: a raising `stateCost` is raised from `solve`"
     RRTConnect never prices states itself. tesseract's optimize loop does, on the thread
     that called `solve`, so a Python error reaches the caller. An optimizing planner such
-    as RRT\* prices states inside its own solve, on an OMPL `ParallelPlan` worker thread,
-    and an exception there ends the process (`std::terminate`). Use a Python `stateCost`
-    with RRTConnect, or make sure it cannot raise.
+    as RRT\* prices states inside its own solve, on its planner thread. There the first
+    error stops every planner, and `solve` raises it once all planners have joined; an
+    error another planner raises after it is dropped. The process plans on afterwards:
+    `test_raising_state_cost_on_rrtstar`
+    (`tests/tesseract_motion_planners/test_ompl_termination.py`) checks this with two RRT\*
+    planners, for a raising override and for a non-float return (`OMPLStateCostError`).
 
 ## TrajOpt
 

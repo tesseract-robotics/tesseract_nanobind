@@ -1204,6 +1204,7 @@ class TestTaskComposer:
         with pytest.raises(UnknownPipelineError):
             composer.plan(robot, program, pipeline="NonexistentPipeline")
 
+    @pytest.mark.ompl
     def test_plan_ompl(self, robot, composer):
         """Test plan_ompl convenience method."""
         from tesseract_robotics.planning import plan_ompl
@@ -1221,6 +1222,7 @@ class TestTaskComposer:
         assert_trajectory_valid(robot, result, JointGoal.build([0.3, 0, 0, 0, 0, 0]))
         assert all(type(n) is str for n in result.trajectory[0].joint_names)
 
+    @pytest.mark.ompl
     def test_plan_result_keeps_node_infos_and_data_storage(self, robot, composer):
         """A run's node infos and data storage reach the caller (#362: the per-seed report reads
         the OMPL node's elapsed time and output program from them)."""
@@ -1264,6 +1266,7 @@ class TestTaskComposer:
         composer.plan(robot, composite, pipeline="TrajOptPipeline")
         assert composite == before
 
+    @pytest.mark.ompl
     def test_ompl_pipeline_with_cartesian_targets(self, robot, composer):
         """Test OMPLPipeline execution with Cartesian targets.
 
@@ -1287,6 +1290,7 @@ class TestTaskComposer:
 
         assert_trajectory_valid(robot, result, CartesianGoal(goal, "tool0"))
 
+    @pytest.mark.ompl
     def test_freespace_pipeline_with_cartesian_targets(self, robot, composer):
         """Test FreespacePipeline execution with Cartesian targets.
 
@@ -1521,7 +1525,7 @@ class TestConvenienceWrapperComposer:
         ("wrapper", "default"),
         [
             ("plan_freespace", "TrajOptPipeline"),
-            ("plan_ompl", "FreespacePipeline"),
+            pytest.param("plan_ompl", "FreespacePipeline", marks=pytest.mark.ompl),
             ("plan_cartesian", "DescartesDPipeline"),
         ],
     )
@@ -1702,6 +1706,7 @@ class TestProfileCreation:
 
         assert isinstance(profiles, ProfileDictionary)
 
+    @pytest.mark.ompl
     def test_create_ompl_default_profiles(self):
         """Test OMPL profile creation with defaults."""
         from tesseract_robotics.command_language import ProfileDictionary
@@ -1711,6 +1716,7 @@ class TestProfileCreation:
 
         assert isinstance(profiles, ProfileDictionary)
 
+    @pytest.mark.ompl
     def test_create_ompl_default_profiles_custom_params(self):
         """Test OMPL profile creation with custom parameters."""
         from tesseract_robotics.planning import create_ompl_default_profiles
@@ -1744,6 +1750,7 @@ class TestProfileCreation:
 
         assert profiles is not None
 
+    @pytest.mark.ompl
     def test_create_freespace_pipeline_profiles(self):
         """Test freespace pipeline profile creation (OMPL + TrajOpt)."""
         from tesseract_robotics.command_language import ProfileDictionary
@@ -1762,6 +1769,7 @@ class TestProfileCreation:
 
         assert isinstance(profiles, ProfileDictionary)
 
+    @pytest.mark.ompl
     def test_create_ompl_planner_configurators_default(self):
         """Test OMPL configurator creation with defaults."""
         from tesseract_robotics.planning import create_ompl_planner_configurators
@@ -1770,6 +1778,7 @@ class TestProfileCreation:
 
         assert len(configurators) == 1  # default: 1 RRTConnect
 
+    @pytest.mark.ompl
     def test_create_ompl_planner_configurators_multiple(self):
         """Test OMPL configurator creation with multiple planners."""
         from tesseract_robotics.planning import create_ompl_planner_configurators
@@ -1781,6 +1790,7 @@ class TestProfileCreation:
 
         assert len(configurators) == 4  # 2 types * 2 instances
 
+    @pytest.mark.ompl
     def test_create_ompl_planner_configurators_invalid_planner(self):
         """Test OMPL configurator raises ValueError for invalid planner."""
         from tesseract_robotics.planning import create_ompl_planner_configurators

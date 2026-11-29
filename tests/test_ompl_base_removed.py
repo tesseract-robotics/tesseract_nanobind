@@ -4,6 +4,10 @@ import importlib.util
 import tomllib
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.ompl
+
 REPO = Path(__file__).parents[1]
 
 

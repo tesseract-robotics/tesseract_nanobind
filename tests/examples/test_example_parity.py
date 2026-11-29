@@ -95,6 +95,7 @@ def assert_same_tool_path(
 
 
 @pytest.mark.planning
+@pytest.mark.ompl
 def test_freespace_ompl_parity():
     """OMPL samples its path: both must be valid and meet the same start and goal."""
     high = examples.freespace_ompl_example()

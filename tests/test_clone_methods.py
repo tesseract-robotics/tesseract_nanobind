@@ -102,6 +102,7 @@ class TestMotionPlannerClone:
         assert cloned is not planner
         assert cloned.getName() == "test_ifopt"
 
+    @pytest.mark.ompl
     def test_ompl_clone(self):
         from tesseract_robotics.motion_planners_ompl import OMPLMotionPlanner
 
