@@ -624,7 +624,7 @@ def run_case(
     }
 
 
-def check_first_path_threshold(objective) -> None:
+def check_first_path_threshold(objective: FirstPathThreshold) -> None:
     """Check that the `threshold` case's objective judged one cost, at a threshold from it.
 
     The loop's first `isSatisfied` call prices the first exact path; at one double above that
@@ -705,6 +705,8 @@ def run(
         raise ObjectiveNotUsedError(f"built {threshold_profile.objective_calls} times, not once")
     if cost_threshold is None:
         objective = threshold_profile.objective
+        if not isinstance(objective, FirstPathThreshold):
+            raise ObjectiveNotUsedError(f"the threshold case judged with {objective!r}")
         check_first_path_threshold(objective)
         cases["threshold"]["first_path_cost_rad"] = objective.first_path_cost_rad
         cases["threshold"]["cost_threshold_rad"] = objective.getCostThreshold().value()

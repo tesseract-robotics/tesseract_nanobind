@@ -1333,6 +1333,8 @@ def _canned_run(monkeypatch, reasons, planned_order=None, judged=_judged_once, *
     )
     monkeypatch.setattr(ex, "run_case", planned)
     monkeypatch.setattr(ex, "closest_approaches", lambda _robot, _result: [clearance])
+    # The stand-in is the `threshold` case's objective: `run()` accepts it as a FirstPathThreshold.
+    monkeypatch.setattr(ex, "FirstPathThreshold", _JudgedStandIn)
     return ex.run(composer=SimpleNamespace(warmup=lambda _pipelines: None), **run_kwargs)
 
 
