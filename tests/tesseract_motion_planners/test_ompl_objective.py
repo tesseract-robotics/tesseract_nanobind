@@ -378,3 +378,26 @@ def test_python_is_satisfied_called_from_python_runs_once(iiwa_sphere_env):  # n
 
     assert _probe(iiwa_sphere_env, check) == 1
 
+
+def test_first_path_threshold_skips_costs_before_a_path(iiwa_sphere_env):  # noqa: F811
+    """An anytime planner asks at +inf before it holds a path; the threshold comes from the first finite cost."""
+    from tesseract_robotics.examples.freespace_clearance_objective_example import (
+        FirstPathThreshold,
+    )
+
+    def check(si):
+        objective = FirstPathThreshold(si)
+        objective.addObjective(PathLengthOptimizationObjective(si), 1.0)
+        before_a_path = objective.isSatisfied(Cost(math.inf))
+        at_the_path = objective.isSatisfied(Cost(STRICT_COMPARE_COST))
+        return {
+            "verdicts": [before_a_path, at_the_path],
+            "first_path_cost_rad": objective.first_path_cost_rad,
+            "threshold": objective.getCostThreshold().value(),
+        }
+
+    assert _probe(iiwa_sphere_env, check) == {
+        "verdicts": [False, True],
+        "first_path_cost_rad": STRICT_COMPARE_COST,
+        "threshold": math.nextafter(STRICT_COMPARE_COST, math.inf),
+    }

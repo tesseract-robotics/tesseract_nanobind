@@ -311,13 +311,26 @@ Register the instance under `OMPL_DEFAULT_NAMESPACE` like any OMPL profile.
 | `PathLengthOptimizationObjective` | joint-space path length, the default |
 | `MaximizeMinClearanceObjective` | maximise the smallest clearance along the path |
 | `MechanicalWorkOptimizationObjective` | mechanical work, plus a small path-length term |
-| `MultiOptimizationObjective` | weighted sum: `addObjective(objective, weight)` |
+| `MultiOptimizationObjective` | weighted sum: `addObjective(objective, weight)`; subclass it to override `isSatisfied(cost) -> bool`, which the planner calls with its own price of the path (a non-`bool` result raises `OMPLIsSatisfiedReturnTypeError`, a `TypeError`, from `solve`) |
 | `StateCostIntegralObjective` | integral of a per-state cost; subclass it to price states in Python |
 
 The override may return `None` for no objective; anything else that is not an
 `OptimizationObjective` raises `OMPLObjectiveReturnTypeError` from `solve`, and a Python error
-raised in it propagates from `solve` as itself. Of the objectives, only
-`StateCostIntegralObjective` can be subclassed in Python.
+raised in it propagates from `solve` as itself. Of the objectives,
+`StateCostIntegralObjective` (`stateCost`) and `MultiOptimizationObjective` (`isSatisfied`) can be
+subclassed in Python; the planner calls either override on its thread with the GIL taken, and a
+Python error in it propagates from `solve`. The clearance example's `FirstPathThreshold` sets its
+threshold from the first cost the planner judges ([OMPL examples](../examples/ompl.md)).
+
+| Raised | When |
+|---|---|
+| `OMPLIsSatisfiedReturnTypeError` (a `TypeError`), from `solve` | an `isSatisfied` override returned something other than a `bool` |
+
+!!! note "Who calls `isSatisfied`, and with what"
+    RRTConnect never calls it inside its solve: the optimize loop calls it once per solve with
+    its price of the best exact path. BIT\*, AIT\* and EIT\* also call it inside their solve,
+    first with `+inf`, before they hold a path; each call from Python is one GIL round-trip
+    (`test_plans_six_cube_sweep` records their verdicts).
 
 The planner reports, per planned segment, which criterion the returned solution meets and,
 separately, whether its solve reached `planning_time`. The message holds one entry per segment,
@@ -356,8 +369,8 @@ clearance term with a cost threshold of 3.482 rad, reported `OBJECTIVE_SATISFIED
 0.13 to 1.60 s of OMPL, 1.81 to 6.33 s end to end, at costs of 3.1945 to 3.4794 rad. That is one
 run, not a bound: a rerun the same day missed once in 10 (seed 5, `TIME_LIMIT`). The
 `convergence` case, `OMPLCostConvergence()`'s defaults, reported `COST_CONVERGED` on all 10 after
-0.05 to 0.22 s. How the threshold was picked, how often unseeded runs miss it, and why the example
-as shipped seeds that case are on
+0.05 to 0.22 s. How the fixed threshold was picked, how often runs at it miss it, and why the example
+as shipped takes that case's threshold from its first path are on
 [the example's page](../examples/ompl.md#ending-the-optimize-loop-on-cost).
 On the sphere sweep of `freespace_hybrid_example.py`,
 `tests/tesseract_motion_planners/test_ompl_objective.py` asserts
