@@ -12,12 +12,13 @@ import pytest
 import yaml
 
 from tesseract_robotics.collision import (
+    ContactManagerCreationError,
     ContactManagersPluginFactory,
     ContactRequest,
     ContactResultMap,
     ContactTestType,
 )
-from tesseract_robotics.common import Isometry3d
+from tesseract_robotics.common import Isometry3d, PluginInfo
 
 from .test_contact_manager_config import _get_discrete_factory, _two_overlapping_boxes
 
@@ -185,3 +186,40 @@ def test_manager_outlives_factory(create):
     )
     assert proc.returncode == 0, f"rc={proc.returncode} (SIGSEGV is -11): {proc.stderr[-800:]}"
     assert "OK: 1" in proc.stdout
+
+
+# Above the Bullet factories' schema maximum for the pool (4096): the factory exists but rejects
+# its config, so creation raises instead of returning None.
+REJECTED_POOL_CONFIG = "max_persistent_manifold_pool_size: 99999"
+BULLET_CLASS = {
+    DISCRETE: "BulletDiscreteBVHManagerFactory",
+    CONTINUOUS: "BulletCastBVHManagerFactory",
+}
+
+
+def _rejected_info(kind):
+    info = PluginInfo()
+    info.class_name = BULLET_CLASS[kind]
+    info.config = REJECTED_POOL_CONFIG
+    return info
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_factory_rejecting_its_config_raises_creation_error(factory, kind):
+    """The message names the manager, the factory class and the rejected key; it is a RuntimeError."""
+    create = _method(factory, "create{kind}ContactManager", kind)
+    # Twice: the first call loads the factory, the second takes the cached one.
+    for _ in range(2):
+        with pytest.raises(ContactManagerCreationError) as raised:
+            create("Rejected", _rejected_info(kind))
+        message = str(raised.value)
+        for needle in ("Rejected", BULLET_CLASS[kind], "max_persistent_manifold_pool_size"):
+            assert needle in message
+    assert issubclass(ContactManagerCreationError, RuntimeError)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_registered_plugin_rejecting_its_config_raises_creation_error(factory, kind):
+    _method(factory, "add{kind}ContactManagerPlugin", kind)("Rejected", _rejected_info(kind))
+    with pytest.raises(ContactManagerCreationError, match=BULLET_CLASS[kind]):
+        _method(factory, "create{kind}ContactManager", kind)("Rejected")
