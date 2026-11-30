@@ -9,16 +9,15 @@ solution meets, and whether the solve reached `planning_time`:
 1. `default`: path length, `optimize = True`. No criterion holds, so `planning_time` ends the
    loop (`TIME_LIMIT`, deadline reached).
 2. `threshold`: a Python `OMPLRealVectorMoveProfile` subclass whose
-   `createOptimizationObjective` returns `MultiOptimizationObjective(PathLength x 1,
-   MaximizeMinClearance x w)`, `w < 0`, with a cost threshold. The loop ends at the first
-   priced path that costs less than `COST_THRESHOLD` (`OBJECTIVE_SATISFIED`, before the
-   deadline). As shipped, `run()` plans it first on `THRESHOLD_SEED` with one planner, whose
-   first path already costs less than `COST_THRESHOLD`: the loop ends at the first solution,
-   however fast the machine. It checks that pick first, in fresh processes, and raises
-   `StaleSeedPickError` where the seed draws another first path. `threshold_seed=None` opts
-   into the unseeded run instead: a race against the clock, which may end `TIME_LIMIT`;
-   `run()` then raises `TerminationReasonError`. `COST_THRESHOLD`'s comment gives the
-   measured miss rates; one sample of the cost held at the cap is not a bound.
+   `createOptimizationObjective` returns `PathLength x 1 + MaximizeMinClearance x w`, `w < 0`,
+   as a `FirstPathThreshold`: a `MultiOptimizationObjective` whose Python `isSatisfied` sets
+   the threshold from the first cost the planner judges, one double above it. The planner's
+   strict test then holds for that path, so the loop ends at the first solution
+   (`OBJECTIVE_SATISFIED`, before the deadline) on any draw, standard library and machine.
+   `cost_threshold=COST_THRESHOLD` opts into a fixed threshold instead: a race against the
+   clock, which may end `TIME_LIMIT`; `run()` then raises `TerminationReasonError`.
+   `COST_THRESHOLD`'s comment gives the measured miss rates; one sample of the cost held at the
+   cap is not a bound.
 3. `convergence`: path length with `solver_config.cost_convergence = OMPLCostConvergence()`.
    Its default window and epsilon fire at the tenth priced solve, whether or not the cost
    stopped improving (`COST_CONVERGED`, before the deadline). RRTConnect reports no
@@ -37,7 +36,6 @@ Related examples:
 from __future__ import annotations
 
 import math
-import multiprocessing
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -62,7 +60,6 @@ from tesseract_robotics.motion_planners_ompl import (
     OMPLRealVectorMoveProfile,
     OMPLTerminationReason,
     PathLengthOptimizationObjective,
-    RNG_setSeed,
     toString,
 )
 from tesseract_robotics.motion_planners_ompl.termination import (
@@ -156,31 +153,15 @@ CLEARANCE_WEIGHT = -CLEARANCE_RATE_PER_M * PLANNER_RANGE_RAD
 # - 2 planners, per-seed report rerun 2026-11-11 (1-min load 17 -> 43): 1 of 10 missed (seed 5,
 #   TIME_LIMIT at 3.5347 after 10.38 s of OMPL).
 # A run that misses meets no criterion and ends at planning_time with TIME_LIMIT. `run()` as
-# shipped does not race: it seeds the case (THRESHOLD_SEED) so its first path already meets this.
+# shipped does not race: its threshold is the first path's cost, one double up
+# (`FirstPathThreshold`); this fixed one is the opt-in (`run(cost_threshold=COST_THRESHOLD)`).
 COST_THRESHOLD = 3.482
-# The `threshold` case's seed as shipped. Of seeds 1-30, the one whose one-planner first path
-# (`optimize = False`) costs least, THRESHOLD_SEED_FIRST_PATH_COST_RAD (batch F1 of
-# scripts/ompl_cost_distribution.py, 2026-11-11, libc++ macOS arm64, binding 63b64464); its
-# thresholded run ended OBJECTIVE_SATISFIED on that same path (batch V1, same path digest). Another
-# standard library, architecture or a rebuilt binary can draw another stream: `check_seed_pick`
-# refuses the pick there.
-THRESHOLD_SEED = 9
-# One planner: two race, so a seed does not pin which first path the loop prices.
-THRESHOLD_PLANNERS = 1
-# rad: THRESHOLD_SEED's one-planner first path, priced in Python by
-# `ompl_cost_distribution.run_one` (batch F1 row of seed 9). The planner's own cost of that path is
-# the same double: its strict threshold test flips between this value and the next double up
-# (`check_seed_pick`). 0.20 rad under COST_THRESHOLD.
-THRESHOLD_SEED_FIRST_PATH_COST_RAD = 3.2820945342420997
 # Whether `RNG_setSeed` reaches the planner (#103): on every platform the binding and the planner
 # share one seed generator per process (a shared libompl on Linux and macOS; on Windows the wheel
 # keeps OMPL's RNG state in the shared `ompl_runtime.dll`, docs/developer/windows-wheels.md). The
 # wheel CI's Windows suite passes `test_ompl_output_variant_is_bit_identical_to_stock`, which needs
 # it. False only in tests that exercise the unseeded path.
 OMPL_SEED_REACHES_PLANNER = True
-# The seed check's solution count: the loop stops after the first solution, so the reason says
-# whether that first path met the threshold (OBJECTIVE_SATISFIED) or not (MAX_SOLUTIONS).
-FIRST_SOLUTION = 1
 # s: a child process's time outside OMPL's capped solves (imports, plugin loading, TrajOptIfopt,
 # clearance scans): 3 x the worst whole three-case child seen. Per-child wall time was not
 # recorded; the worst child is reconstructed from what was (`ompl-seed-report`, N = 10 sequential
@@ -189,12 +170,12 @@ FIRST_SOLUTION = 1
 # 24.72 s (seed 8). Worst child ~ 24.72 + (652 - 187.12) / 10 = 24.72 + 46.49 = 71.21 s: the worst
 # planning plus the mean time outside planning. 3 x 71.21 = 213.6, rounded up.
 CHILD_OVERHEAD_S = 214.0
-# s: how long one seed-check child may run: its one capped OMPL solve plus a child's overhead.
-SEED_CHECK_TIMEOUT_S = PLANNING_TIME_S + CHILD_OVERHEAD_S
 # Why each case's optimize loop ends when it works as built, one reason per planned segment (one
 # here). `default` has no exit but the cap (UNREACHABLE_MAX_SOLUTIONS, and a length objective's
-# base threshold of 0 no positive length meets); `convergence`'s default OMPLCostConvergence fires
-# at its tenth priced solve, which says the count was reached, not that the cost stalled.
+# base threshold of 0 no positive length meets); `threshold`'s objective sets its threshold one
+# double above the first cost it judges, so that first path meets it; `convergence`'s default
+# OMPLCostConvergence fires at its tenth priced solve, which says the count was reached, not that
+# the cost stalled.
 EXPECTED_TERMINATION = {
     "default": (OMPLTerminationReason.TIME_LIMIT,),
     "threshold": (OMPLTerminationReason.OBJECTIVE_SATISFIED,),
@@ -237,16 +218,12 @@ class TerminationReasonError(RuntimeError):
     """A case's OMPL solve ended for another reason than the one the case is built to end on."""
 
 
-class SeedDoesNotReachPlannerError(RuntimeError):
-    """A seed was asked for where `RNG_setSeed` does not reach the planner (#103)."""
+class FirstPathNotPricedError(LookupError):
+    """A `FirstPathThreshold` was asked for its first path's cost before the planner judged one."""
 
 
-class StaleSeedPickError(RuntimeError):
-    """`THRESHOLD_SEED`'s first path here is not the one it was picked on."""
-
-
-class SeedCheckHungError(RuntimeError):
-    """A seed-check child outlived `SEED_CHECK_TIMEOUT_S`."""
+class ThresholdNotFromFirstPathError(RuntimeError):
+    """The `threshold` case's objective did not judge exactly one cost at a threshold from it."""
 
 
 class NodeInfoMissingError(LookupError):
@@ -330,20 +307,18 @@ def check_termination_reasons(reasons: Mapping[str, Sequence[OMPLTerminationReas
 # --8<-- [end:reason_checks]
 
 
-def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
-    """Each cube's closest approach to the robot along `result`'s path.
+def measured_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
+    """The closest approach of each cube that comes within reach of `result`'s path.
 
-    The path is scanned between planned states in `CLEARANCE_SCAN_STEP_RAD` steps.
+    The path is scanned between planned states in `CLEARANCE_SCAN_STEP_RAD` steps; a cube that
+    never comes within `CLEARANCE_REPORT_DISTANCE_M` has no measured approach and is left out.
 
     Args:
         robot: The robot whose environment holds the cubes.
         result: A successful plan of the manipulator group.
 
     Returns:
-        One `Clearance` per cube, in `CUBES` order.
-
-    Raises:
-        CubeOutOfReachError: a cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the path.
+        One `Clearance` per cube within reach, in `CUBES` order.
     """
     env = robot.env
     joint_names = robot.get_joint_names("manipulator")
@@ -383,30 +358,101 @@ def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
                     robot_point_m=np.array(points[1 - cube_side]),
                     cube_point_m=np.array(points[cube_side]),
                 )
-    unseen = [cube for cube in cubes if cube not in closest]
+    return [closest[cube] for cube in cubes if cube in closest]
+
+
+def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
+    """Each cube's closest approach to the robot along `result`'s path (`measured_approaches`).
+
+    Args:
+        robot: The robot whose environment holds the cubes.
+        result: A successful plan of the manipulator group.
+
+    Returns:
+        One `Clearance` per cube, in `CUBES` order.
+
+    Raises:
+        CubeOutOfReachError: a cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the path.
+    """
+    measured = measured_approaches(robot, result)
+    seen = {clearance.cube for clearance in measured}
+    unseen = [f"cube_{i}" for i in range(len(CUBES)) if f"cube_{i}" not in seen]
     if unseen:
         raise CubeOutOfReachError(
             f"{unseen} never within {CLEARANCE_REPORT_DISTANCE_M} m of the path: "
             "their closest approach is unmeasured"
         )
-    return [closest[cube] for cube in cubes]
+    return measured
 
 
 # --8<-- [start:objective_profile]
+class FirstPathThreshold(MultiOptimizationObjective):
+    """A weighted objective whose cost threshold comes from the first cost the planner judges.
+
+    The planner prices its best exact path in C++ and asks `isSatisfied`. On the first finite cost
+    this sets the threshold to `threshold_for` that cost, one double above it, so OMPL's strict
+    test holds for that same path: the loop ends at the first solution, whatever the draw. An
+    anytime planner (BIT*, AIT*, EIT*) asks at +inf before it holds a path; such a cost sets
+    nothing and is judged against the threshold as it stands.
+
+    Attributes:
+        verdicts: Per call, the planner's cost (rad) and the verdict returned, in call order.
+    """
+
+    def __init__(self, si) -> None:
+        super().__init__(si)
+        self.verdicts: list[tuple[float, bool]] = []
+
+    def threshold_for(self, first_cost_rad: float) -> float:
+        """The threshold the first judged cost sets: the next double above it (rad)."""
+        return math.nextafter(first_cost_rad, math.inf)
+
+    @property
+    def first_path_cost_rad(self) -> float:
+        """The first finite cost the planner judged (rad): its first path's.
+
+        Raises:
+            FirstPathNotPricedError: the planner has judged no finite cost yet.
+        """
+        for cost_rad, _verdict in self.verdicts:
+            if math.isfinite(cost_rad):
+                return cost_rad
+        raise FirstPathNotPricedError("the planner has not judged a path with this objective")
+
+    def isSatisfied(self, cost: Cost) -> bool:
+        """OMPL's strict cost < threshold, the threshold set from the first finite cost judged."""
+        if math.isfinite(cost.value()) and not any(
+            math.isfinite(cost_rad) for cost_rad, _verdict in self.verdicts
+        ):
+            self.setCostThreshold(Cost(self.threshold_for(cost.value())))
+        verdict = super().isSatisfied(cost)
+        self.verdicts.append((cost.value(), verdict))
+        return verdict
+
+
 class LengthAndClearanceProfile(OMPLRealVectorMoveProfile):
     """OMPL move profile: path length + w x the sum over motions of that motion's minimum clearance.
 
-    Not a max-min: inside a `MultiOptimizationObjective` each motion adds its own minimum. With a
-    cost threshold, the objective's own, so the planner reports `OBJECTIVE_SATISFIED`.
+    Not a max-min: inside a `MultiOptimizationObjective` each motion adds its own minimum. The
+    threshold is the objective's own, so the planner reports `OBJECTIVE_SATISFIED` when it holds.
 
     Args:
-        cost_threshold: The optimize loop ends at the first priced path whose cost is below it.
-            OMPL's `isSatisfied` is strict: a path costing exactly the threshold does not end it.
+        cost_threshold: None: the objective is an `objective_class` (`FirstPathThreshold`), whose
+            threshold comes from the first path. A float: a fixed threshold (rad); the optimize
+            loop ends at the first priced path whose cost is below it. OMPL's `isSatisfied` is
+            strict: a path costing exactly the threshold does not end it.
+
+    Attributes:
+        objective: The objective built last, None before the planner asks for one.
+        objective_calls: How many times the planner asked for one.
     """
 
-    def __init__(self, cost_threshold: float) -> None:
+    objective_class: type[FirstPathThreshold] = FirstPathThreshold
+
+    def __init__(self, cost_threshold: float | None) -> None:
         super().__init__()
         self.cost_threshold = cost_threshold
+        self.objective: MultiOptimizationObjective | None = None
         self.objective_calls = 0
         # At 0 the validator reports 0 clearance for every state and the term prices nothing.
         self.clearance_distance = CLEARANCE_DISTANCE_M
@@ -423,10 +469,14 @@ class LengthAndClearanceProfile(OMPLRealVectorMoveProfile):
             The `MultiOptimizationObjective`.
         """
         self.objective_calls += 1
-        objective = MultiOptimizationObjective(si)
+        if self.cost_threshold is None:
+            objective = self.objective_class(si)
+        else:
+            objective = MultiOptimizationObjective(si)
+            objective.setCostThreshold(Cost(self.cost_threshold))
         objective.addObjective(PathLengthOptimizationObjective(si), 1.0)
         objective.addObjective(MaximizeMinClearanceObjective(si), CLEARANCE_WEIGHT)
-        objective.setCostThreshold(Cost(self.cost_threshold))
+        self.objective = objective
         return objective
 
 
@@ -434,7 +484,7 @@ class LengthAndClearanceProfile(OMPLRealVectorMoveProfile):
 
 
 def _cases(
-    cost_threshold: float = COST_THRESHOLD,
+    cost_threshold: float | None = COST_THRESHOLD,
 ) -> tuple[tuple[str, OMPLRealVectorMoveProfile | None], ...]:
     """The example's cases, in planning order: name and OMPL move profile (None: the default).
 
@@ -442,7 +492,8 @@ def _cases(
     `threshold` sets `clearance_distance`.
 
     Args:
-        cost_threshold: The `threshold` case's cost threshold (rad).
+        cost_threshold: The `threshold` case's cost threshold (rad); None: from its first path.
+            The default is the fixed `COST_THRESHOLD` the measurement scripts price.
     """
     convergence = OMPLRealVectorMoveProfile()
     convergence.solver_config.cost_convergence = OMPLCostConvergence()
@@ -573,142 +624,62 @@ def run_case(
     }
 
 
-def first_path_reasons(seed: int, cost_threshold: float) -> list[str]:
-    """The `threshold` case's reason after its first solution, on `seed` (run in a fresh process).
+def check_first_path_threshold(objective) -> None:
+    """Check that the `threshold` case's objective judged one cost, at a threshold from it.
 
-    Plans the case with `THRESHOLD_PLANNERS` planners and `FIRST_SOLUTION` as the solution
-    count, so the loop prices the first path and stops: `OBJECTIVE_SATISFIED` if that path costs
-    less than `cost_threshold`, `MAX_SOLUTIONS` if not. The planner's own strict test judges it.
+    The loop's first `isSatisfied` call prices the first exact path; at one double above that
+    cost the strict test holds, so the loop asks no more.
 
     Args:
-        seed: OMPL RNG seed, set before any planning in this process.
-        cost_threshold: The objective's cost threshold (rad).
-
-    Returns:
-        The OMPL node's reason tokens, one per planned segment.
-    """
-    composer = TaskComposer.from_config()
-    composer.warmup([PIPELINE])
-    RNG_setSeed(seed)
-    case = run_case(
-        f"seed {seed} below {cost_threshold!r}",
-        LengthAndClearanceProfile(cost_threshold),
-        PLANNING_TIME_S,
-        composer=composer,
-        num_planners=THRESHOLD_PLANNERS,
-        max_solutions=FIRST_SOLUTION,
-    )
-    return [toString(reason) for reason in case["termination"]]
-
-
-# The seed check's two thresholds and the reason each must report when THRESHOLD_SEED draws its
-# picked first path: at its cost the strict test fails, one double above it holds. Together they
-# pin the planner's cost of that path to THRESHOLD_SEED_FIRST_PATH_COST_RAD exactly.
-SEED_CHECK_BRACKET = (
-    (THRESHOLD_SEED_FIRST_PATH_COST_RAD, ("MAX_SOLUTIONS",)),
-    (math.nextafter(THRESHOLD_SEED_FIRST_PATH_COST_RAD, math.inf), ("OBJECTIVE_SATISFIED",)),
-)
-
-
-def check_seed_pick() -> None:
-    """Check that `THRESHOLD_SEED` still draws the first path it was picked on.
-
-    Runs `first_path_reasons` at each threshold of `SEED_CHECK_BRACKET`, each in a fresh process
-    (OMPL's RNG takes a seed only before planning starts), both at once.
+        objective: The `threshold` profile's `FirstPathThreshold`, after its plan.
 
     Raises:
-        SeedDoesNotReachPlannerError: `OMPL_SEED_REACHES_PLANNER` is false (#103).
-        StaleSeedPickError: a threshold's reason differs: the planner prices another first path.
-        SeedCheckHungError: a child outlived `SEED_CHECK_TIMEOUT_S`.
+        ThresholdNotFromFirstPathError: it judged no cost or more than one, or its threshold is
+            not `threshold_for` the first.
     """
-    require_seed_reaches_planner()
-    with multiprocessing.get_context("spawn").Pool(len(SEED_CHECK_BRACKET)) as pool:
-        pending = [
-            (threshold, pool.apply_async(first_path_reasons, (THRESHOLD_SEED, threshold)))
-            for threshold, _expected in SEED_CHECK_BRACKET
-        ]
-        reported = []
-        for threshold, result in pending:
-            try:
-                reported.append(result.get(SEED_CHECK_TIMEOUT_S))
-            except multiprocessing.TimeoutError as hung:
-                raise SeedCheckHungError(
-                    f"seed {THRESHOLD_SEED}'s first-path check at threshold {threshold!r} still "
-                    f"running after {SEED_CHECK_TIMEOUT_S} s"
-                ) from hung
-    judge_seed_pick(reported)
-
-
-def judge_seed_pick(reported: Sequence[Sequence[str]]) -> None:
-    """Judge the seed check's reasons, one list per `SEED_CHECK_BRACKET` threshold, in its order.
-
-    Raises:
-        StaleSeedPickError: a threshold's reasons differ from the bracket's expected ones.
-    """
-    for (threshold, expected), tokens in zip(SEED_CHECK_BRACKET, reported, strict=True):
-        if tuple(tokens) != expected:
-            raise StaleSeedPickError(
-                f"seed {THRESHOLD_SEED}'s one-planner first path, thresholded at {threshold!r} "
-                f"rad, ended on {list(tokens)}, not {list(expected)}: its cost here is not "
-                f"{THRESHOLD_SEED_FIRST_PATH_COST_RAD!r} rad. The pick was made on libc++ (macOS "
-                "arm64); another standard library, architecture or a rebuilt binary can draw "
-                "another stream. Re-pick THRESHOLD_SEED and THRESHOLD_SEED_FIRST_PATH_COST_RAD "
-                "from batch F1 of scripts/ompl_cost_distribution.py run here, or pass "
-                "threshold_seed=None to run the unseeded race."
-            )
-
-
-def require_seed_reaches_planner() -> None:
-    """Refuse a seed where it cannot reach the planner.
-
-    Raises:
-        SeedDoesNotReachPlannerError: `OMPL_SEED_REACHES_PLANNER` is false (#103).
-    """
-    if not OMPL_SEED_REACHES_PLANNER:
-        raise SeedDoesNotReachPlannerError(
-            f"RNG_setSeed does not reach the planner on {sys.platform} (#103), so a seed cannot "
-            "pin the threshold case. Pass threshold_seed=None explicitly to run it unseeded: a "
-            "race against the clock that may end TIME_LIMIT."
+    if len(objective.verdicts) != 1:
+        raise ThresholdNotFromFirstPathError(
+            f"the objective judged {len(objective.verdicts)} costs, expected 1: {objective.verdicts}"
+        )
+    first = objective.first_path_cost_rad
+    threshold = objective.getCostThreshold().value()
+    if threshold != objective.threshold_for(first):
+        raise ThresholdNotFromFirstPathError(
+            f"threshold {threshold!r} rad is not {objective.threshold_for(first)!r}, "
+            f"the one the first cost {first!r} rad sets"
         )
 
 
 def run(
     planning_time_s: float = PLANNING_TIME_S,
-    cost_threshold: float = COST_THRESHOLD,
+    cost_threshold: float | None = None,
     *,
     composer: TaskComposer | None = None,
-    threshold_seed: int | None = THRESHOLD_SEED,
-    threshold_planners: int = THRESHOLD_PLANNERS,
 ) -> dict:
     """Plan the sweep once per case of `_cases()`: default, thresholded, converging.
 
-    As shipped the `threshold` case plans first, on `THRESHOLD_SEED` with one planner, after
-    `check_seed_pick` confirmed that seed's first path in fresh processes. That path already
-    costs less than `COST_THRESHOLD`, so the loop ends at the first solution on any machine.
+    As shipped the `threshold` case's objective takes its threshold from the first path the
+    planner prices, one double above its cost, so the loop ends at that first solution whatever
+    the draw. Every case plans with `NUM_PLANNERS` planners, unseeded.
 
     Args:
         planning_time_s: OMPL `planning_time` of every case (s).
-        cost_threshold: The `threshold` case's cost threshold (rad).
+        cost_threshold: None: the `threshold` case's threshold comes from its first path. A float
+            (`COST_THRESHOLD`) opts into a fixed threshold (rad): a race against the clock, which
+            may end `TIME_LIMIT`; `run()` then raises `TerminationReasonError`.
         composer: Composer to plan with; one is built (loading the plugins) if omitted.
-        threshold_seed: `RNG_setSeed(threshold_seed)` runs after the warmup and the `threshold`
-            case plans first, so the seed reaches it before any other planning in the process.
-            It pins the plan only in a fresh process, with one planner. `THRESHOLD_SEED` with
-            `THRESHOLD_PLANNERS` planners is checked first (`check_seed_pick`). None opts into
-            the unseeded run: a race against the clock, which may end `TIME_LIMIT`; `run()` then
-            raises `TerminationReasonError`.
-        threshold_planners: Parallel OMPL planners of the `threshold` case.
 
     Returns:
         dict with a `default`, `threshold` and `convergence` entry, each `run_case`'s dict, plus
         `objective_calls` of the `threshold` profile and `clearances`, each cube's closest
-        approach along the `threshold` case's path.
+        approach along the `threshold` case's path. With `cost_threshold=None` the `threshold`
+        entry also holds `first_path_cost_rad` and `cost_threshold_rad`.
 
     Raises:
-        SeedDoesNotReachPlannerError: a seed is given and `OMPL_SEED_REACHES_PLANNER` is false.
-        StaleSeedPickError: `THRESHOLD_SEED` draws another first path here.
-        SeedCheckHungError: a seed-check child outlived `SEED_CHECK_TIMEOUT_S`.
         PlanningFailedError: a case did not plan.
         ObjectiveNotUsedError: the Python objective was not built exactly once.
+        ThresholdNotFromFirstPathError: with `cost_threshold=None`, the objective did not judge
+            exactly one cost at the threshold that cost sets.
         NodeInfoMissingError: a plan has not exactly one OMPL node info.
         TerminationReasonError: a case's OMPL solve ended for another reason than
             `EXPECTED_TERMINATION`'s.
@@ -716,23 +687,14 @@ def run(
         CubeOutOfReachError: a cube never came within `CLEARANCE_REPORT_DISTANCE_M` of the
             `threshold` case's path.
     """
-    if threshold_seed is not None:
-        require_seed_reaches_planner()
-        if (threshold_seed, threshold_planners) == (THRESHOLD_SEED, THRESHOLD_PLANNERS):
-            check_seed_pick()
     composer = composer or TaskComposer.from_config()
     composer.warmup([PIPELINE])
 
     cases: dict = {}
     ompl_profiles = dict(_cases(cost_threshold))
-    order = list(ompl_profiles)
-    if threshold_seed is not None:
-        RNG_setSeed(threshold_seed)
-        order.sort(key=lambda name: name != "threshold")
-    for name in order:
-        planners = threshold_planners if name == "threshold" else NUM_PLANNERS
+    for name, ompl_profile in ompl_profiles.items():
         cases[name] = run_case(
-            name, ompl_profiles[name], planning_time_s, composer=composer, num_planners=planners
+            name, ompl_profile, planning_time_s, composer=composer, num_planners=NUM_PLANNERS
         )
 
     threshold_profile = ompl_profiles["threshold"]
@@ -741,6 +703,15 @@ def run(
     cases["objective_calls"] = threshold_profile.objective_calls
     if threshold_profile.objective_calls != 1:
         raise ObjectiveNotUsedError(f"built {threshold_profile.objective_calls} times, not once")
+    if cost_threshold is None:
+        objective = threshold_profile.objective
+        check_first_path_threshold(objective)
+        cases["threshold"]["first_path_cost_rad"] = objective.first_path_cost_rad
+        cases["threshold"]["cost_threshold_rad"] = objective.getCostThreshold().value()
+        print(
+            f"{'threshold':>11}: first path {objective.first_path_cost_rad!r} rad, "
+            f"threshold {cases['threshold']['cost_threshold_rad']!r} rad"
+        )
     # --8<-- [start:checks]
     # Each case's OMPL node names the criterion its returned solution meets.
     check_termination_reasons({name: cases[name]["termination"] for name in ompl_profiles})

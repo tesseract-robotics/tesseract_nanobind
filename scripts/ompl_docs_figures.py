@@ -5,8 +5,8 @@ Every figure is drawn from data, never by hand:
 - `ompl-scene.png`, `ompl-clearance.png` and `ompl-cost-vs-time.png` come from runs of the
   example's own scene, profiles and cases (`freespace_clearance_objective_example`), each in its
   own process (`--run NAME`), planned with one planner on `FIGURE_SEED`. One planner is what a
-  seed pins (#103, `example.OMPL_SEED_REACHES_PLANNER`); the example's unseeded race
-  (`threshold_seed=None`) runs two, which race, so those runs are not reproducible. Wall times are not pinned by anything: they
+  seed pins within one build (#103, `example.OMPL_SEED_REACHES_PLANNER`); the example runs two, which
+  race, so its runs are not reproducible. Wall times are not pinned by anything: they
   are one run's, at the load the measurement file records.
 - `ompl-per-seed.png` plots `build/ompl_seed_report/rows.json`, the rows of the page's per-seed
   table (`pixi run ompl-seed-report`); this script does not re-plan them.
@@ -85,7 +85,8 @@ FIGURES = (SCENE_FIGURE, CLEARANCE_FIGURE, COST_TIME_FIGURE, PER_SEED_FIGURE)
 MEASURE_FILE = REPO_ROOT / "build" / "ompl_docs_figures" / "runs.json"
 SEED_REPORT_ROWS = REPO_ROOT / report.DEFAULT_OUT_DIR / "rows.json"
 
-# The seed of every planned run. With one planner it pins the plan (#103). Seed 1 is one whose
+# The seed of every planned run. With one planner it pins the plan within one build (#103; picked
+# on libc++, macOS arm64: another standard library draws another stream). Seed 1 is one whose
 # one-planner first path misses COST_THRESHOLD and a later path meets it (the page's note), so
 # the cost-versus-time figure shows the loop improving.
 FIGURE_SEED = 1

@@ -8,6 +8,7 @@ Markers:
 """
 
 import importlib
+import math
 import sys
 from types import SimpleNamespace
 
@@ -1133,40 +1134,23 @@ def test_freespace_clearance_objective_example_reports_reasons():
     `run()` raises unless each case's OMPL solve ends for the reason it is built to end on, and
     checks its other claims (objective use, clearances) itself. It runs in a fresh process with
     its defaults. `default` has no exit but the cap and `convergence` fires at its tenth solve, so
-    neither depends on the stream. `threshold` plans first on `THRESHOLD_SEED` with one planner,
-    after `check_seed_pick` confirmed that seed's first path, which already costs less than
-    `COST_THRESHOLD`: the loop ends at the first solution, before the deadline.
+    neither depends on the stream. `threshold` takes its threshold from the first cost the planner
+    judges, one double above it: the loop ends at the first solution, before the deadline, on any
+    draw.
     """
     from tests.tesseract_motion_planners.ompl_helpers import run_child
 
-    ex = _clearance_example()
     cases = run_child(
-        __name__,
-        "_child_clearance_run",
-        timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S + ex.SEED_CHECK_TIMEOUT_S,
+        __name__, "_child_clearance_run", timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S
     )
     for name, tokens in REASONS_AS_BUILT.items():
         assert _reasons(*cases[name]["termination"]) == _reasons(*tokens), name
-    assert cases["threshold"]["deadline_reached"] == [False]
-
-
-@pytest.mark.ompl
-@pytest.mark.planning
-def test_clearance_seed_pick_draws_its_first_path():
-    """`THRESHOLD_SEED`'s one-planner first path is the picked one, priced by the planner itself.
-
-    Each bracket threshold plans in a fresh process; `check_seed_pick` raises
-    `StaleSeedPickError` on another standard library, architecture or rebuilt binary.
-    """
-    _clearance_example().check_seed_pick()
-
-
-@pytest.mark.ompl
-def test_clearance_seed_pick_meets_the_threshold():
-    """The picked first path costs less than the threshold, so the seeded loop ends at it."""
-    ex = _clearance_example()
-    assert ex.THRESHOLD_SEED_FIRST_PATH_COST_RAD < ex.COST_THRESHOLD
-    assert ex.THRESHOLD_PLANNERS == 1
+    threshold = cases["threshold"]
+    assert threshold["deadline_reached"] == [False]
+    assert threshold["first_path_cost_rad"] > 0
+    assert threshold["cost_threshold_rad"] == math.nextafter(
+        threshold["first_path_cost_rad"], math.inf
+    )
 
 
 def _child_clearance_run() -> dict:
@@ -1174,13 +1158,92 @@ def _child_clearance_run() -> dict:
     from tesseract_robotics.motion_planners_ompl import toString
 
     cases = _clearance_example().run()
-    return {
+    report = {
         name: {
             "termination": [toString(r) for r in cases[name]["termination"]],
             "deadline_reached": cases[name]["deadline_reached"],
         }
         for name in REASONS_AS_BUILT
     }
+    for key in ("first_path_cost_rad", "cost_threshold_rad"):
+        report["threshold"][key] = cases["threshold"][key]
+    return report
+
+
+# The first-path tests' solution count: the loop stops after the first solution, so the reason says
+# whether the planner's strict test held for that path (OBJECTIVE_SATISFIED) or not (MAX_SOLUTIONS).
+FIRST_SOLUTION = 1
+
+
+def _child_first_path(exact: bool) -> dict:
+    """The `threshold` case's first path, judged at its own cost (`exact`) or one double above.
+
+    Returns the reason tokens, the objective's verdicts, and whether `first_path_cost_rad` raised
+    `FirstPathNotPricedError` before the planner judged any cost.
+    """
+    from tesseract_robotics.motion_planners_ompl import toString
+
+    ex = _clearance_example()
+    unpriced: list[bool] = []
+
+    class AtTheCost(ex.FirstPathThreshold):
+        def __init__(self, si):
+            super().__init__(si)
+            with pytest.raises(ex.FirstPathNotPricedError):
+                self.first_path_cost_rad  # noqa: B018  (the property raises)
+            unpriced.append(True)
+
+        def threshold_for(self, first_cost_rad):
+            return first_cost_rad if exact else super().threshold_for(first_cost_rad)
+
+    composer = ex.TaskComposer.from_config()
+    composer.warmup([ex.PIPELINE])
+    profile = ex.LengthAndClearanceProfile(None)
+    profile.objective_class = AtTheCost
+    case = ex.run_case(
+        f"first path, exact={exact}",
+        profile,
+        ex.PLANNING_TIME_S,
+        composer=composer,
+        num_planners=ex.NUM_PLANNERS,
+        max_solutions=FIRST_SOLUTION,
+    )
+    return {
+        "termination": [toString(r) for r in case["termination"]],
+        "verdicts": profile.objective.verdicts,
+        "unpriced_raised": unpriced == [True],
+    }
+
+
+def _first_path(exact: bool) -> dict:
+    from tests.tesseract_motion_planners.ompl_helpers import run_child
+
+    return run_child(
+        __name__, "_child_first_path", exact, timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S
+    )
+
+
+@pytest.mark.ompl
+@pytest.mark.planning
+def test_first_path_threshold_is_met_one_double_above_the_path():
+    """One double above the first path's own cost, the planner's strict test holds for it."""
+    judged = _first_path(exact=False)
+    assert judged["unpriced_raised"]
+    assert judged["termination"] == ["OBJECTIVE_SATISFIED"]
+    ((cost, verdict),) = judged["verdicts"]
+    assert cost > 0
+    assert verdict is True
+
+
+@pytest.mark.ompl
+@pytest.mark.planning
+def test_first_path_threshold_at_the_paths_own_cost_is_not_met():
+    """At the first path's own cost the strict test fails: the threshold must sit above it."""
+    judged = _first_path(exact=True)
+    assert judged["termination"] == ["MAX_SOLUTIONS"]
+    ((cost, verdict),) = judged["verdicts"]
+    assert cost > 0
+    assert verdict is False
 
 
 def _seed_report():
@@ -1218,27 +1281,48 @@ REASONS_AS_BUILT = {
 CANNED_CLEARANCE_M = 0.03
 
 
-def _canned_record() -> dict:
-    """What `_canned_run` records: `seeds` set, `checks` run, `planned` (name, planners) in order."""
-    return {"seeds": [], "checks": 0, "planned": []}
+# rad: a canned first path's cost, as the planner would judge it.
+CANNED_FIRST_PATH_COST_RAD = 3.0
 
 
-def _canned_run(monkeypatch, reasons, record=None, **run_kwargs):
+class _JudgedStandIn:
+    """The `threshold` case's objective after a canned plan: its verdicts and its threshold."""
+
+    def __init__(self, verdicts, cost_threshold_rad):
+        self.verdicts = verdicts
+        self.cost_threshold_rad = cost_threshold_rad
+
+    def threshold_for(self, first_cost_rad):
+        return math.nextafter(first_cost_rad, math.inf)
+
+    @property
+    def first_path_cost_rad(self):
+        return self.verdicts[0][0]
+
+    def getCostThreshold(self):
+        return SimpleNamespace(value=lambda: self.cost_threshold_rad)
+
+
+def _judged_once():
+    cost = CANNED_FIRST_PATH_COST_RAD
+    return _JudgedStandIn([(cost, True)], math.nextafter(cost, math.inf))
+
+
+def _canned_run(monkeypatch, reasons, planned_order=None, judged=_judged_once, **run_kwargs):
     """`run()` on canned cases: `reasons` per case name, no planning and no clearance scan.
 
-    Seeding and the seed check are recorded into `record` (`_canned_record`), not run.
+    Each (name, planners) planned is appended to `planned_order`; the `threshold` profile's
+    objective is `judged()`.
     """
     ex = _clearance_example()
-    record = _canned_record() if record is None else record
+    planned_order = [] if planned_order is None else planned_order
 
     def planned(name, ompl_profile, _planning_time_s, *, composer, num_planners):
-        record["planned"].append((name, num_planners))
+        planned_order.append((name, num_planners))
         if isinstance(ompl_profile, ex.LengthAndClearanceProfile):
             ompl_profile.objective_calls += 1
+            ompl_profile.objective = judged()
         return {"robot": None, "result": None, "termination": _reasons(*reasons[name])}
-
-    def checked():
-        record["checks"] += 1
 
     clearance = ex.Clearance(
         cube="cube_0",
@@ -1249,75 +1333,60 @@ def _canned_run(monkeypatch, reasons, record=None, **run_kwargs):
     )
     monkeypatch.setattr(ex, "run_case", planned)
     monkeypatch.setattr(ex, "closest_approaches", lambda _robot, _result: [clearance])
-    monkeypatch.setattr(ex, "RNG_setSeed", record["seeds"].append)
-    monkeypatch.setattr(ex, "check_seed_pick", checked)
     return ex.run(composer=SimpleNamespace(warmup=lambda _pipelines: None), **run_kwargs)
 
 
 @pytest.mark.ompl
-def test_clearance_run_seeds_the_threshold_case_by_default(monkeypatch):
-    """As shipped, `run()` checks the pick, seeds, and plans `threshold` first with one planner."""
+def test_clearance_run_plans_every_case_with_the_same_planners(monkeypatch):
+    """No case is seeded or reordered: `_cases()` order, `NUM_PLANNERS` each."""
     ex = _clearance_example()
-    record = _canned_record()
-    _canned_run(monkeypatch, REASONS_AS_BUILT, record)
-    assert record["checks"] == 1
-    assert record["seeds"] == [ex.THRESHOLD_SEED]
-    assert record["planned"] == [
-        ("threshold", ex.THRESHOLD_PLANNERS),
+    planned_order: list = []
+    cases = _canned_run(monkeypatch, REASONS_AS_BUILT, planned_order)
+    assert planned_order == [
         ("default", ex.NUM_PLANNERS),
+        ("threshold", ex.NUM_PLANNERS),
         ("convergence", ex.NUM_PLANNERS),
     ]
+    assert cases["threshold"]["first_path_cost_rad"] == CANNED_FIRST_PATH_COST_RAD
+    assert cases["threshold"]["cost_threshold_rad"] == math.nextafter(
+        CANNED_FIRST_PATH_COST_RAD, math.inf
+    )
 
 
 @pytest.mark.ompl
 def test_clearance_run_races_only_when_asked(monkeypatch):
-    """`threshold_seed=None` runs the unseeded two-planner race, and a miss raises its named error.
+    """`cost_threshold=COST_THRESHOLD` runs the fixed-threshold race; a miss raises its named error.
 
     Canned: the race's miss is `TIME_LIMIT` on the `threshold` case; nothing is planned.
     """
     ex = _clearance_example()
     missed = {**REASONS_AS_BUILT, "threshold": ("TIME_LIMIT",)}
-    record = _canned_record()
     with pytest.raises(ex.TerminationReasonError, match="threshold case ended on \\[TIME_LIMIT\\]"):
-        _canned_run(
-            monkeypatch, missed, record, threshold_seed=None, threshold_planners=ex.NUM_PLANNERS
-        )
-    assert record["checks"] == 0
-    assert record["seeds"] == []
-    assert record["planned"] == [
-        ("default", ex.NUM_PLANNERS),
-        ("threshold", ex.NUM_PLANNERS),
-        ("convergence", ex.NUM_PLANNERS),
-    ]
+        _canned_run(monkeypatch, missed, cost_threshold=ex.COST_THRESHOLD)
 
 
 @pytest.mark.ompl
-def test_clearance_run_refuses_a_seed_that_cannot_reach_the_planner(monkeypatch):
-    """Where the seed cannot reach the planner (#103) the default fails loud, before planning.
-
-    It names the explicit opt-in; it never degrades to the race by itself.
-    """
+@pytest.mark.parametrize(
+    "judged",
+    [
+        pytest.param(
+            lambda: _JudgedStandIn(
+                [(CANNED_FIRST_PATH_COST_RAD, False), (CANNED_FIRST_PATH_COST_RAD - 1.0, True)],
+                math.nextafter(CANNED_FIRST_PATH_COST_RAD, math.inf),
+            ),
+            id="two costs judged",
+        ),
+        pytest.param(
+            lambda: _JudgedStandIn([(CANNED_FIRST_PATH_COST_RAD, True)], math.inf),
+            id="threshold not from the first cost",
+        ),
+        pytest.param(lambda: _JudgedStandIn([], math.inf), id="no cost judged"),
+    ],
+)
+def test_clearance_run_refuses_a_threshold_not_from_the_first_path(monkeypatch, judged):
     ex = _clearance_example()
-    check_seed_pick = ex.check_seed_pick  # before `_canned_run` replaces it with a recorder
-    monkeypatch.setattr(ex, "OMPL_SEED_REACHES_PLANNER", False)
-    record = _canned_record()
-    with pytest.raises(ex.SeedDoesNotReachPlannerError, match="threshold_seed=None"):
-        _canned_run(monkeypatch, REASONS_AS_BUILT, record)
-    assert record == _canned_record()
-    with pytest.raises(ex.SeedDoesNotReachPlannerError):
-        check_seed_pick()
-
-
-@pytest.mark.ompl
-@pytest.mark.parametrize("side", [0, 1], ids=["at the picked cost", "one double above it"])
-def test_clearance_seed_pick_refuses_another_first_path(side):
-    """A bracket threshold reporting the other side's reason means another first path: refused."""
-    ex = _clearance_example()
-    reported = [list(expected) for _threshold, expected in ex.SEED_CHECK_BRACKET]
-    ex.judge_seed_pick(reported)
-    reported[side] = list(ex.SEED_CHECK_BRACKET[1 - side][1])
-    with pytest.raises(ex.StaleSeedPickError, match=f"seed {ex.THRESHOLD_SEED}'s"):
-        ex.judge_seed_pick(reported)
+    with pytest.raises(ex.ThresholdNotFromFirstPathError):
+        _canned_run(monkeypatch, REASONS_AS_BUILT, judged=judged)
 
 
 @pytest.mark.ompl
