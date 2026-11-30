@@ -128,7 +128,7 @@ jobs:
     # with no regenerated report the diff would compare the committed one with itself and pass.
     - name: Report is current
       if: ${{ !cancelled() && steps.audit.outcome == 'success' }}
-      run: git diff --exit-code -I '^tesseract-robotics `' -- docs/developer/binding-api-audit.md
+      run: git diff --exit-code -I '^tesseract `' -- docs/developer/binding-api-audit.md
 
     # Only after a run that reached every step: a failed run used only part of the cache.
     - name: Drop the facts this run did not use
