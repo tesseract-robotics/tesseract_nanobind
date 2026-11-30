@@ -24,11 +24,23 @@
     "DiscreteContactManager.setCollisionObjectsTransform": {
       "wont_fix": "Python-only batch form for numpy callers over (K, 4, 4) arrays; no C++ counterpart."
     },
+    "NarrowphaseStats.__init__": {
+      "wont_fix": "Read-only totals returned by `narrowphaseStats()`; Python never builds one."
+    },
+    "addNarrowphaseStats": {
+      "wont_fix": "Counting hook for a C++ backend that counts in its own storage; Python reads the totals through `narrowphaseStats()`."
+    },
+    "countBoxTest": {
+      "wont_fix": "Counting hook the C++ backends call at their bounding-volume test sites; Python reads the totals through `narrowphaseStats()`."
+    },
+    "countLeafTest": {
+      "wont_fix": "Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`."
+    },
+    "countPrimitiveTest": {
+      "wont_fix": "Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`."
+    },
     "tesseract/collision/common.h": {
       "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
-    },
-    "tesseract/collision/narrowphase_stats.h": {
-      "issue": "#473"
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
