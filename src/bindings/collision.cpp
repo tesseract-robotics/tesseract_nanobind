@@ -894,6 +894,12 @@ NB_MODULE(collision, m) {
           "an invalid shape (isValid() False) for other geometry. The shape's callables keep the geometry alive.");
 
     // ========== ContactManagersPluginFactory ==========
+    nb::exception<tc::ContactManagerCreationError>(m, "ContactManagerCreationError", PyExc_RuntimeError)
+        .attr("__doc__") = "A configured contact manager factory was found but its create threw (including "
+                           "validation of the plugin config against the factory's schema). The message names "
+                           "the manager, the factory class and the original error. A factory that cannot be "
+                           "found is not this error: creation returns None.";
+
     // Note: PluginLoader copy/move ctors aren't exported from library - cannot use nb::class_.
     // Use a wrapper struct with shared_ptr to avoid needing copy/move semantics.
     struct ContactManagersPluginFactoryWrapper {

@@ -1145,6 +1145,11 @@ def makeImplicitSDFShape(geometry: tesseract_robotics.geometry.Geometry, pose: t
     World-coordinate implicit shape of a box, sphere, cylinder, cone, capsule or SDF geometry; an invalid shape (isValid() False) for other geometry. The shape's callables keep the geometry alive.
     """
 
+class ContactManagerCreationError(RuntimeError):
+    """
+    A configured contact manager factory was found but its create threw (including validation of the plugin config against the factory's schema). The message names the manager, the factory class and the original error. A factory that cannot be found is not this error: creation returns None.
+    """
+
 class ContactManagersPluginFactory:
     @overload
     def __init__(self) -> None: ...

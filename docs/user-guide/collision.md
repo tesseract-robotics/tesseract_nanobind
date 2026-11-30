@@ -230,6 +230,11 @@ environment's current state.
 [Contact managers](../examples/collision.md#contact-managers) builds them from the plugin
 factory and switches between them.
 
+A plugin whose factory cannot be found creates nothing: `createDiscreteContactManager` and
+`createContinuousContactManager` return `None`. A factory that is found but whose create throws,
+for example on a plugin config its schema rejects, raises `ContactManagerCreationError` (a
+`RuntimeError`); the message names the manager, the factory class and the original error.
+
 ### Request options
 
 ```python
