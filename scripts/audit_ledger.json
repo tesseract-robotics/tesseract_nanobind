@@ -3,6 +3,12 @@
     "CollisionObjectSpec.__init__": {
       "wont_fix": "Spells the C++ aggregate initialization `{id, mask_id, shapes, shape_poses, enabled}`; `shapes` refuses None, as `addCollisionObject` does."
     },
+    "ContactManagerCreationError(RuntimeError)": {
+      "wont_fix": "The C++ base, `std::runtime_error`, is not a bound type; the Python exception takes its standard Python counterpart, `RuntimeError`."
+    },
+    "ContactManagerCreationError.__init__": {
+      "wont_fix": "The Python exception is bound (`ContactManagerCreationError(RuntimeError)`); the C++ constructor is how the factory raises it, not API."
+    },
     "ContactResultMap.find": {
       "wont_fix": "Returns a C++ iterator; `at` and iteration read a result by key."
     },
@@ -20,6 +26,9 @@
     },
     "tesseract/collision/common.h": {
       "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
+    },
+    "tesseract/collision/narrowphase_stats.h": {
+      "issue": "#473"
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
@@ -494,8 +503,26 @@
     }
   },
   "motion_planners_ompl": {
+    "ClearanceCollisionTypeError(ValueError)": {
+      "wont_fix": "The C++ base, `std::invalid_argument`, is not a bound type; the Python exception takes its standard Python counterpart, `ValueError`."
+    },
+    "ClearanceCollisionTypeError.__init__": {
+      "wont_fix": "The Python exception is bound (`ClearanceCollisionTypeError(ValueError)`); the C++ constructor is how the planner raises it, not API."
+    },
+    "ClearanceDistanceOutOfRangeError(ValueError)": {
+      "wont_fix": "The C++ base, `std::invalid_argument`, is not a bound type; the Python exception takes its standard Python counterpart, `ValueError`."
+    },
+    "ClearanceDistanceOutOfRangeError.__init__": {
+      "wont_fix": "The Python exception is bound (`ClearanceDistanceOutOfRangeError(ValueError)`); the C++ constructor is how the planner raises it, not API."
+    },
     "Cost.__float__": {
       "wont_fix": "Python form of `value()`: `float(cost)` reads the cost."
+    },
+    "PlannerValidatorIncompatibleError(RuntimeError)": {
+      "wont_fix": "The C++ base, `std::runtime_error`, is not a bound type; the Python exception takes its standard Python counterpart, `RuntimeError`."
+    },
+    "PlannerValidatorIncompatibleError.__init__": {
+      "wont_fix": "The Python exception is bound (`PlannerValidatorIncompatibleError(RuntimeError)`); the C++ constructor is how the planner raises it, not API."
     }
   },
   "motion_planners_trajopt_ifopt": {
