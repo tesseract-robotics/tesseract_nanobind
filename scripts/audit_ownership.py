@@ -127,6 +127,8 @@ UNAUDITED_HEADERS: dict[str, dict[str, str]] = {
         "them through the `DiscreteContactManager`/`ContinuousContactManager` interfaces.",
         "fcl/*": "FCL backend internals, loaded as a contact manager plugin; Python reaches them "
         "through the `DiscreteContactManager` interface.",
+        "coal/*": "Coal backend internals, loaded as a contact manager plugin; Python reaches "
+        "them through the `DiscreteContactManager`/`ContinuousContactManager` interfaces.",
         "bullet/convex_decomposition_hacd.h": "Declared but not built in 0.35.0: no HACD symbol "
         "in any collision library and no CMake target.",
     },
@@ -317,6 +319,7 @@ PLUGIN_ANCHOR_INCLUDES = {
     **dict.fromkeys(
         (
             "tesseract/collision/bullet/bullet_factories.h",
+            "tesseract/collision/coal/coal_factories.h",
             "tesseract/collision/fcl/fcl_factories.h",
         ),
         ANCHOR_CALL_ONLY.format(factory="ContactManagersPluginFactory"),
