@@ -17,6 +17,9 @@ class OMPLStateCostError(TypeError):
 class OMPLStateSpaceTypeError(TypeError):
     pass
 
+class OMPLIsSatisfiedReturnTypeError(TypeError):
+    pass
+
 class PlannerValidatorIncompatibleError(RuntimeError):
     pass
 
@@ -83,9 +86,14 @@ class StateCostIntegralObjective(OptimizationObjective):
     def isMotionCostInterpolationEnabled(self) -> bool: ...
 
 class MultiOptimizationObjective(OptimizationObjective):
-    """Weighted sum of objectives"""
+    """
+    Weighted sum of objectives. Subclass it and override isSatisfied(self, cost) -> bool to judge the planner's own price of a path; the planner's thread takes the GIL for every call, and a non-bool result raises OMPLIsSatisfiedReturnTypeError. Without an override, or through super(), OMPL's strict cost < threshold applies.
+    """
 
     def __init__(self, si: SpaceInformation) -> None: ...
+
+    def isSatisfied(self, cost: Cost) -> bool:
+        """OMPL's strict test: cost is better than the cost threshold"""
 
     def addObjective(self, objective: OptimizationObjective, weight: float) -> None: ...
 

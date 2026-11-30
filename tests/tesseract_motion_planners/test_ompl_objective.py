@@ -16,14 +16,22 @@ from tesseract_robotics.motion_planners_ompl import (
     MaximizeMinClearanceObjective,
     MechanicalWorkOptimizationObjective,
     MultiOptimizationObjective,
+    OMPLIsSatisfiedReturnTypeError,
     OMPLMotionPlanner,
     OMPLObjectiveReturnTypeError,
     OMPLRealVectorMoveProfile,
+    OMPLSolverConfig,
     OMPLStateCostError,
+    OMPLTerminationReason,
     OptimizationObjective,
     PathLengthOptimizationObjective,
+    RRTConnectConfigurator,
     SpaceInformation,
     StateCostIntegralObjective,
+)
+from tesseract_robotics.motion_planners_ompl.termination import (
+    SegmentTermination,
+    parse_segment_terminations,
 )
 
 from .ompl_helpers import (
@@ -226,3 +234,147 @@ def test_objective_override_exception_propagates(iiwa_sphere_env):  # noqa: F811
     _configure(profile, LONG_PLANNING_TIME_S)
     with pytest.raises(ZeroDivisionError, match="objective"):
         OMPLMotionPlanner(OMPL_NAMESPACE).solve(_request(env, joint_names, profile))
+
+
+# OMPLSolverConfig.max_solutions default: a never-satisfied objective runs to this many solutions.
+DEFAULT_MAX_SOLUTIONS = OMPLSolverConfig().max_solutions
+# The strict compare's test cost: any finite positive path length (rad) does.
+STRICT_COMPARE_COST = 2.0
+
+
+class FixedVerdict(MultiOptimizationObjective):
+    """Path length x 1, judged by a Python isSatisfied that returns `verdict` and records costs."""
+
+    verdict: object = True
+
+    def __init__(self, si):
+        super().__init__(si)
+        self.addObjective(PathLengthOptimizationObjective(si), 1.0)
+        self.costs: list[float] = []
+
+    def isSatisfied(self, cost):
+        self.costs.append(cost.value())
+        return self.verdict
+
+
+class JudgedProfile(OMPLRealVectorMoveProfile):
+    """One RRTConnect, optimize, the default max_solutions; the objective is `objective_class(si)`."""
+
+    def __init__(self, objective_class):
+        super().__init__()
+        self.objective_class = objective_class
+        self.objective = None
+        self.solver_config.planners = [RRTConnectConfigurator()]
+        self.solver_config.planning_time = LONG_PLANNING_TIME_S
+        self.solver_config.optimize = True
+
+    def createOptimizationObjective(self, si, env, manip):
+        self.objective = self.objective_class(si)
+        return self.objective
+
+
+def _solve_judged(iiwa_sphere_env, objective_class):  # noqa: F811
+    env, joint_names = iiwa_sphere_env
+    profile = JudgedProfile(objective_class)
+    response = OMPLMotionPlanner(OMPL_NAMESPACE).solve(_request(env, joint_names, profile))
+    return profile, response
+
+
+def test_python_is_satisfied_ends_the_loop(iiwa_sphere_env):  # noqa: F811
+    profile, response = _solve_judged(iiwa_sphere_env, FixedVerdict)
+
+    assert response.successful, response.message
+    assert parse_segment_terminations(response.message) == [
+        SegmentTermination(OMPLTerminationReason.OBJECTIVE_SATISFIED, deadline_reached=False)
+    ]
+    assert len(profile.objective.costs) == 1
+    assert math.isfinite(profile.objective.costs[0])
+    assert profile.objective.costs[0] > 0
+
+
+def test_python_is_satisfied_false_runs_to_the_count(iiwa_sphere_env):  # noqa: F811
+    class NeverSatisfied(FixedVerdict):
+        verdict = False
+
+    profile, response = _solve_judged(iiwa_sphere_env, NeverSatisfied)
+
+    assert response.successful, response.message
+    assert parse_segment_terminations(response.message) == [
+        SegmentTermination(OMPLTerminationReason.MAX_SOLUTIONS, deadline_reached=False)
+    ]
+    assert len(profile.objective.costs) == DEFAULT_MAX_SOLUTIONS
+
+
+def test_python_is_satisfied_wrong_type(iiwa_sphere_env):  # noqa: F811
+    class WrongType(FixedVerdict):
+        verdict = 1
+
+    with pytest.raises(OMPLIsSatisfiedReturnTypeError, match="isSatisfied"):
+        _solve_judged(iiwa_sphere_env, WrongType)
+
+
+def test_python_is_satisfied_exception_propagates(iiwa_sphere_env):  # noqa: F811
+    class Raises(FixedVerdict):
+        def isSatisfied(self, cost):
+            raise ZeroDivisionError("is satisfied")
+
+    with pytest.raises(ZeroDivisionError, match="is satisfied"):
+        _solve_judged(iiwa_sphere_env, Raises)
+
+
+def test_python_is_satisfied_without_override_is_ompls(iiwa_sphere_env):  # noqa: F811
+    """super().isSatisfied is OMPL's strict cost < threshold."""
+    checks: dict = {}
+
+    class Delegates(MultiOptimizationObjective):
+        def __init__(self, si):
+            super().__init__(si)
+            self.addObjective(PathLengthOptimizationObjective(si), 1.0)
+            self.setCostThreshold(Cost(STRICT_COMPARE_COST))
+            above = math.nextafter(STRICT_COMPARE_COST, math.inf)
+            checks["at"] = super().isSatisfied(Cost(STRICT_COMPARE_COST))
+            checks["one_double_above"] = self.isSatisfied(Cost(above))
+            checks["one_double_below"] = self.isSatisfied(
+                Cost(math.nextafter(STRICT_COMPARE_COST, -math.inf))
+            )
+
+    _solve_judged(iiwa_sphere_env, Delegates)
+
+    assert checks == {"at": False, "one_double_above": False, "one_double_below": True}
+
+
+def _probe(iiwa_sphere_env, check):  # noqa: F811
+    """Run `check(si)` inside createOptimizationObjective, where an si exists; return its result."""
+    seen: dict = {}
+
+    class Probe(OMPLRealVectorMoveProfile):
+        def createOptimizationObjective(self, si, env, manip):
+            seen["result"] = check(si)
+            return PathLengthOptimizationObjective(si)
+
+    profile = Probe()
+    _configure(profile, LONG_PLANNING_TIME_S)
+    env, joint_names = iiwa_sphere_env
+    OMPLMotionPlanner(OMPL_NAMESPACE).solve(_request(env, joint_names, profile))
+    return seen["result"]
+
+
+def test_python_is_satisfied_called_from_python_runs_once(iiwa_sphere_env):  # noqa: F811
+    """An override calling super() runs once per call from Python, not again through the trampoline."""
+
+    class Counting(MultiOptimizationObjective):
+        def __init__(self, si):
+            super().__init__(si)
+            self.calls = 0
+
+        def isSatisfied(self, cost):
+            self.calls += 1
+            return super().isSatisfied(cost)
+
+    def check(si):
+        objective = Counting(si)
+        objective.isSatisfied(Cost(STRICT_COMPARE_COST))
+        return objective.calls
+
+    assert _probe(iiwa_sphere_env, check) == 1
+

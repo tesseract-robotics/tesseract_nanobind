@@ -106,6 +106,33 @@ public:
     }
 };
 
+// A Python isSatisfied override returned something other than a bool.
+struct IsSatisfiedReturnTypeError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
+// Python subclasses of MultiOptimizationObjective override isSatisfied(cost) -> bool, which the
+// planner's optimize loop calls with its own price of the best exact solution (and an anytime
+// planner may call inside its solve). The ticket takes the GIL: the planner calls it with the GIL
+// released by solve, possibly on a planner thread. A Python error propagates as a C++ exception
+// from that call. Without an override OMPL's strict cost < threshold applies.
+class PyMultiOptimizationObjective : public ob::MultiOptimizationObjective {
+public:
+    NB_TRAMPOLINE(ob::MultiOptimizationObjective, 1);
+
+    bool isSatisfied(ob::Cost c) const override {
+        nb::detail::ticket t(nb_trampoline, "isSatisfied", false);
+        if (!t.key.is_valid())
+            return ob::MultiOptimizationObjective::isSatisfied(c);
+        nb::object result = nb_trampoline.base().attr(t.key)(c);
+        if (!nb::isinstance<nb::bool_>(result))
+            throw IsSatisfiedReturnTypeError(
+                "MultiOptimizationObjective.isSatisfied must return a bool, not " +
+                std::string(nb::type_name(result.type()).c_str()));
+        return nb::cast<bool>(result);
+    }
+};
+
 // The profile hook returns a unique_ptr, but an objective built in Python is shared with
 // Python (and with any MultiOptimizationObjective holding it). This owns one share and
 // forwards every virtual, so the planner sees the Python objective's behaviour. The share's
@@ -208,14 +235,16 @@ NB_MODULE(_motion_planners_ompl, m) {
     nb::exception<ObjectiveReturnTypeError>(m, "OMPLObjectiveReturnTypeError", PyExc_TypeError);
     nb::exception<StateCostReturnTypeError>(m, "OMPLStateCostError", PyExc_TypeError);
     nb::exception<StateSpaceTypeError>(m, "OMPLStateSpaceTypeError", PyExc_TypeError);
+    nb::exception<IsSatisfiedReturnTypeError>(m, "OMPLIsSatisfiedReturnTypeError", PyExc_TypeError);
     nb::exception<tp::PlannerValidatorIncompatibleError>(m, "PlannerValidatorIncompatibleError", PyExc_RuntimeError);
     nb::exception<tp::ClearanceDistanceOutOfRangeError>(m, "ClearanceDistanceOutOfRangeError", PyExc_ValueError);
     nb::exception<tp::ClearanceCollisionTypeError>(m, "ClearanceCollisionTypeError", PyExc_ValueError);
-    register_python_error_translator();  // createOptimizationObjective and stateCost trampolines
+    register_python_error_translator();  // createOptimizationObjective, stateCost and isSatisfied trampolines
 
     // ========== ompl::base optimization objectives (#362) ==========
     // The types a createOptimizationObjective override builds an objective from. Python
-    // cannot subclass the objectives; the C++ ones cover length, clearance and work.
+    // subclasses StateCostIntegralObjective (stateCost) and MultiOptimizationObjective (isSatisfied);
+    // the C++ ones cover length, clearance and work.
     nb::class_<ob::SpaceInformation>(m, "SpaceInformation",
         "The planning problem's OMPL space information (opaque). The objectives are built on it.");
 
@@ -263,9 +292,18 @@ NB_MODULE(_motion_planners_ompl, m) {
         .def(nb::init<const ob::SpaceInformationPtr&, bool>(), "si"_a, "enable_motion_cost_interpolation"_a = false)
         .def("isMotionCostInterpolationEnabled", &ob::StateCostIntegralObjective::isMotionCostInterpolationEnabled);
 
-    nb::class_<ob::MultiOptimizationObjective, ob::OptimizationObjective>(m, "MultiOptimizationObjective",
-        "Weighted sum of objectives")
+    nb::class_<ob::MultiOptimizationObjective, ob::OptimizationObjective, PyMultiOptimizationObjective>(
+        m, "MultiOptimizationObjective",
+        "Weighted sum of objectives. Subclass it and override isSatisfied(self, cost) -> bool to "
+        "judge the planner's own price of a path; the planner's thread takes the GIL for every "
+        "call, and a non-bool result raises OMPLIsSatisfiedReturnTypeError. Without an override, "
+        "or through super(), OMPL's strict cost < threshold applies.")
         .def(nb::init<const ob::SpaceInformationPtr&>(), "si"_a)
+        // Non-virtual: a Python override's super().isSatisfied must reach OMPL's compare, not
+        // dispatch back into the override through the trampoline.
+        .def("isSatisfied", [](const ob::MultiOptimizationObjective& self, ob::Cost c) {
+            return self.ob::MultiOptimizationObjective::isSatisfied(c);
+        }, "cost"_a, "OMPL's strict test: cost is better than the cost threshold")
         .def("addObjective", &ob::MultiOptimizationObjective::addObjective, "objective"_a, "weight"_a)
         .def("getObjectiveCount", &ob::MultiOptimizationObjective::getObjectiveCount)
         .def("getObjectiveWeight", &ob::MultiOptimizationObjective::getObjectiveWeight, "index"_a)
