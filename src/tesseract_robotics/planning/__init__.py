@@ -46,6 +46,9 @@ Example Usage:
 # The imports below are this package's public names: no `__all__`; each `X as X` is an explicit
 # re-export (PEP 484), so type checkers and linters treat it as public.
 
+import atexit
+import typing
+
 from tesseract_robotics.planning.composer import (
     TaskComposer as TaskComposer,
 )
@@ -190,3 +193,13 @@ from tesseract_robotics.planning.transforms import (
 from tesseract_robotics.planning.transforms import (
     translation as translation,
 )
+
+# `typing.overload` records every overload stub in `typing._overload_registry`, and each
+# recorded function keeps its module's globals alive through `__globals__`. At interpreter
+# shutdown the registry outlives this package's modules, so their globals are left in
+# reference cycles after CPython's last collection and nanobind reports the types they
+# reach as leaked on a plain `import tesseract_robotics.planning` (gh-464). `atexit`
+# handlers run before module teardown, and nothing reads the overload registry during
+# shutdown, so clearing it here releases the globals in time. `typing.clear_overloads`
+# is public API (Python >= 3.11); this package requires >= 3.12.
+atexit.register(typing.clear_overloads)
