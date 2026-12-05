@@ -51,6 +51,13 @@ env:
   SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TESSERACT_ROBOTICS_NANOBIND: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
   SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TESSERACT_ROBOTICS_NANOBIND_SUPPORT: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
   NB_BUILD_REQS: scikit-build-core>=0.11 nanobind==2.12.0 setuptools-scm>=8 wheel
+  # Every git fetch from github.com (vcs import, the vcpkg clone, the TWC submodule) authenticates
+  # with the job's read-only token. Anonymous clones of public repos were refused mid-job on the
+  # macOS runners ("could not read Username", then "expected flush after ref listing"), three times
+  # on 2026-12-05. GIT_CONFIG_* applies to every git process in every step, on every OS.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: https://github.com/
 
 jobs:
   build-ubuntu:
