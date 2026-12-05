@@ -7,8 +7,9 @@ call makes the same upstream call with the same values. On a 6-joint arm, batche
 kinematics is **6× faster** than a Python loop over `calcFwdKin`, and inverse kinematics is
 **4.7× faster**. The kinematics calls also release the GIL, so splitting the rows across threads
 multiplies the gain. With 8 threads, forward kinematics costs **82 ns a row against 2.6 µs in the
-loop (32×)**, and IK **233 ns against 5.2 µs (22×)**. Jacobians are the exception: they stop
-scaling at 2 threads (see [threads](#split-rows-across-threads)).
+loop (32×)**, and IK **233 ns against 5.2 µs (22×)**. Jacobians scale only when each thread has
+its own `JointGroup`: one shared group serializes them on an upstream lock (see
+[threads](#split-rows-across-threads)).
 
 | Call | In | Out | Each row is |
 |---|---|---|---|
@@ -130,12 +131,25 @@ cache per thread and one jacobian solver per thread, and the test suite checks t
 result is bitwise the serial one for FK, Jacobians and IK
 (`tests/tesseract_kinematics/test_batched_kinematics.py`).
 
-!!! warning "Jacobians do not scale across threads"
-    Forward kinematics and IK scale almost linearly up to 8 threads. Jacobians do not: 2 threads
-    give 1.5×, 4 threads no more, and 8 threads are slower than 1. Each jacobian takes a shared
-    lock on the solver's per-thread map (`KDLStateSolver::getJacobianSolver`) and allocates its
-    result. Which of the two causes the slowdown has not been measured. Until it is, keep
-    Jacobian work to 2 threads.
+!!! warning "Jacobians: one `JointGroup` per thread"
+    On one shared group, Jacobians stop scaling at 2 threads, and 8 threads are slower than one.
+    The cause is in tesseract. Each Jacobian looks up the calling thread's solver in a map that
+    a `std::shared_mutex` guards (`KDLStateSolver::getJacobianSolver`). libc++'s `lock_shared`
+    takes an exclusive `std::mutex` internally, so every Jacobian on the group serializes on that
+    one mutex. A profile of 8 threads shows 1510 of the 2466 samples in `getJacobian` waiting in
+    `lock_shared`. Give each thread its own group and the Jacobians scale as FK does.
+    `Environment.getJointGroup` and `getKinematicGroup` return one cached object per name, so
+    build the groups with the constructor:
+
+    ```python
+    from tesseract_robotics.kinematics import JointGroup
+
+    groups = [JointGroup("manipulator", manip.getJointIds(), env.getSceneGraph(), env.getState())
+              for _ in range(4)]
+    with ThreadPoolExecutor(4) as pool:
+        parts = list(pool.map(lambda g, c: g.calcJacobian_each(c, "tool0"), groups, np.array_split(qs, 4)))
+    assert np.array_equal(np.concatenate(parts), manip.calcJacobian_each(qs, "tool0"))
+    ```
 
 ## Performance
 
@@ -154,14 +168,16 @@ can only add time, so read the ratios rather than the absolute times.
 | Compose (`compose_each`) | 2090 ns | 12 ns | 170× |
 | Manipulability (`calcManipulabilityVolume_each`) | 4191 ns | 3767 ns | 1.1× |
 
-Rows split across threads with `np.array_split` (100 000 rows per call, ns per row):
+Rows split across threads with `np.array_split` (100 000 rows per call, ns per row). The last
+column comes from a second run the same day (load average about 6), in which the shared-group
+Jacobian measured 679, 434, 441 and 826 ns:
 
-| Threads | FK | IK | Jacobian |
-|---:|---:|---:|---:|
-| 1 | 404 | 850 | 682 |
-| 2 | 218 | 483 | 450 |
-| 4 | 118 | 314 | 458 |
-| 8 | 82 | 233 | 849 |
+| Threads | FK | IK | Jacobian, one shared group | Jacobian, one group per thread |
+|---:|---:|---:|---:|---:|
+| 1 | 404 | 850 | 682 | 677 |
+| 2 | 218 | 483 | 450 | 342 |
+| 4 | 118 | 314 | 458 | 214 |
+| 8 | 82 | 233 | 849 | 140 |
 
 What the numbers show:
 
@@ -176,13 +192,21 @@ What the numbers show:
 - **A relative Jacobian costs 2.8× a plain one.** tesseract computes both links' Jacobians and
   every link transform, then changes the reference frame. Ask for a relative Jacobian only when
   you need one.
-- **Threads multiply the batch gain for FK and IK.** 8 threads give 4.9× over one thread for FK
-  and 3.6× for IK. Together with batching, that is 32× and 22× over the Python loop.
+- **Threads multiply the batch gain.** 8 threads give 4.9× over one thread for FK, 3.6× for IK
+  and 4.8× for Jacobians on one group per thread. Together with batching, that is 32×, 22× and
+  15× over the Python loop.
+- **A shared group caps Jacobians at one core.** With one group, every Jacobian takes the same
+  mutex (above). With one group per thread, the same rows scale. FK and IK take no such lock:
+  the state solver's FK path keeps its joint cache in a `thread_local`, and OPW holds no
+  per-call state.
 
 !!! note "Status"
     Confirmed: every batched row is bitwise the single-sample call, and threaded chunks are
-    bitwise the serial result (tests). Under verification: why Jacobians stop scaling past 2
-    threads.
+    bitwise the serial result (tests). Confirmed by profile and by the group-per-thread
+    benchmark: the Jacobian lock in `KDLStateSolver::getJacobianSolver` is what stops Jacobians
+    scaling on a shared group. Unmeasured: Linux. libstdc++'s `shared_mutex` is a
+    `pthread_rwlock`, which takes no exclusive mutex for a shared lock, so the cap may be lower
+    there.
 
 Reproduce the tables with:
 
