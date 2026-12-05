@@ -289,23 +289,51 @@ contact_manager_plugins:
         class: CoalCastBVHManagerFactory
 ```
 
-The backends answer the same questions and agree on which pairs are in contact. They differ in:
+On primitives and convex shapes the backends report the same pairs and the same distances. They
+differ in:
 
 | | Bullet | FCL | Coal |
 | --- | --- | --- | --- |
 | Continuous manager | yes | no | yes |
+| Geometry beyond primitives and convex shapes | see [Collision geometry](#collision-geometry) | see there | see there |
 | Object in slot 0 ([the two slots](#which-body-is-which-the-two-slots)) | BVH: added last; Simple: added first | added first | added last |
 | [Narrowphase counters](#counting-narrowphase-tests) | counts | does not count | counts |
 | A 0.1 m gap between two boxes | exact | exact | about 5e-11 m short, and about 4e-11 m apart between two queries of one manager (warm start) |
+| Contact time and local point of a cast | from the hull vertices within 1 mm of the support | no cast | from those within 1 µm: the exact time of closest approach |
+| Two links that both move within one cast | each link's own swept hull, tested without time | no cast | one link swept relative to the other |
 
-Because of that last row, do not rely on a pair that sits exactly at the margin: at a 0.1 m gap
-and a 0.1 m margin Bullet and FCL report nothing, and Coal reported the pair. The Coal figures
-are measured on macOS arm64.
+What follows from the last three rows, all measured on macOS arm64:
 
-A plan depends on the backend only through such distance differences.
+- **A pair exactly at the margin.** Do not rely on it: at a 0.1 m gap and a 0.1 m margin Bullet
+  and FCL report nothing, and Coal reported the pair.
+- **Contact time and point of a cast.** Every cast manager reports the same pairs, distances,
+  normals and world points. Where a face of a link's hull is within a millimetre of level with
+  the contact normal, Bullet's `cc_time` and `nearest_points_local` belong to that face's
+  centroid and Coal's to its extreme vertex. TrajOpt's continuous collision terms build their
+  gradient from these two fields, so the same problem plans to different collision-free paths:
+  1.3e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
+  `LVS_CONTINUOUS`. One defect of the Coal plugin sits beside this: a contact at one end of its
+  sweep (`CCType_Time0`, `CCType_Time1`) carries the supporting face's centre as
+  `nearest_points_local`, where Bullet carries the nearest point.
+- **Two moving links in one cast.** Either backend can report a contact on a motion that is
+  clear at every sampled state; neither hides a real one in these cases. Bullet does when two
+  links pass through the same space at different moments: an IRB2400 lowering a stick past its
+  own wrist with 9 cm to spare is reported as the stick inside the wrist, so a Descartes edge
+  check of type `CONTINUOUS` finds no plan on Bullet and a valid one on Coal. Coal does when one
+  link turns far relative to the other: on a wrist flip with the stick 3.5 cm clear, Coal
+  reports a contact and Bullet none. `LVS_CONTINUOUS` splits the motion into short casts and
+  plans on all three.
+
+A plan depends on the backend through these differences.
 [One plan per backend](../examples/collision.md#one-plan-per-backend) plans the same TrajOpt
 problem on each: every path is free of contact on every backend, FCL's differs from Bullet's by
-at most 1.2e-3 rad and Coal's by 5.3e-8 rad (`DISCRETE` evaluator, macOS arm64).
+at most 1.2e-3 rad and Coal's by 5.3e-8 rad (`DISCRETE` evaluator).
+
+On speed there is one preliminary measurement, taken on a loaded Apple M1 Max with small
+scenes: Coal's managers answered the same queries 1.3 to 3 times faster than Bullet's, and FCL
+was slower except on two overlapping triangle meshes.
+[Collision backend benchmarks](../developer/collision-backend-benchmarks.md) has the tables,
+what they do not show, and the command that reruns them.
 
 ### Request options
 
@@ -542,9 +570,53 @@ collision a cost and when a constraint.
 
 ## Collision geometry
 
-Every geometry type of `tesseract_robotics.geometry` can be a collision shape: `Box`, `Sphere`,
-`Cylinder`, `Capsule`, `Cone`, `Mesh`, `ConvexMesh`, `Octree` and `SignedDistanceField`
-(discrete managers only). A `Mesh` keeps its triangles; a `ConvexMesh` is a convex hull, which
+The primitives (`Sphere`, `Box`, `Cylinder`, `Capsule`, `Cone`), `ConvexMesh`, a `CompoundMesh`
+of convex meshes and a box `Octree` work on every contact manager. The other types work only on
+some, and a manager that cannot handle one does not always say so: it may accept the object and
+never report a contact with it, raise, or crash the process. Check the table before you put a
+`Plane`, `SignedDistanceField`, sphere `Octree` or concave mesh in a scene you check with a
+manager other than the default (`BulletDiscreteBVHManager` / `BulletCastBVHManager`).
+
+A cast manager's cell reads *swept / static*: the geometry on the link that moves, then on a
+link that stays put while another one sweeps past it.
+
+| Geometry | `BulletDiscreteBVHManager` | `BulletDiscreteSimpleManager` | `FCLDiscreteBVHManager` | `CoalDiscreteBVHManager` | `BulletCastBVHManager` | `BulletCastSimpleManager` | `CoalCastBVHManager` |
+|---|---|---|---|---|---|---|---|
+| Sphere | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Box | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Cylinder | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Capsule | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Cone | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Plane | crashes | crashes | zero margin only | half margin | crashes / crashes | crashes / crashes | activate raises / check raises |
+| Mesh | yes | yes | no depth | yes | yes / yes | yes / yes | sweep raises / yes |
+| ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| PolygonMesh | crashes | crashes | ignored | ignored | crashes / crashes | crashes / crashes | ignored / ignored |
+| CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| CompoundMesh of Mesh | yes | yes | no depth | yes | ignored / yes | ignored / yes | sweep raises / yes |
+| SignedDistanceField | yes | yes | yes | ignored | add raises / add raises | add raises / add raises | ignored / ignored |
+| Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Octree, SPHERE_INSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
+| Octree, SPHERE_OUTSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
+
+| Cell | What the manager does |
+|---|---|
+| yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
+| half margin | As *yes*, but a separation is reported only up to half the margin. |
+| no depth | Separations are right; a penetration is missed at zero margin and reported with distance 0 at a positive margin. |
+| zero margin only | Right at zero margin. With a margin above zero and a shape inside it, `contactTest` crashes the process. |
+| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL and Coal log `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
+| add raises | `addCollisionObject` raises `RuntimeError` (Bullet's cast managers take convex shapes only). |
+| activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane. |
+| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Coal sweeps convex shapes, compounds of convex shapes and box octrees only. |
+| check raises | `contactTest` raises `RuntimeError` ("Unsupported geometric shape") when a shape sweeps past the plane. |
+| crashes | The process dies with a segmentation fault. Bullet has no plane shape and no `PolygonMesh` shape: `addCollisionObject` of a link whose one shape is either crashes. |
+
+A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
+use. The table comes from `tests/tesseract_collision/test_geometry_types_backends.py`, which
+checks every cell that does not crash against an analytic distance and keeps this table equal to
+its own.
+
+A `Mesh` keeps its triangles; a `ConvexMesh` is a convex hull, which
 fills a concave part's hollows, so a concave part needs several hulls ([convex decomposition](../examples/collision.md#convex-decomposition)).
 
 !!! tip "Convex hulls"

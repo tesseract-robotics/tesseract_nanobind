@@ -231,6 +231,20 @@ lists Bullet and FCL, and the support wheel's build adds Coal's
 Coal warm-starts each pair from a cache, so a distance moves by about 4e-11 m from one query of a
 manager to the next (measured on macOS arm64). Compare two managers only after the same queries.
 
+What runs on the matrix, and where each backend difference is held:
+
+| Area | Tests | Per-manager table |
+|---|---|---|
+| Contact managers | `tests/tesseract_collision` | `SLOT_0_OBJECT`, `LEAF_TESTS`, `REJECTED_CONFIG` |
+| Geometry types ([#486](https://github.com/tesseract-robotics/tesseract_nanobind/issues/486)) | `test_geometry_types_backends.py`, `test_geometry_types_backends_units.py` | `SUPPORT`: one outcome per type and manager; the user guide's table is kept equal to it, and a new geometry type fails until it has a row. `CRASHES_ON` lists the cells that kill the process and are not run |
+| Casts ([#487](https://github.com/tesseract-robotics/tesseract_nanobind/issues/487)) | `test_cast_backends_agree.py` | `TILTED_CC_TIME`, `TILTED_LOCAL_POINT`, `PINNED_LOCAL_POINT` (Coal's row there is a plugin defect, pinned as reported) |
+| Environment | `tests/tesseract_environment` | none: every manager behaves alike |
+| TrajOpt, OMPL, Descartes, TrajOptIfopt ([#485](https://github.com/tesseract-robotics/tesseract_nanobind/issues/485)) | `test_*_backends.py` in `tests/tesseract_motion_planners`, each with a control | `CAST_REPORTS_WRIST_CONTACT`, `DESCENT_PLANS_WITH_ONE_CAST` in `test_descartes_cast_backends.py` |
+| Timings ([#488](https://github.com/tesseract-robotics/tesseract_nanobind/issues/488)) | `tests/benchmarks/test_collision_backend_benchmarks.py`, asserting only that every manager reports the same pairs | none; `pixi run python -m tests.benchmarks.collision_backend_report` regenerates [Collision backend benchmarks](collision-backend-benchmarks.md) |
+
+A value in such a table is what that manager reports today. Where it is a defect, the row says
+so, and fixing the backend fails the test until the row is corrected.
+
 ### Daily Workflow
 
 ```bash
