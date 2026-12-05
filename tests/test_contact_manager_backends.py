@@ -36,6 +36,9 @@ BACKEND_SPECIFIC = {
         "the config the support wheel's build adds Coal's managers to (#481)"
     ),
     "tesseract_collision/test_bullet_pool_config.py": "Bullet's pool allocator config (#140)",
+    "tesseract_collision/test_cast_backends_agree.py": (
+        "each cast backend's support tie window, and Bullet's default as the reference"
+    ),
     "tesseract_collision/test_contact_manager_config.py": "the shipped config's defaults",
     "tesseract_collision/test_contact_managers_plugin_factory.py": (
         "the config each backend's factories reject"
@@ -43,9 +46,20 @@ BACKEND_SPECIFIC = {
     "tesseract_collision/test_contact_result_arrays.py": (
         "the object each discrete manager reports in slot 0"
     ),
+    "tesseract_collision/test_geometry_types_backends.py": (
+        "what each manager does with each geometry type (#486)"
+    ),
+    "tesseract_collision/test_geometry_types_backends_units.py": (
+        "each manager's octree tolerances, contact counts and sub-shape types, and field support"
+        " (#486)"
+    ),
     "tesseract_collision/test_narrowphase_stats.py": "the backends that count narrowphase tests",
     "tesseract_environment/test_tesseract_environment.py": (
         "the shipped config's plugin names and defaults"
+    ),
+    "tesseract_motion_planners/test_descartes_cast_backends.py": (
+        "which cast managers report a contact for one cast of two moving links, and whether"
+        " Descartes plans with it (#485)"
     ),
 }
 

@@ -176,8 +176,12 @@ A volumetric geometry: instead of a surface, it stores the signed distance to a 
 negative inside, zero on it, positive outside — sampled on a regular axis-aligned grid in the
 geometry's local frame. That yields distance and gradient *everywhere* in the volume, including
 for concave shapes a convex hull cannot represent, which is what trajectory optimization
-consumes. The discrete Bullet and FCL contact managers support it; continuous (cast) managers
-do not, because the field is concave.
+consumes. The discrete Bullet and FCL contact managers support it. Bullet's cast managers
+refuse it (`addCollisionObject` raises), because the field is concave. Coal supports it on
+neither kind: `CoalDiscreteBVHManager` and `CoalCastBVHManager` accept the object
+(`addCollisionObject` returns `True`) and log that the type is not supported, then never report a
+contact with it. The [geometry support table](../user-guide/collision.md#collision-geometry) has
+every type on every manager.
 
 !!! note
     Unrelated to the Gazebo "SDF" Simulation Description Format. This replaces the old
