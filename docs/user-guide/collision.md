@@ -571,12 +571,12 @@ collision a cost and when a constraint.
 
 ## Collision geometry
 
-The primitives (`Sphere`, `Box`, `Cylinder`, `Capsule`, `Cone`), `ConvexMesh`, a `CompoundMesh`
-of convex meshes and a box `Octree` work on every contact manager. The other types work only on
-some, and a manager that cannot handle one does not always say so: it may accept the object and
-never report a contact with it, raise, or crash the process. Check the table before you put a
-`Plane`, `SignedDistanceField`, sphere `Octree` or concave mesh in a scene you check with a
-manager other than the default (`BulletDiscreteBVHManager` / `BulletCastBVHManager`).
+The primitives (`Sphere`, `Box`, `Cylinder`, `Capsule`, `Cone`), `Mesh`, `ConvexMesh`, a
+`CompoundMesh` and a box `Octree` work on every discrete contact manager. The other types work
+only on some, and a manager that cannot handle one does not always say so: it may accept the
+object and never report a contact with it, or raise. Check the table before you put a `Plane`,
+`SignedDistanceField`, sphere `Octree` or concave mesh in a scene you check with a cast manager, or
+with a manager other than the default (`BulletDiscreteBVHManager` / `BulletCastBVHManager`).
 
 A cast manager's cell reads *swept / static*: the geometry on the link that moves, then on a
 link that stays put while another one sweeps past it.
@@ -588,12 +588,12 @@ link that stays put while another one sweeps past it.
 | Cylinder | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Capsule | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Cone | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| Plane | crashes | crashes | zero margin only | yes | crashes / crashes | crashes / crashes | activate raises / yes |
-| Mesh | yes | yes | no depth | yes | yes / yes | yes / yes | sweep raises / yes |
+| Plane | yes | yes | yes | yes | sweep raises / yes | sweep raises / yes | activate raises / yes |
+| Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
 | ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| PolygonMesh | crashes | crashes | ignored | add raises | crashes / crashes | crashes / crashes | add raises / add raises |
+| PolygonMesh | add raises | add raises | ignored | add raises | add raises / add raises | add raises / add raises | add raises / add raises |
 | CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| CompoundMesh of Mesh | yes | yes | no depth | yes | ignored / yes | ignored / yes | sweep raises / yes |
+| CompoundMesh of Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
 | SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | activate raises / yes |
 | Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Octree, SPHERE_INSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
@@ -602,21 +602,27 @@ link that stays put while another one sweeps past it.
 | Cell | What the manager does |
 |---|---|
 | yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
-| no depth | Separations are right; a penetration is missed at zero margin and reported with distance 0 at a positive margin. |
-| zero margin only | Right at zero margin. With a margin above zero, `contactTest` crashes the process while a shape penetrates the plane or lies within about half the margin of it. |
-| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL logs `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
-| add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and Coal refuses geometry it has no shape for, naming the link. |
+| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL logs `... is not supported ...` when the object is added. |
+| add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and Bullet and Coal refuse geometry they have no shape for, naming the link. |
 | activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane or a signed distance field. A field already on an active link raises at `addCollisionObject` instead. |
-| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Coal sweeps convex shapes, compounds of convex shapes and octrees only. |
-| crashes | The process dies with a segmentation fault. Bullet has no plane shape and no `PolygonMesh` shape: `addCollisionObject` of a link whose one shape is either crashes. |
+| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Bullet cannot sweep a plane, and Coal sweeps convex shapes, compounds of convex shapes and octrees only. |
 
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
-use. Coal refuses two field cases the table does not show: a field with a non-uniform scale
+use. A `Plane(a, b, c, d)` is the infinite two-sided sheet a·x + b·y + c·z = d on every manager: a
+shape on either side is separated by its gap, and a shape crossing it penetrates by the smaller of
+the two depths that would clear it. A plane against another plane or a signed distance field has
+no contact to report: `contactTest` raises `RuntimeError` naming both links (Bullet always, FCL
+at a margin above zero for two planes and always for a field).
+Coal refuses two field cases the table does not show: a field with a non-uniform scale
 (`addCollisionObject` raises `ValueError`), and a field paired with a plane, mesh or octree
-(`contactTest` raises `RuntimeError`). The table comes from `tests/tesseract_collision/test_geometry_types_backends.py`, which
-checks every cell that does not crash against an analytic distance and keeps this table equal to
-its own; `test_geometry_types_crashes.py` runs each crash in a child process and fails once the
-crash is fixed, so the table changes with it.
+(`contactTest` raises `RuntimeError`). The table comes from
+`tests/tesseract_collision/test_geometry_types_backends.py`, which checks every cell against an
+analytic distance and keeps this table equal to its own.
+
+A triangle mesh is a surface, so the depth of a mesh contact is that of one triangle pair, not of
+the enclosed volume: two overlapping meshes of a 0.25 m sphere, 0.2 m apart, report −0.028 m on
+Bullet, −0.112 m on FCL and −0.135 m on Coal (macOS arm64). A shape entirely inside a mesh touches
+no triangle and is not in contact.
 
 A `Mesh` keeps its triangles; a `ConvexMesh` is a convex hull, which
 fills a concave part's hollows, so a concave part needs several hulls ([convex decomposition](../examples/collision.md#convex-decomposition)).

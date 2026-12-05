@@ -1,8 +1,10 @@
-"""The #140 workaround: smaller Bullet pool allocators set in the contact-manager plugin config.
+"""Bullet pool allocator sizes set in the contact-manager plugin config (#140).
 
-Bullet's default pools (4096 persistent manifolds, 4096 collision algorithms) cost ~7 MiB per
-manager clone; `max_persistent_manifold_pool_size` / `max_collision_algorithm_pool_size` in the
-plugin's `config:` shrink them. Pool size is capacity, not semantics: the contacts are the same.
+`max_persistent_manifold_pool_size` / `max_collision_algorithm_pool_size` in the plugin's `config:`
+size Bullet's pools. tesseract `fb087a9d` defaults both to one element; before, Bullet's own 4096
+persistent manifolds and 4096 collision algorithms cost about 7 MiB per manager and per clone, and
+#140 shrank them here. Pool size is capacity, not semantics: the contacts are the same at the
+default and at an explicit size.
 """
 
 import gc
@@ -21,7 +23,7 @@ from tesseract_robotics.common import CollisionMarginData, Isometry3d
 from ..tesseract_support_resource_locator import TesseractSupportResourceLocator
 from .test_contact_manager_config import _box
 
-# entries: the pool sizes #140 measured with (16/16 against Bullet's 4096/4096)
+# entries: the pool sizes #140 measured with (16/16 against Bullet's 4096/4096, the default then)
 SMALL_POOL = 16
 # m: contact margin, so near-misses also report a distance
 MARGIN = 0.1
