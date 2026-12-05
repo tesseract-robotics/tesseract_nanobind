@@ -3,6 +3,7 @@ from .abb_irb2400_viewer import run as abb_irb2400_viewer
 from .basic_cartesian_example import run as basic_cartesian_example
 from .car_seat_example import run as car_seat_example
 from .chain_example import run as chain_example
+from .collision_backends_example import run as collision_backends_example
 from .contact_managers_example import run as contact_managers_example
 from .convex_decomposition_example import run as convex_decomposition_example
 from .environment_commands_example import run as environment_commands_example

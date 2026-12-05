@@ -37,6 +37,7 @@ A planning example raises `PlanningFailedError` when its plan is not successful.
 | `tesseract_collision_example.py` | Collision checking |
 | `contact_managers_example.py` | Contact managers and their configuration |
 | `trajectory_collision_example.py` | Collision checks along a trajectory |
+| `collision_backends_example.py` | One TrajOpt plan per collision backend: Bullet, FCL, Coal |
 | `sdf_collision_example.py` | Signed distance field obstacle and the distances a contact manager reports |
 | `tesseract_kinematics_example.py` | Forward and inverse kinematics |
 | `kinematics_plugins_example.py` | Kinematics plugin selection and configuration |

@@ -55,6 +55,7 @@ tesseract_abb_irb2400_viewer = "tesseract_robotics.examples.abb_irb2400_viewer:m
 tesseract_basic_cartesian_example = "tesseract_robotics.examples.basic_cartesian_example:main"
 tesseract_car_seat_example = "tesseract_robotics.examples.car_seat_example:main"
 tesseract_chain_example = "tesseract_robotics.examples.chain_example:main"
+tesseract_collision_backends_example = "tesseract_robotics.examples.collision_backends_example:main"
 tesseract_contact_managers_example = "tesseract_robotics.examples.contact_managers_example:main"
 tesseract_convex_decomposition_example = "tesseract_robotics.examples.convex_decomposition_example:main"
 tesseract_environment_commands_example = "tesseract_robotics.examples.environment_commands_example:main"

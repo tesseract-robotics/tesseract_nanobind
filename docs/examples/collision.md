@@ -11,6 +11,7 @@ asserted in `tests/examples`.
 # Installed console scripts
 tesseract_contact_managers_example
 tesseract_trajectory_collision_example
+tesseract_collision_backends_example
 tesseract_convex_decomposition_example
 
 # Or via Python module invocation
@@ -19,12 +20,13 @@ pixi run python -m tesseract_robotics.examples.contact_managers_example
 
 ## Contact managers
 
-A port of upstream's `box_box_example.cpp`, run on every discrete backend, then
+A port of upstream's `box_box_example.cpp`, run on every discrete manager, then
 the rest of the contact-manager API on the same scene.
 
-Load the plugin factory from `contact_manager_plugins.yaml`. It names three
-discrete managers (`BulletDiscreteBVHManager` is the default) and two
-continuous ones (`BulletCastBVHManager` is the default):
+Load the plugin factory from `contact_manager_plugins.yaml`. It names four
+discrete managers (Bullet BVH and simple, FCL BVH, Coal BVH;
+`BulletDiscreteBVHManager` is the default) and three continuous ones (Bullet
+cast BVH and simple, Coal cast BVH; `BulletCastBVHManager` is the default):
 
 ```python title="contact_managers_example.py"
 --8<-- "src/tesseract_robotics/examples/contact_managers_example.py:factory"
@@ -49,21 +51,25 @@ The example itself: a unit box inside the 2 m hull, then moved to x = 1.6, a
 |---|---|---|---|---|
 | `BulletDiscreteBVHManager` | box_link / second_box_link | −1.2663 | no contact | 0.1000 |
 | `BulletDiscreteSimpleManager` | box_link / second_box_link | −1.2663 | no contact | 0.1000 |
+| `CoalDiscreteBVHManager` | box_link / second_box_link | −1.3000 | box_link / second_box_link | 0.1000 |
 | `FCLDiscreteBVHManager` | box_link / second_box_link | −1.3000 | no contact | 0.1000 |
 
 The backends agree on which pair collides, not on how deep: the analytic
-penetration is 1.3 m, which FCL reports. Upstream's own box-box unit test
+penetration is 1.3 m, which FCL and Coal report. Upstream's own box-box unit test
 avoids `box_2m.ply` for Bullet for this reason (`collision_box_box_unit.hpp:58`).
 `BulletDiscreteSimpleManager` also reports `link_ids` in the other order, so
 the example compares the `ContactResultMap` keys, which are always ordered.
 
 !!! note "The margin 0.1 case is a boundary"
-    Both backends keep a contact whose distance is *at most* the margin
+    Bullet and FCL keep a contact whose distance is *at most* the margin
     (`bullet_utils.cpp:1072`, `fcl_utils.cpp:307`). In doubles the gap is
-    `(1.6 - 0.5) - 1.0 = 0.10000000000000009`, one ulp above 0.1, so margin
-    0.1 reports nothing, as upstream's unit test expects
-    (`collision_box_box_unit.hpp:201`). Any margin even 1e-12 m larger reports
-    the pair.
+    `(1.6 - 0.5) - 1.0 = 0.10000000000000009`, one ulp above 0.1; Bullet and
+    FCL report exactly that, so margin 0.1 reports nothing, as upstream's unit
+    test expects (`collision_box_box_unit.hpp:201`). Any margin even 1e-12 m
+    larger reports the pair. `CoalDiscreteBVHManager` reported the gap about
+    5e-11 m below 0.1 (0.09999999995 m, measured on macOS arm64), so there
+    margin 0.1 reported the pair. Which side of 0.1 Coal lands on is a value
+    measured on one platform, not a guarantee.
 
 A manager can also be created from a `PluginInfo`:
 
@@ -203,6 +209,39 @@ and the `SetActive*ContactManagerCommand` pair switches the active ones:
 
 ```python title="contact_managers_example.py"
 --8<-- "src/tesseract_robotics/examples/contact_managers_example.py:environment"
+```
+
+## One plan per backend
+
+`collision_backends_example.py` plans one TrajOpt problem on Bullet, on FCL and on Coal: every
+plan succeeds, and no backend finds a contact on any of the three paths. The problem is
+[glass upright](planning.md#glass-upright-orientation-constraint), where the path hits the
+sphere unless TrajOpt's collision terms steer it clear.
+
+A planner takes the environment's active managers, so a backend is chosen by activating its
+managers. FCL has no continuous manager; Bullet's stays active beside FCL's discrete one:
+
+```python title="collision_backends_example.py"
+--8<-- "src/tesseract_robotics/examples/collision_backends_example.py:activate"
+```
+
+The UPRIGHT profile's collision terms use the `DISCRETE` evaluator, which reads the active
+discrete manager. Each path has 11 waypoints:
+
+| Backend | Planned on (discrete / continuous) | Largest joint difference to Bullet's path |
+| --- | --- | --- |
+| Bullet | `BulletDiscreteBVHManager` / `BulletCastBVHManager` | 0 |
+| FCL | `FCLDiscreteBVHManager` / `BulletCastBVHManager` | 1.2e-3 rad |
+| Coal | `CoalDiscreteBVHManager` / `CoalCastBVHManager` | 5.3e-8 rad |
+
+The differences are measurements on macOS arm64, not asserted values: they come from each
+backend's distance arithmetic. The tests assert what holds everywhere, that each plan is a valid
+trajectory on its own backend and that no check below finds a contact.
+
+Each path is then checked along its swept volume by the five BVH managers, 15 checks in all:
+
+```python title="collision_backends_example.py"
+--8<-- "src/tesseract_robotics/examples/collision_backends_example.py:check"
 ```
 
 ## Trajectory collision
