@@ -2,7 +2,7 @@
   "figures": {
     "batched_api": {
       "inputs": {
-        "docs/assets/figures/data/batched_api.json": "db7a82b8bb7451165d6d116e90158353398066ad064fd7e6a23928b35c852593",
+        "docs/assets/figures/data/batched_api.json": "e73b792d1b777fc1a2b68edf1b740f22c5cf917eca9458e0a614d5135c64e078",
         "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
         "scripts/docs_figures/batched_api.py": "2db86e10c46cf4e197a24f12abeee10f773ebf838b0ac7133eb9fc6273ecdc0f",
         "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
@@ -10,15 +10,15 @@
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c"
       },
       "outputs": {
-        "docs/assets/figures/batched_api-dark.svg": "c6d523b21904daf4dbcb2128b338c1ab45b657e5cc2f06ffc35d941c7e6d3f6c",
-        "docs/assets/figures/batched_api.svg": "a73f75a1c04634ab28a724cd207e050ddc5d61466d8e7359cfa8e4822bbbab46"
+        "docs/assets/figures/batched_api-dark.svg": "4e638214ffa3ae7e096dedf763e8f799d6465424f79fd4e166065707bafb024c",
+        "docs/assets/figures/batched_api.svg": "cd8325e002faeba4a7a260a87e0b2fcafb40ab79c499b16023b80c3d4095d13d"
       }
     },
     "collision_distance": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
         "scripts/docs_figures/collision_distance.py": "a00e12aebcd1ea99a545ba23f67d676c7fafce7b3f4e51cba071c639c58e3afd",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/managers.py": "9c8463631faac5292f657e810afce65cd23e3bdecd601984531d6e610de61f4c",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
@@ -31,9 +31,9 @@
     },
     "continuous_collision": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
         "scripts/docs_figures/continuous_collision.py": "f91fda2db8b9061d6b567bddbbe0e12902b5e2843aabb6f4a7f633cbe8c317a5",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/managers.py": "9c8463631faac5292f657e810afce65cd23e3bdecd601984531d6e610de61f4c",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
@@ -46,9 +46,9 @@
     },
     "frames": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
         "scripts/docs_figures/frames.py": "5d3561c407d0fea6526384a0c845d652a1e9c267304c0f6f7177727aeac77ea9",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
         "tesseract_support:support/meshes/abb_irb2400/irb2400/collision/base_link.stl": "72a144efbbd6996d214cb07b7886b3545462dc8e20f3391a4901aa59c950fca1",
@@ -95,9 +95,9 @@
     },
     "ik_branches": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
         "scripts/docs_figures/ik_branches.py": "bcbf92b6a6783d8586ccc096acb7494063187c9da37dd0c0ff2ee3fce2356a2e",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
         "tesseract_support:support/meshes/abb_irb2400/irb2400/collision/base_link.stl": "72a144efbbd6996d214cb07b7886b3545462dc8e20f3391a4901aa59c950fca1",
@@ -145,8 +145,8 @@
     "planner_comparison": {
       "inputs": {
         "docs/assets/figures/data/planner_comparison.json": "57f68ab0513eaef2397859aa58843d78765b47b7907e8cd057297d7350582503",
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/planner_comparison.py": "88027c57eabf6d00ea55a81a98d4d466e49a0f48e9c0d31e64e9ed28a6cf4783",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c"
@@ -158,8 +158,8 @@
     },
     "raster_toolpath": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/raster_toolpath.py": "e47431bd55e3b17d91ef3d6960c377fc13a89f8c7278f81b236f1a207d571eda",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
@@ -212,8 +212,8 @@
     },
     "time_parameterization": {
       "inputs": {
-        "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
-        "scripts/docs_figures/lock.py": "e7ecdda6cfe5cd07f8b0e9796f05820107f75dfce434b8bbc0fd75f6d08d9470",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
         "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
         "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c",
         "scripts/docs_figures/time_parameterization.py": "72ba79c7a0933fae573f466a8110086754fd11bfeec0527a936cebee7d7c8c35",
@@ -236,8 +236,8 @@
     "trimesh": "4.12.2"
   },
   "upstream": {
-    "tesseract-robotics/tesseract": "a6c8e781e7d5a139604134935b7e47ea7151b6e0",
-    "tesseract-robotics/tesseract_planning": "4e27d94b160f757e064dbad2a5277657cd33bbf8",
+    "tesseract-robotics/tesseract": "7473cee5de324be389e5079ebde0a1fbdf06a0fc",
+    "tesseract-robotics/tesseract_planning": "719de13caea1bb0128db3b3b785387038fd2f533",
     "tesseract-robotics/trajopt": "98b85d559e9fc7cb60a4dbfeb6d3baa177c94df5"
   }
 }

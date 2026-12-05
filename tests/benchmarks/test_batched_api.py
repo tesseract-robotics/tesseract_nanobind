@@ -53,8 +53,8 @@ CASES = [
 # Lower bounds on loop time / batched time, asserted by the ratio tests: about half the ratio
 # measured on 2026-12-05 (docs/user-guide/batched.md), so scheduler noise on a loaded machine
 # does not fail them, while a batched path that lost its batching (a Python loop inside, the
-# GIL taken per row) does. manipulability has none: its SVD is ~90 % of a row, so batching
-# saves ~10 % (measured 1.11x) and no bound would separate that from noise.
+# GIL taken per row) does. manipulability has none: its SVD is ~85 % of a row, so batching
+# saves ~15 % (measured 1.16x) and no bound would separate that from noise.
 MIN_RATIO = {
     "fwd_kin": 3.0,
     "jacobian": 1.5,
@@ -63,9 +63,10 @@ MIN_RATIO = {
     "link_transforms": 1.5,
     "compose": 50.0,
 }
-# Threads for the threaded ratio, and the least speedup over one thread it must give: FK and IK
-# on one group, jacobians on one group per thread. Jacobians on one shared group serialize on
-# its jacobian-solver lock (see the user guide), so they get no bound.
+# Threads for the threaded ratio, and the least speedup over one thread it must give: FK, IK and
+# jacobians on one shared group, and jacobians on one group per thread. Shared-group jacobians
+# scale since tesseract#1430 (pinned): before it, every call took the group's jacobian-solver
+# shared_mutex, and 8 threads were slower than one.
 THREADS = 4
 MIN_THREAD_SPEEDUP = 1.8
 # Timing repeats for the ratio tests: the minimum of these is taken, as scheduler noise only
@@ -218,7 +219,7 @@ def test_ratio_batched_beats_loop(cases, name):
     assert ratio >= MIN_RATIO[name], f"{name}: the loop took only {ratio:.2f}x the batched call"
 
 
-@pytest.mark.parametrize("name", ["fwd_kin", "inv_kin"])
+@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin"])
 def test_ratio_threads_scale(group, qs, name):
     call, rows = _thread_calls(group, np.repeat(qs, 20, axis=0))[name]
     with ThreadPoolExecutor(THREADS) as pool:

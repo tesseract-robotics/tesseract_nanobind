@@ -5,11 +5,10 @@ looping in Python. Each batched call crosses into C++ once, computes every row t
 one array. Row for row, the result is bitwise what the single-sample call returns: the batched
 call makes the same upstream call with the same values. On a 6-joint arm, batched forward
 kinematics is **6× faster** than a Python loop over `calcFwdKin`, and inverse kinematics is
-**4.7× faster**. The kinematics calls also release the GIL, so splitting the rows across threads
-multiplies the gain. With 8 threads, forward kinematics costs **82 ns a row against 2.6 µs in the
-loop (32×)**, and IK **233 ns against 5.2 µs (22×)**. Jacobians scale only when each thread has
-its own `JointGroup`: one shared group serializes them on an upstream lock (see
-[threads](#split-rows-across-threads)).
+**5.1× faster**. The kinematics calls also release the GIL, so splitting the rows across threads
+multiplies the gain. With 8 threads on one group, forward kinematics costs **85 ns a row against
+2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
+2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
 
 | Call | In | Out | Each row is |
 |---|---|---|---|
@@ -131,15 +130,17 @@ cache per thread and one jacobian solver per thread, and the test suite checks t
 result is bitwise the serial one for FK, Jacobians and IK
 (`tests/tesseract_kinematics/test_batched_kinematics.py`).
 
-!!! warning "Jacobians: one `JointGroup` per thread"
-    On one shared group, Jacobians stop scaling at 2 threads, and 8 threads are slower than one.
-    The cause is in tesseract. Each Jacobian looks up the calling thread's solver in a map that
-    a `std::shared_mutex` guards (`KDLStateSolver::getJacobianSolver`). libc++'s `lock_shared`
-    takes an exclusive `std::mutex` internally, so every Jacobian on the group serializes on that
-    one mutex. A profile of 8 threads shows 1510 of the 2466 samples in `getJacobian` waiting in
-    `lock_shared`. Give each thread its own group and the Jacobians scale as FK does.
-    `Environment.getJointGroup` and `getKinematicGroup` return one cached object per name, so
-    build the groups with the constructor:
+!!! note "Jacobians on a shared group scale since tesseract#1430"
+    Before tesseract#1430, Jacobians on one shared group stopped scaling at 2 threads, and 8
+    threads were slower than one. Each Jacobian looked up the calling thread's solver in a map
+    that a `std::shared_mutex` guards (`KDLStateSolver::getJacobianSolver`). libc++'s
+    `lock_shared` takes an exclusive `std::mutex` internally, so every Jacobian on the group
+    serialized on that one mutex: a profile of 8 threads showed 1510 of the 2466 samples in
+    `getJacobian` waiting in `lock_shared`. tesseract#1430 finds the solver through a
+    `thread_local` cache instead, without the lock, and these bindings build tesseract with it.
+    On a tesseract without it, give each thread its own group. `Environment.getJointGroup` and
+    `getKinematicGroup` return one cached object per name, so build the groups with the
+    constructor:
 
     ```python
     from tesseract_robotics.kinematics import JointGroup
@@ -154,65 +155,66 @@ result is bitwise the serial one for FK, Jacobians and IK
 ## Performance
 
 Measured on 2026-12-05 on an Apple M1 Max (10 cores) with Python 3.14, against the ABB IRB2400
-(6 joints, OPW IK). Each case times 1000 rows, and the table gives the median over at least 175
-pytest-benchmark rounds. The machine had other work running (load average about 10), which
-can only add time, so read the ratios rather than the absolute times.
+(6 joints, OPW IK), with tesseract at `7473cee5` (tesseract#1430 included). Each case times 1000
+rows, and the table gives the median over at least 166 pytest-benchmark rounds. The machine had
+other work running (load average about 77 on 10 cores), which can only add time, so read the ratios rather
+than the absolute times.
 
 | Operation | Loop, per row | Batched, per row | Ratio |
 |---|---:|---:|---:|
-| Forward kinematics, one link (`calcFwdKin_each`) | 2610 ns | 433 ns | 6.0× |
-| Jacobian (`calcJacobian_each(q, link)`) | 2105 ns | 685 ns | 3.1× |
-| Relative Jacobian (`calcJacobian_each(q, base, link)`) | 4631 ns | 1911 ns | 2.4× |
-| IK, OPW (`calcInvKin_each`) | 5238 ns | 1106 ns | 4.7× |
-| Environment FK (`link_transforms_batch`) | 3542 ns | 1150 ns | 3.1× |
-| Compose (`compose_each`) | 2090 ns | 12 ns | 170× |
-| Manipulability (`calcManipulabilityVolume_each`) | 4191 ns | 3767 ns | 1.1× |
+| Forward kinematics, one link (`calcFwdKin_each`) | 2790 ns | 434 ns | 6.4× |
+| Jacobian (`calcJacobian_each(q, link)`) | 2159 ns | 684 ns | 3.2× |
+| Relative Jacobian (`calcJacobian_each(q, base, link)`) | 5016 ns | 1938 ns | 2.6× |
+| IK, OPW (`calcInvKin_each`) | 5843 ns | 1153 ns | 5.1× |
+| Environment FK (`link_transforms_batch`) | 3975 ns | 1190 ns | 3.3× |
+| Compose (`compose_each`) | 2380 ns | 13 ns | 189× |
+| Manipulability (`calcManipulabilityVolume_each`) | 4434 ns | 3831 ns | 1.2× |
 
-Rows split across threads with `np.array_split` (100 000 rows per call, ns per row). The last
-column comes from a second run the same day (load average about 6), in which the shared-group
-Jacobian measured 679, 434, 441 and 826 ns:
+Rows split across threads with `np.array_split` (100 000 rows per call, ns per row), in the same
+run:
 
 | Threads | FK | IK | Jacobian, one shared group | Jacobian, one group per thread |
 |---:|---:|---:|---:|---:|
-| 1 | 404 | 850 | 682 | 677 |
-| 2 | 218 | 483 | 450 | 342 |
-| 4 | 118 | 314 | 458 | 214 |
-| 8 | 82 | 233 | 849 | 140 |
+| 1 | 409 | 843 | 669 | 678 |
+| 2 | 225 | 484 | 347 | 339 |
+| 4 | 121 | 309 | 201 | 205 |
+| 8 | 85 | 232 | 164 | 143 |
 
 <figure markdown>
-![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.0×, 3.1×, 2.4×, 4.7×, 3.1×, 170×, 1.1×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian on one group per thread fall with threads, Jacobian on one shared group flattens and rises again at 8, all well below the dotted Python-loop levels.](../assets/figures/batched_api.svg#only-light)
-![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.0×, 3.1×, 2.4×, 4.7×, 3.1×, 170×, 1.1×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian on one group per thread fall with threads, Jacobian on one shared group flattens and rises again at 8, all well below the dotted Python-loop levels.](../assets/figures/batched_api-dark.svg#only-dark)
-<figcaption markdown="span">The tables as a figure, in ns per row. The thread panel draws every thread row from the second run. Data: `docs/assets/figures/data/batched_api.json`. Reproduce: `pixi run docs-figures-measure batched_api`, then `pixi run docs-figures batched_api`.</figcaption>
+![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.4×, 3.2×, 2.6×, 5.1×, 3.3×, 189×, 1.2×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian, on one shared group and on one group per thread, all fall with threads, the two Jacobian lines almost on top of each other, all well below the dotted Python-loop levels.](../assets/figures/batched_api.svg#only-light)
+![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.4×, 3.2×, 2.6×, 5.1×, 3.3×, 189×, 1.2×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian, on one shared group and on one group per thread, all fall with threads, the two Jacobian lines almost on top of each other, all well below the dotted Python-loop levels.](../assets/figures/batched_api-dark.svg#only-dark)
+<figcaption markdown="span">The tables as a figure, in ns per row. Data: `docs/assets/figures/data/batched_api.json`. Reproduce: `pixi run docs-figures-measure batched_api`, then `pixi run docs-figures batched_api`.</figcaption>
 </figure>
 
 What the numbers show:
 
 - **A loop pays about 2 µs a row in Python.** Batched FK costs 0.43 µs a row, and that is the
-  KDL tree walk itself. The other 2.2 µs of a loop row are the Python call, the dict of every
+  KDL tree walk itself. The other 2.4 µs of a loop row are the Python call, the dict of every
   link's `Isometry3d` that `calcFwdKin` builds, and `.matrix` on the result. Batching removes
   all three, so the gain is largest where the C++ work is smallest: `compose_each` multiplies
   two 4×4 matrices per row, and its loop is almost all Python.
-- **Batching helps little when the C++ work dominates.** About 90 % of a manipulability row is the
-  SVD, so the batch saves only the remaining 10 %. The batched call is still the right one: it
+- **Batching helps little when the C++ work dominates.** About 85 % of a manipulability row is the
+  SVD, so the batch saves only the remaining 15 %. The batched call is still the right one: it
   releases the GIL.
 - **A relative Jacobian costs 2.8× a plain one.** tesseract computes both links' Jacobians and
   every link transform, then changes the reference frame. Ask for a relative Jacobian only when
   you need one.
-- **Threads multiply the batch gain.** 8 threads give 4.9× over one thread for FK, 3.6× for IK
-  and 4.8× for Jacobians on one group per thread. Together with batching, that is 32×, 22× and
-  15× over the Python loop.
-- **A shared group caps Jacobians at one core.** With one group, every Jacobian takes the same
-  mutex (above). With one group per thread, the same rows scale. FK and IK take no such lock:
-  the state solver's FK path keeps its joint cache in a `thread_local`, and OPW holds no
-  per-call state.
+- **Threads multiply the batch gain.** 8 threads on one group give 4.8× over one thread for FK,
+  3.6× for IK and 4.1× for Jacobians. Together with batching, that is 33×, 25× and 13× over the
+  Python loop.
+- **A shared group no longer caps Jacobians.** Since tesseract#1430 a Jacobian finds its
+  thread's solver without a lock, and one shared group scales almost as one group per thread
+  does (164 against 143 ns a row at 8 threads). FK and IK
+  never took such a lock: the state solver's FK path keeps its joint cache in a `thread_local`,
+  and OPW holds no per-call state.
 
 !!! note "Status"
     Confirmed: every batched row is bitwise the single-sample call, and threaded chunks are
-    bitwise the serial result (tests). Confirmed by profile and by the group-per-thread
-    benchmark: the Jacobian lock in `KDLStateSolver::getJacobianSolver` is what stops Jacobians
-    scaling on a shared group. Unmeasured: Linux. libstdc++'s `shared_mutex` is a
-    `pthread_rwlock`, which takes no exclusive mutex for a shared lock, so the cap may be lower
-    there.
+    bitwise the serial result (tests). Confirmed on macOS: with tesseract#1430, Jacobians on one
+    shared group scale with threads (table above; `test_ratio_threads_scale[jacobian]` asserts
+    it), and the fix is race-free (upstream gtests and a ThreadSanitizer run). Unmeasured:
+    Linux, before and after the fix; libstdc++'s `shared_mutex` is a `pthread_rwlock`, so the
+    old cap may have been lower there.
 
 Reproduce the tables with:
 
