@@ -9,11 +9,11 @@
     version: 0.7.4
 - git:
     local-name: tesseract
-    # master e5c79c0c + tesseract-robotics/tesseract#1408 and #1421, + narrowphase counters, the
-    # plugin search path override and factory error propagation. Branch nanobind-pin/c2c50332 on
-    # the fork keeps it reachable for `vcs import`.
+    # master e5c79c0c + tesseract-robotics/tesseract#1408, #1421 and #1430, + narrowphase
+    # counters, the plugin search path override and factory error propagation. Branch
+    # nanobind-pin/7473cee5 on the fork keeps it reachable for `vcs import`.
     uri: https://github.com/jf---/tesseract.git
-    version: c2c503322f6c7b671a0f49557546b59697ac0855
+    version: 7473cee5de324be389e5079ebde0a1fbdf06a0fc
 - git:
     local-name: tesseract_planning
     # master a6483823 + tesseract-robotics/tesseract_planning#789, #792, #794, + the OMPL #362 work
