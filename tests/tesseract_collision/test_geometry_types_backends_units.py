@@ -73,12 +73,13 @@ OCTOMAP_SPHERE_TOL_M = {
 }
 # Contacts of T/collision_octomap_mesh_unit.hpp:75-139 (the 2 m octree cube against the 4 m plane
 # mesh through its middle, ALL). Upstream expects 2712 and does not run FCL (its test is commented
-# out: "There is an issue with fcl octomap collision type"); FCL reports one contact. Measured on
-# macOS arm64.
+# out: "There is an issue with fcl octomap collision type"). FCL reported one contact until its
+# overlapping-mesh fix (#493) sent the pair through FCL's collision query, which reports 1936 (the
+# same on Linux, macOS and Windows); its per-leaf octree contacts come with the next tesseract pin.
 OCTOMAP_MESH_CONTACTS = {
     BULLET_DISCRETE_BVH: 2712,
     BULLET_DISCRETE_SIMPLE: 2712,
-    FCL_DISCRETE_BVH: 1,
+    FCL_DISCRETE_BVH: 1936,
     COAL_DISCRETE_BVH: 2712,
 }
 # C/collision_octomap_octomap_unit.hpp: two box_2m octrees 2.2 m apart. Expected distance per
