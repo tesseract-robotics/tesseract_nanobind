@@ -12,8 +12,10 @@ its surface (negative: penetrating). A discrete manager checks the two in place;
 sweeps one of them along x across the other, which leaves the distance to the swept hull the same
 as at the midpoint.
 
-Cells marked `Outcome.CRASHES` kill the process and are not run here; `CRASHES_ON` says how each
-one reproduces.
+Cells marked `Outcome.CRASHES` kill the process, as does FCL's plane inside a positive margin.
+`CRASHES_ON` says which call does not return; test_geometry_types_crashes.py runs each one in a
+child interpreter and asserts that it dies there, so a fix upstream fails it until the cell
+changes.
 """
 
 import enum
@@ -112,7 +114,8 @@ class Outcome(enum.Enum):
     # Separations are right; a penetration is missed at zero margin and reported with distance 0
     # at a positive margin.
     NO_DEPTH = "no depth"
-    # Right at zero margin; a positive margin with the pair inside it crashes (CRASHES_ON).
+    # Right at zero margin; with a positive margin, a penetration or a separation within about
+    # half the margin crashes (CRASHES_ON).
     ZERO_MARGIN_ONLY = "zero margin only"
     # addCollisionObject returns True and the object is listed, but no contact is ever reported.
     IGNORED = "ignored"
@@ -124,7 +127,7 @@ class Outcome(enum.Enum):
     SWEEP_RAISES = "sweep raises"
     # contactTest raises.
     CHECK_RAISES = "check raises"
-    # The process dies (SIGSEGV); not run here, CRASHES_ON says how it reproduces.
+    # The process dies (SIGSEGV); run in a child process (test_geometry_types_crashes.py).
     CRASHES = "crashes"
 
 
@@ -303,18 +306,45 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
     OctreeSubType.SPHERE_OUTSIDE: _BULLET_ONLY,
 }
 
+
+class Crash(NamedTuple):
+    """A crash: the manager call that does not return, and why."""
+
+    call: str
+    how: str
+
+
 # How each crash reproduces: the cells marked CRASHES, and the crash ZERO_MARGIN_ONLY avoids.
+# Keyed by row and a prefix of the manager names it applies to. test_geometry_types_crashes.py
+# runs every one in a child process.
+ADD = "addCollisionObject"
+CHECK = "contactTest"
 CRASHES_ON = {
-    (GeometryType.PLANE, "Bullet"): (
-        "addCollisionObject of a link whose one shape is a Plane at the identity pose: Bullet has "
-        "no plane shape, createShapePrimitive returns null and CollisionObjectWrapper "
-        "dereferences it (tesseract bullet_utils.cpp:510-512)"
+    (GeometryType.PLANE, "Bullet"): Crash(
+        ADD,
+        "a link whose one shape is a Plane at the identity pose: Bullet has no plane shape, "
+        "createShapePrimitive returns null and CollisionObjectWrapper dereferences it "
+        "(tesseract bullet_utils.cpp:462-472, 510-512)",
     ),
-    (GeometryType.POLYGON_MESH, "Bullet"): "the same null dereference for a PolygonMesh",
-    (GeometryType.PLANE, FCL_DISCRETE_BVH): (
-        "contactTest with a margin above zero while a shape is within it of the Plane"
+    (GeometryType.POLYGON_MESH, "Bullet"): Crash(
+        ADD, "the same null dereference for a PolygonMesh"
+    ),
+    (GeometryType.PLANE, FCL_DISCRETE_BVH): Crash(
+        CHECK,
+        "a margin above zero while a shape penetrates the Plane or lies within about half the "
+        "margin of it",
     ),
 }
+
+
+def crash_for(row: Row, manager_name: str) -> Crash:
+    """The one `CRASHES_ON` entry for `manager_name`'s cell in `row`."""
+    (crash,) = [
+        crash
+        for (crash_row, prefix), crash in CRASHES_ON.items()
+        if crash_row == row and manager_name.startswith(prefix)
+    ]
+    return crash
 
 
 def _cell(row, manager_name, role):
@@ -495,7 +525,7 @@ def test_geometry_type_on_every_manager(make_manager, manager_name, row):
     """The geometry's outcome on this manager is the one `SUPPORT` holds, in every role."""
     for role in _roles(manager_name):
         outcome = _cell(row, manager_name, role)
-        if outcome is not Outcome.CRASHES:  # CRASHES_ON has the reproduction
+        if outcome is not Outcome.CRASHES:  # test_geometry_types_crashes.py runs those
             _run_cell(make_manager, SCENES[row], role, outcome)
 
 
@@ -514,14 +544,14 @@ def test_every_geometry_type_has_a_row():
 
 
 def test_every_crash_is_described():
-    """A cell that is not run says how it reproduces."""
+    """Each crashing cell has exactly one `CRASHES_ON` entry, and each entry a crashing cell."""
+    used = set()
     for row, cells in SUPPORT.items():
         for name, cell in cells.items():
             outcomes = cell if isinstance(cell, Cast) else (cell,)
-            if Outcome.CRASHES in outcomes:
-                assert (row, "Bullet") in CRASHES_ON and name.startswith("Bullet")
-            if Outcome.ZERO_MARGIN_ONLY in outcomes:
-                assert (row, name) in CRASHES_ON
+            if {Outcome.CRASHES, Outcome.ZERO_MARGIN_ONLY} & set(outcomes):
+                used.add(crash_for(row, name))
+    assert used == set(CRASHES_ON.values())
 
 
 def test_scene_geometry_has_its_rows_type():

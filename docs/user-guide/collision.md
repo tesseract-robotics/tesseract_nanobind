@@ -603,7 +603,7 @@ link that stays put while another one sweeps past it.
 | yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
 | half margin | As *yes*, but a separation is reported only up to half the margin. |
 | no depth | Separations are right; a penetration is missed at zero margin and reported with distance 0 at a positive margin. |
-| zero margin only | Right at zero margin. With a margin above zero and a shape inside it, `contactTest` crashes the process. |
+| zero margin only | Right at zero margin. With a margin above zero, `contactTest` crashes the process while a shape penetrates the plane or lies within about half the margin of it. |
 | ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL and Coal log `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
 | add raises | `addCollisionObject` raises `RuntimeError` (Bullet's cast managers take convex shapes only). |
 | activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane. |
@@ -614,7 +614,8 @@ link that stays put while another one sweeps past it.
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
 use. The table comes from `tests/tesseract_collision/test_geometry_types_backends.py`, which
 checks every cell that does not crash against an analytic distance and keeps this table equal to
-its own.
+its own; `test_geometry_types_crashes.py` runs each crash in a child process and fails once the
+crash is fixed, so the table changes with it.
 
 A `Mesh` keeps its triangles; a `ConvexMesh` is a convex hull, which
 fills a concave part's hollows, so a concave part needs several hulls ([convex decomposition](../examples/collision.md#convex-decomposition)).
