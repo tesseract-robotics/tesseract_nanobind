@@ -311,7 +311,7 @@ What follows from the last three rows, all measured on macOS arm64:
   the contact normal, Bullet's `cc_time` and `nearest_points_local` belong to that face's
   centroid and Coal's to its extreme vertex. TrajOpt's continuous collision terms build their
   gradient from these two fields, so the same problem plans to different collision-free paths:
-  1.3e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
+  1.2e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
   `LVS_CONTINUOUS`. A contact at one end of its sweep (`CCType_Time0`, `CCType_Time1`) carries
   the nearest point as `nearest_points_local` on every cast manager.
 - **Two moving links in one cast.** Either backend can report a contact on a motion that is
