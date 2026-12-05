@@ -154,13 +154,55 @@ A `make_*` fixture returns a callable, for a test that needs more than one manag
 script that runs in a child interpreter and builds its factory from `BACKENDS_YAML`. All of it is
 in `tests/contact_manager_backends.py`.
 
-Where the backends differ, the test holds one expected value per manager: `SLOT_0_OBJECT` in
-`tests/tesseract_collision/test_contact_result_arrays.py` for the slot order, `LEAF_TESTS` in
-`test_narrowphase_stats.py` for the counters FCL does not have, `REJECTED_CONFIG` in
-`test_contact_managers_plugin_factory.py` for the config each factory refuses. A file that names a
-manager is listed with its reason in `BACKEND_SPECIFIC` (`tests/test_contact_manager_backends.py`).
-That test fails on a file that names one without being listed, and on a manager the shipped
-`contact_manager_plugins.yaml` gains while the matrix lacks it.
+To add a test, take the fixture as an argument. Nothing is registered and no manager is named;
+pytest reports one case per manager, such as
+`test_add_collision_object_takes_a_link_id[CoalCastBVHManager-str]`:
+
+```python
+@pytest.mark.parametrize("object_id", [LinkId("box"), "box"], ids=["LinkId", "str"])
+def test_add_collision_object_takes_a_link_id(contact_manager, object_id):
+    shapes, poses = _box()
+    assert contact_manager.addCollisionObject(object_id, 0, shapes, poses)
+    assert contact_manager.hasCollisionObject(LinkId("box"))
+```
+
+Where the backends differ, the test still runs on all of them and holds one expected value per
+manager, in a table keyed by the matrix's constants:
+
+```python
+# Leaf tests one contact test of the cube against the triangle counts, per discrete manager.
+LEAF_TESTS = {
+    BULLET_DISCRETE_BVH: BOX_PRIMITIVES * MESH_TRIANGLES,
+    BULLET_DISCRETE_SIMPLE: BOX_PRIMITIVES * MESH_TRIANGLES,
+    COAL_DISCRETE_BVH: BOX_PRIMITIVES * MESH_TRIANGLES,
+    FCL_DISCRETE_BVH: 0,
+}
+
+
+def test_box_against_one_triangle_counts_the_backends_leaf_tests(
+    discrete_manager, discrete_manager_name
+):
+    _box_against_one_triangle(discrete_manager)
+    tesseract_collision.resetNarrowphaseStats()
+    _contact_test(discrete_manager)
+    stats = tesseract_collision.narrowphaseStats()
+    assert stats.leaf_tests == LEAF_TESTS[discrete_manager_name]
+```
+
+The difference is a row of the table, not a skipped test or a file per backend. The tables are
+`SLOT_0_OBJECT` in `tests/tesseract_collision/test_contact_result_arrays.py` for the slot order,
+`LEAF_TESTS` in `test_narrowphase_stats.py` for the counters FCL does not have, and
+`REJECTED_CONFIG` in `test_contact_managers_plugin_factory.py` for the config each factory refuses.
+
+To add a backend, add its managers to `DISCRETE_MANAGERS` / `CONTINUOUS_MANAGERS` and its factory
+library to `FACTORY_LIBRARIES`. Every shared test then runs on it, and `SLOT_0_OBJECT` and
+`LEAF_TESTS`, which are indexed by discrete manager name, fail with a `KeyError` until they hold
+its value.
+
+A file that names a manager is listed with its reason in `BACKEND_SPECIFIC`
+(`tests/test_contact_manager_backends.py`). That test fails, naming the file, when one names a
+manager without being listed, and when the shipped `contact_manager_plugins.yaml` gains a manager
+the matrix lacks.
 
 Coal warm-starts each pair from a cache, so a distance moves by about 4e-11 m from one query of a
 manager to the next (measured on macOS arm64). Compare two managers only after the same queries.
