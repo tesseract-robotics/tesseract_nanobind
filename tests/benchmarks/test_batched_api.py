@@ -1,0 +1,206 @@
+"""Batched calls against the Python loop over the single-sample call they replace.
+
+Every batched method returns, row for row, bitwise what the loop returns
+(tests/tesseract_kinematics/test_batched_kinematics.py and each method's own tests); this
+file times the two. The user guide's "Batched API" page quotes these numbers.
+
+Run with:
+    pixi run pytest tests/benchmarks/test_batched_api.py --benchmark-only
+    pixi run pytest tests/benchmarks/test_batched_api.py -k ratio   # the asserted ratios only
+
+Robot: ABB IRB2400 (6 joints, OPW IK), ROWS random configurations inside the limits.
+"""
+
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tesseract_robotics import get_tesseract_support_path
+from tesseract_robotics.common import Isometry3d
+from tesseract_robotics.environment import Environment
+from tesseract_robotics.kinematics import (
+    KinGroupIKInput,
+    calcManipulabilityVolume,
+    calcManipulabilityVolume_each,
+)
+
+from ..tesseract_support_resource_locator import TesseractSupportResourceLocator
+
+# Rows per timed call: large enough that the per-call cost of the batched form is amortised
+# (the ratio is flat from ~100 rows on), small enough that a round takes milliseconds.
+ROWS = 1000
+TIP = "tool0"
+WORKING_FRAME = "base_link"
+# A jacobian of the tip relative to a moving link: the tool-in-workpiece case of a tool held
+# against a part on a positioner.
+RELATIVE_BASE = "link_2"
+
+# Every case timed, loop against batched.
+CASES = [
+    "fwd_kin",
+    "jacobian",
+    "jacobian_relative",
+    "inv_kin",
+    "link_transforms",
+    "compose",
+    "manipulability",
+]
+# Lower bounds on loop time / batched time, asserted by the ratio tests: about half the ratio
+# measured on 2026-12-05 (docs/user-guide/batched.md), so scheduler noise on a loaded machine
+# does not fail them, while a batched path that lost its batching (a Python loop inside, the
+# GIL taken per row) does. manipulability has none: its SVD is ~90 % of a row, so batching
+# saves ~10 % (measured 1.11x) and no bound would separate that from noise.
+MIN_RATIO = {
+    "fwd_kin": 3.0,
+    "jacobian": 1.5,
+    "jacobian_relative": 1.2,
+    "inv_kin": 2.5,
+    "link_transforms": 1.5,
+    "compose": 50.0,
+}
+# Threads for the threaded ratio, and the least speedup over one thread it must give for the
+# calls that scale (FK and IK); a jacobian does not scale, see the user guide.
+THREADS = 4
+MIN_THREAD_SPEEDUP = 1.8
+# Timing repeats for the ratio tests: the minimum of these is taken, as scheduler noise only
+# ever adds time.
+REPEATS = 7
+
+
+@pytest.fixture(scope="module")
+def env():
+    environment = Environment()
+    locator = TesseractSupportResourceLocator()
+    urdf = Path(get_tesseract_support_path()) / "urdf"
+    assert environment.init(urdf / "abb_irb2400.urdf", urdf / "abb_irb2400.srdf", locator)
+    return environment
+
+
+@pytest.fixture(scope="module")
+def group(env):
+    return env.getKinematicGroup("manipulator")
+
+
+@pytest.fixture(scope="module")
+def qs(group):
+    limits = group.getLimits().joint_limits
+    span = limits[:, 1] - limits[:, 0]
+    rng = np.random.default_rng(2026)
+    return rng.uniform(
+        limits[:, 0] + 0.1 * span, limits[:, 1] - 0.1 * span, size=(ROWS, group.numJoints())
+    )
+
+
+@pytest.fixture(scope="module")
+def cases(env, group, qs) -> dict[str, tuple[Callable[[], object], Callable[[], object]]]:
+    """Name -> (loop, batched): the same ROWS results, computed both ways."""
+    joint_ids = group.getJointIds()
+    poses = group.calcFwdKin_each(qs, [TIP])[:, 0]
+    seed = np.zeros(group.numJoints())
+    jacobians = group.calcJacobian_each(qs, TIP)
+    offset = Isometry3d(poses[0])
+    return {
+        "fwd_kin": (
+            lambda: [group.calcFwdKin(q)[TIP].matrix for q in qs],
+            lambda: group.calcFwdKin_each(qs, [TIP]),
+        ),
+        "jacobian": (
+            lambda: [group.calcJacobian(q, TIP) for q in qs],
+            lambda: group.calcJacobian_each(qs, TIP),
+        ),
+        "jacobian_relative": (
+            lambda: [group.calcJacobian(q, RELATIVE_BASE, TIP) for q in qs],
+            lambda: group.calcJacobian_each(qs, RELATIVE_BASE, TIP),
+        ),
+        "inv_kin": (
+            lambda: [
+                group.calcInvKin(KinGroupIKInput(Isometry3d(p), WORKING_FRAME, TIP), seed)
+                for p in poses
+            ],
+            lambda: group.calcInvKin_each(poses, WORKING_FRAME, TIP, seed),
+        ),
+        "link_transforms": (
+            lambda: [env.getState(joint_ids, q).link_transforms[TIP].matrix for q in qs],
+            lambda: env.link_transforms_batch(joint_ids, qs, [TIP]),
+        ),
+        "compose": (
+            lambda: [(offset * Isometry3d(p)).matrix for p in poses],
+            lambda: offset.compose_each(poses),
+        ),
+        "manipulability": (
+            lambda: [calcManipulabilityVolume(j) for j in jacobians],
+            lambda: calcManipulabilityVolume_each(jacobians),
+        ),
+    }
+
+
+def _threaded(
+    call: Callable[[np.ndarray], object], rows: np.ndarray, pool: ThreadPoolExecutor, threads: int
+):
+    return list(pool.map(call, np.array_split(rows, threads)))
+
+
+def _thread_calls(group, qs):
+    poses = group.calcFwdKin_each(qs, [TIP])[:, 0]
+    seed = np.zeros(group.numJoints())
+    return {
+        "fwd_kin": (lambda chunk: group.calcFwdKin_each(chunk, [TIP]), qs),
+        "jacobian": (lambda chunk: group.calcJacobian_each(chunk, TIP), qs),
+        "inv_kin": (lambda chunk: group.calcInvKin_each(chunk, WORKING_FRAME, TIP, seed), poses),
+    }
+
+
+# ---------- pytest-benchmark: loop vs batched, one group per operation ----------
+
+
+@pytest.mark.parametrize("path", ["loop", "batched"])
+@pytest.mark.parametrize("name", CASES)
+def test_batched_vs_loop(benchmark, cases, name, path):
+    benchmark.group = f"{name} ({ROWS} rows)"
+    benchmark.extra_info["rows"] = ROWS
+    loop, batched = cases[name]
+    benchmark(loop if path == "loop" else batched)
+
+
+@pytest.mark.parametrize("threads", [1, 2, 4, 8])
+@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin"])
+def test_batched_threads(benchmark, group, qs, name, threads):
+    """Rows split across threads on one group: each call releases the GIL."""
+    benchmark.group = f"{name} threads (100x{ROWS} rows)"
+    call, rows = _thread_calls(group, np.repeat(qs, 100, axis=0))[name]
+    benchmark.extra_info["rows"] = len(rows)
+    with ThreadPoolExecutor(threads) as pool:
+        benchmark(_threaded, call, rows, pool, threads)
+
+
+# ---------- The documented claims, as ratios ----------
+
+
+def _best_s(fn: Callable[[], object]) -> float:
+    best = float("inf")
+    for _ in range(REPEATS):
+        start = time.perf_counter()
+        fn()
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize("name", list(MIN_RATIO))
+def test_ratio_batched_beats_loop(cases, name):
+    loop, batched = cases[name]
+    ratio = _best_s(loop) / _best_s(batched)
+    assert ratio >= MIN_RATIO[name], f"{name}: the loop took only {ratio:.2f}x the batched call"
+
+
+@pytest.mark.parametrize("name", ["fwd_kin", "inv_kin"])
+def test_ratio_threads_scale(group, qs, name):
+    call, rows = _thread_calls(group, np.repeat(qs, 20, axis=0))[name]
+    with ThreadPoolExecutor(THREADS) as pool:
+        speedup = _best_s(lambda: call(rows)) / _best_s(
+            lambda: _threaded(call, rows, pool, THREADS)
+        )
+    assert speedup >= MIN_THREAD_SPEEDUP, f"{name}: {THREADS} threads gave only {speedup:.2f}x"

@@ -126,8 +126,17 @@ trajopt_sqp:
 kinematics:
   InverseKinematics:
     calcInvKin: Numerical solvers (TRAC-IK, KDL) iterate until their timeout.
+  JointGroup:
+    calcFwdKin_each: >-
+      Forward kinematics over every row of an (M, N) joint-value array into a buffer allocated
+      before the release; the links are checked before it. Rows split across threads run in
+      parallel (docs/user-guide/batched.md).
+    calcJacobian_each: One jacobian per row of an (M, N) array; see calcFwdKin_each.
   KinematicGroup:
     calcInvKin: See InverseKinematics.calcInvKin; plus redundant-solution expansion.
+    calcInvKin_each: >-
+      calcInvKin per pose of an (M, 4, 4) stack; the poses are checked and converted before the
+      release, the output arrays built after it.
   module:
     checkKinematics: FK then IK for every working frame and tip link.
     calcManipulabilityVolume_each: One JacobiSVD per jacobian of an (M, 6, n) stack.

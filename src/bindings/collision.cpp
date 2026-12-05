@@ -126,16 +126,6 @@ struct TransformCountMismatchError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
-// Raise tesseract_robotics.common.NotRotationError. The C++ type lives in the common module, and
-// a C++ exception thrown here would not match that module's translator: every module links
-// nanobind statically, and libc++ on macOS compares typeinfo by pointer (see
-// register_python_error_translator). So the Python class is raised directly, with the GIL held.
-[[noreturn]] void raise_not_rotation(const std::string& message) {
-    const nb::object type = nb::module_::import_("tesseract_robotics.common._common").attr("NotRotationError");
-    PyErr_SetString(type.ptr(), message.c_str());
-    throw nb::python_error();
-}
-
 // setCollisionObjectsTransform(ids, transforms) for a (K, 4, 4) stack. With the GIL held: the
 // count, then every transform by Isometry3d(matrix)'s rule, so nothing moves when any is refused.
 // Without it: upstream's (ids, poses) overload, as the (ids, list[Isometry3d]) binding calls it,

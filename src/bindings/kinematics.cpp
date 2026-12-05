@@ -4,6 +4,8 @@
  */
 
 #include "tesseract_nb.h"
+#include "transform_stack.h"
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/unique_ptr.h>
@@ -159,6 +161,98 @@ void require_finite(const Eigen::MatrixBase<Derived>& jacobian, const char* call
                 throw NonFiniteJacobianError(ss.str());
             }
 }
+
+// ---- Batched FK / jacobian / IK (the *_each methods) ----
+// Each row is the single-sample upstream call with that row's values, so it is bitwise what the
+// single-sample binding returns. Inputs are checked with the GIL held, before any row is
+// computed; the rows run with it released.
+
+// (M, N) joint values as numpy holds them: one configuration per row. An input that is strided,
+// Fortran-ordered or not float64 is converted by nanobind first.
+using JointValueRows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+using JacobianStack = nb::ndarray<nb::numpy, double, nb::shape<-1, JACOBIAN_ROWS, -1>, nb::c_contig>;
+
+// `jacobian(q)` at each row q of joint_angles, as an (M, 6, N) stack.
+template <class Jacobian>
+JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const JointValueRows>& joint_angles,
+                            const Jacobian& jacobian) {
+    require_joint_count(joint_angles.cols(), group.numJoints());
+    const auto rows = static_cast<std::size_t>(joint_angles.rows());
+    const auto cols = static_cast<std::size_t>(joint_angles.cols());
+    auto data = std::make_unique<double[]>(JACOBIAN_ROWS * rows * cols);
+    {
+        nb::gil_scoped_release nogil;
+        using RowMajorJacobian = Eigen::Matrix<double, JACOBIAN_ROWS, Eigen::Dynamic, Eigen::RowMajor>;
+        for (std::size_t i = 0; i < rows; ++i)
+            Eigen::Map<RowMajorJacobian>(data.get() + JACOBIAN_ROWS * cols * i, JACOBIAN_ROWS,
+                                         static_cast<Eigen::Index>(cols)) =
+                jacobian(joint_angles.row(static_cast<Eigen::Index>(i)).transpose());
+    }
+    return owned_array<nb::shape<-1, JACOBIAN_ROWS, -1>>(std::move(data),
+                                                         {rows, static_cast<std::size_t>(JACOBIAN_ROWS), cols});
+}
+
+using SolutionRows = nb::ndarray<nb::numpy, double, nb::shape<-1, -1>, nb::c_contig>;
+using SolutionOffsets = nb::ndarray<nb::numpy, std::int64_t, nb::shape<-1>, nb::c_contig>;
+
+// calcInvKin_each: pose i solved from seed `seed_of(i)`. All solutions in one (S, N) array, pose
+// i's in rows offsets[i]:offsets[i + 1].
+template <class Seed>
+std::pair<SolutionRows, SolutionOffsets> inv_kin_each(const tk::KinematicGroup& group,
+                                                      const TransformStackIn& tip_link_poses,
+                                                      const tcommon::LinkId& working_frame,
+                                                      const tcommon::LinkId& tip_link_id, const Seed& seed_of) {
+    const std::size_t count = tip_link_poses.shape(0);
+    std::vector<tk::KinGroupIKInput> inputs;
+    inputs.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(tip_link_poses.data() + 16 * i);
+        if (const auto defect = rigid_transform_defect(matrix))
+            raise_not_rotation("calcInvKin_each: tip_link_poses[" + std::to_string(i) + "]: " + *defect);
+        inputs.emplace_back(stack_isometry(tip_link_poses, i), working_frame, tip_link_id);
+    }
+    const auto joints = static_cast<std::size_t>(group.numJoints());
+    std::vector<Eigen::VectorXd> solutions;
+    auto offsets = std::make_unique<std::int64_t[]>(count + 1);
+    offsets[0] = 0;
+    {
+        nb::gil_scoped_release nogil;
+        for (std::size_t i = 0; i < count; ++i) {
+            for (auto& solution : group.calcInvKin(inputs[i], seed_of(i)))
+                solutions.push_back(std::move(solution));
+            offsets[i + 1] = static_cast<std::int64_t>(solutions.size());
+        }
+    }
+    auto flat = std::make_unique<double[]>(solutions.size() * joints);
+    for (std::size_t s = 0; s < solutions.size(); ++s)
+        Eigen::Map<Eigen::VectorXd>(flat.get() + joints * s, static_cast<Eigen::Index>(joints)) = solutions[s];
+    std::int64_t* raw_offsets = offsets.release();
+    nb::capsule offsets_owner(raw_offsets, [](void* p) noexcept { delete[] static_cast<std::int64_t*>(p); });
+    return {owned_array<nb::shape<-1, -1>>(std::move(flat), {solutions.size(), joints}),
+            SolutionOffsets(raw_offsets, {count + 1}, offsets_owner)};
+}
+
+constexpr const char* INV_KIN_EACH_DOC =
+    "Inverse kinematics of each pose of a stack, all solutions in one array.\n\n"
+    "Pose i's solutions are rows offsets[i]:offsets[i + 1] of solutions, in the order and with\n"
+    "the values calcInvKin(KinGroupIKInput(Isometry3d(tip_link_poses[i]), working_frame,\n"
+    "tip_link_id), seed) returns them; a pose with none has offsets[i] == offsets[i + 1].\n"
+    "np.split(solutions, offsets[1:-1]) gives the per-pose list. Releases the GIL while solving.\n\n"
+    "Args:\n"
+    "    tip_link_poses: (M, 4, 4) float64 target poses of tip_link_id in working_frame\n"
+    "        (translation in m). A C-contiguous float64 array is read in place; any other layout\n"
+    "        or dtype is converted first.\n"
+    "    working_frame: The frame the poses are given in (LinkId or str).\n"
+    "    tip_link_id: The link the poses place (LinkId or str).\n"
+    "    seed: (N,) seed for every pose, or (M, N) one seed per pose.\n\n"
+    "Returns:\n"
+    "    (solutions, offsets): the (S, N) solutions in group joint order and the (M + 1,) int64\n"
+    "    offsets, offsets[0] == 0 and offsets[M] == S.\n\n"
+    "Raises:\n"
+    "    NotRotationError: tip_link_poses[i] is not a rigid transform, as Isometry3d(matrix)\n"
+    "        refuses it; the message names i. Nothing is solved.\n"
+    "    ValueError: a seed's length is not the group's joint count, or (M, N) seeds have a row\n"
+    "        count other than M.";
 
 std::string repr_ellipsoid(const tk::ManipulabilityEllipsoid& e) {
     std::ostringstream out;
@@ -322,7 +416,91 @@ NB_MODULE(kinematics, m) {
         .def("numJoints", &tk::JointGroup::numJoints)
         .def("getBaseLinkId", &tk::JointGroup::getBaseLinkId)
         .def("getName", &tk::JointGroup::getName)
-        .def("checkJoints", &tk::JointGroup::checkJoints, "vec"_a);
+        .def("checkJoints", &tk::JointGroup::checkJoints, "vec"_a)
+        // Batched: see the *_each helpers above. calcFwdKin's map is reused across rows (the
+        // out-parameter overload), so a row costs the FK and the L copies, nothing else.
+        .def("calcFwdKin_each", [](const tk::JointGroup& self,
+                                   const Eigen::Ref<const JointValueRows>& joint_angles,
+                                   const std::vector<tcommon::LinkId>& link_ids) {
+            require_joint_count(joint_angles.cols(), self.numJoints());
+            for (const auto& link_id : link_ids)
+                require_link(self, link_id);
+            const auto rows = static_cast<std::size_t>(joint_angles.rows());
+            const std::size_t links = link_ids.size();
+            auto data = std::make_unique<double[]>(16 * rows * links);
+            {
+                nb::gil_scoped_release nogil;
+                tcommon::LinkIdTransformMap transforms;
+                for (std::size_t i = 0; i < rows; ++i) {
+                    self.calcFwdKin(transforms, joint_angles.row(static_cast<Eigen::Index>(i)).transpose());
+                    for (std::size_t k = 0; k < links; ++k)
+                        Eigen::Map<RowMajor4d>(data.get() + 16 * (i * links + k)) =
+                            transforms.at(link_ids[k]).matrix();
+                }
+            }
+            return owned_array<nb::shape<-1, -1, 4, 4>>(std::move(data), {rows, links, 4, 4});
+        }, "joint_angles"_a, "link_ids"_a,
+        "Forward kinematics at each row of joint_angles: the poses of link_ids, stacked.\n\n"
+        "Entry [m, k] is bitwise calcFwdKin(joint_angles[m])[link_ids[k]].matrix. Releases the GIL\n"
+        "while computing.\n\n"
+        "Args:\n"
+        "    joint_angles: (M, N) float64, one configuration per row in group joint order.\n"
+        "    link_ids: The L links to report (LinkId or str).\n\n"
+        "Returns:\n"
+        "    (M, L, 4, 4) float64 poses in the group's base frame (translation in m).\n\n"
+        "Raises:\n"
+        "    ValueError: N is not the group's joint count.\n"
+        "    KeyError: a link is not in the group.")
+        // The four calcJacobian overloads, batched, in the same order and with the same checks.
+        .def("calcJacobian_each", [](const tk::JointGroup& self,
+                                     const Eigen::Ref<const JointValueRows>& joint_angles,
+                                     const tcommon::LinkId& link_id) {
+            require_link(self, link_id);
+            return jacobian_each(self, joint_angles, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
+                return self.calcJacobian(q, link_id);
+            });
+        }, "joint_angles"_a, "link_id"_a)
+        .def("calcJacobian_each", [](const tk::JointGroup& self,
+                                     const Eigen::Ref<const JointValueRows>& joint_angles,
+                                     const tcommon::LinkId& link_id,
+                                     const Eigen::Vector3d& link_point) {
+            require_link(self, link_id);
+            return jacobian_each(self, joint_angles, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
+                return self.calcJacobian(q, link_id, link_point);
+            });
+        }, "joint_angles"_a, "link_id"_a, "link_point"_a)
+        .def("calcJacobian_each", [](const tk::JointGroup& self,
+                                     const Eigen::Ref<const JointValueRows>& joint_angles,
+                                     const tcommon::LinkId& base_link_id,
+                                     const tcommon::LinkId& link_id) {
+            require_link(self, base_link_id);
+            require_link(self, link_id);
+            return jacobian_each(self, joint_angles, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
+                return self.calcJacobian(q, base_link_id, link_id);
+            });
+        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a)
+        .def("calcJacobian_each", [](const tk::JointGroup& self,
+                                     const Eigen::Ref<const JointValueRows>& joint_angles,
+                                     const tcommon::LinkId& base_link_id,
+                                     const tcommon::LinkId& link_id,
+                                     const Eigen::Vector3d& link_point) {
+            require_link(self, base_link_id);
+            require_link(self, link_id);
+            return jacobian_each(self, joint_angles, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
+                return self.calcJacobian(q, base_link_id, link_id, link_point);
+            });
+        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, "link_point"_a,
+        "Jacobian at each row of joint_angles, stacked.\n\n"
+        "Row m is bitwise calcJacobian(joint_angles[m], ...) with the same trailing arguments, for\n"
+        "each of its four forms: (link_id), (link_id, link_point), (base_link_id, link_id) and\n"
+        "(base_link_id, link_id, link_point). Releases the GIL while computing.\n\n"
+        "Args:\n"
+        "    joint_angles: (M, N) float64, one configuration per row in group joint order.\n\n"
+        "Returns:\n"
+        "    (M, 6, N) float64 jacobians, linear rows 0-2 over angular rows 3-5.\n\n"
+        "Raises:\n"
+        "    ValueError: N is not the group's joint count.\n"
+        "    KeyError: a link is not in the group.");
 
     // ========== KinematicGroup (extends JointGroup) ==========
     // calcInvKin(list[KinGroupIKInput], seed): KinGroupIKInputs is opaque (NB_MAKE_OPAQUE above), so a list does not convert to it.
@@ -360,7 +538,30 @@ NB_MODULE(kinematics, m) {
         .def("getAllValidWorkingFrames", &tk::KinematicGroup::getAllValidWorkingFrames)
         .def("getAllPossibleTipLinkIds", &tk::KinematicGroup::getAllPossibleTipLinkIds)
         .def("getInverseKinematics", &tk::KinematicGroup::getInverseKinematics,
-             nb::rv_policy::reference_internal);
+             nb::rv_policy::reference_internal)
+        // One seed for every pose before one seed per pose: a 1-D array matches only the first.
+        .def("calcInvKin_each", [](const tk::KinematicGroup& self,
+                                   const TransformStackIn& tip_link_poses,
+                                   const tcommon::LinkId& working_frame,
+                                   const tcommon::LinkId& tip_link_id,
+                                   const Eigen::Ref<const Eigen::VectorXd>& seed) {
+            require_joint_count(seed.size(), self.numJoints());
+            return inv_kin_each(self, tip_link_poses, working_frame, tip_link_id,
+                                [&](std::size_t) -> const Eigen::Ref<const Eigen::VectorXd>& { return seed; });
+        }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a)
+        .def("calcInvKin_each", [](const tk::KinematicGroup& self,
+                                   const TransformStackIn& tip_link_poses,
+                                   const tcommon::LinkId& working_frame,
+                                   const tcommon::LinkId& tip_link_id,
+                                   const Eigen::Ref<const JointValueRows>& seed) {
+            require_joint_count(seed.cols(), self.numJoints());
+            if (static_cast<std::size_t>(seed.rows()) != tip_link_poses.shape(0))
+                throw nb::value_error(("calcInvKin_each: " + std::to_string(seed.rows()) + " seeds for " +
+                                       std::to_string(tip_link_poses.shape(0)) + " poses").c_str());
+            return inv_kin_each(self, tip_link_poses, working_frame, tip_link_id, [&](std::size_t i) {
+                return Eigen::VectorXd(seed.row(static_cast<Eigen::Index>(i)).transpose());
+            });
+        }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a, INV_KIN_EACH_DOC);
 
     // ========== KinematicsPluginFactory ==========
     nb::class_<tk::KinematicsPluginFactory>(m, "KinematicsPluginFactory")

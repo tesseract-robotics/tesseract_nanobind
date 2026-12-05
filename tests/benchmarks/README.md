@@ -1,14 +1,16 @@
-# Planning benchmarks
+# Benchmarks
 
 Run serially with `pixi run test-benchmark` (pytest-benchmark disables itself under xdist).
-Every benchmark validates the result it times with `assert_trajectory_valid`; a fast but
-unusable trajectory fails.
+Every planning benchmark validates the result it times with `assert_trajectory_valid`; a fast
+but unusable trajectory fails. The batched-API benchmark times calls whose results the normal
+suite checks bitwise against the loop.
 
 | File | What it times |
 |---|---|
 | `test_planning_benchmarks.py` | Each planning example's `run()`, and the freespace examples at 1, 2, 4 and 8 OMPL planners |
 | `test_parallel_scaling.py` | OMPL planner count against solve time on a sphere-obstacle freespace problem, with `optimize=True` and `optimize=False` |
 | `test_pose_accessors.py` | `Pose` scalar accessors; asserts the ratios the `transforms.py` perf note claims |
+| `test_batched_api.py` | Every batched call (`calcFwdKin_each`, `calcInvKin_each`, `compose_each`, ...) against the Python loop it replaces, and FK / Jacobian / IK split across 1-8 threads; asserts lower bounds on the ratios the user guide's Batched API page quotes. Its results are checked bitwise in the normal suite (`tests/tesseract_kinematics/test_batched_kinematics.py`) |
 | `freespace_problems.py` | The scaling problem. Its correctness tests run in the normal suite (`tests/test_freespace_benchmark_problems.py`) |
 
 ```bash
