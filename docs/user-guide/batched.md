@@ -179,6 +179,12 @@ Jacobian measured 679, 434, 441 and 826 ns:
 | 4 | 118 | 314 | 458 | 214 |
 | 8 | 82 | 233 | 849 | 140 |
 
+<figure markdown>
+![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.0×, 3.1×, 2.4×, 4.7×, 3.1×, 170×, 1.1×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian on one group per thread fall with threads, Jacobian on one shared group flattens and rises again at 8, all well below the dotted Python-loop levels.](../assets/figures/batched_api.svg#only-light)
+![Top: horizontal bars of ns per row on a log scale, Python loop against batched call, for FK, Jacobian, relative Jacobian, IK, environment FK, compose and manipulability, each annotated with the loop / batched ratio (6.0×, 3.1×, 2.4×, 4.7×, 3.1×, 170×, 1.1×). Bottom: ns per row against 1, 2, 4 and 8 threads on log axes; FK, IK and Jacobian on one group per thread fall with threads, Jacobian on one shared group flattens and rises again at 8, all well below the dotted Python-loop levels.](../assets/figures/batched_api-dark.svg#only-dark)
+<figcaption markdown="span">The tables as a figure, in ns per row. The thread panel draws every thread row from the second run. Data: `docs/assets/figures/data/batched_api.json`. Reproduce: `pixi run docs-figures-measure batched_api`, then `pixi run docs-figures batched_api`.</figcaption>
+</figure>
+
 What the numbers show:
 
 - **A loop pays about 2 µs a row in Python.** Batched FK costs 0.43 µs a row, and that is the
