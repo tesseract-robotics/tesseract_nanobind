@@ -29,6 +29,8 @@ from tesseract_robotics.environment import Environment
 from tesseract_robotics.motion_planners import MotionPlanner, PlannerRequest
 from tesseract_robotics.motion_planners_simple import generateInterpolatedProgram
 
+from ..contact_manager_backends import activate_manager
+
 # TrajOpt imports - skip tests if not available
 try:
     from tesseract_robotics import motion_planners_trajopt as trajopt_planners
@@ -270,9 +272,10 @@ class TestTrajOptPlanning:
                 count += 1
         assert count > 0, "Expected at least one move instruction in results"
 
-    def test_trajopt_with_collision_config(self, lbr_iiwa_environment):
-        """Test TrajOpt planning with collision configuration."""
+    def test_trajopt_with_collision_config(self, lbr_iiwa_environment, discrete_manager_name):
+        """TrajOpt plans with a collision cost on every discrete manager (its evaluator's kind)."""
         env, manip_info, joint_names = lbr_iiwa_environment
+        activate_manager(env, discrete_manager_name)
 
         # Simple motion
         wp1 = JointWaypoint(joint_names, np.array([0, 0, 0, -1.0, 0, 0, 0], dtype=np.float64))

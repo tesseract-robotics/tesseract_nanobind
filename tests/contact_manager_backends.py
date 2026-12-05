@@ -6,6 +6,10 @@ No backend class is bound: Bullet's, FCL's and Coal's managers all reach Python 
 fixtures here run it once per manager. A test that names one manager states something about that
 backend alone; tests/test_contact_manager_backends.py lists the files that do.
 
+Above the collision level a test takes its manager from an environment, which hands out the
+active one. `activate_manager` makes a manager of the matrix the active one, and
+`evaluator_cases` pairs each collision evaluator with the managers it can run on (#481).
+
 FCL has no continuous manager.
 """
 
@@ -16,11 +20,13 @@ import pytest
 import yaml
 
 from tesseract_robotics.collision import (
+    CollisionEvaluatorType,
     ContactManagersPluginFactory,
     ContinuousContactManager,
     DiscreteContactManager,
 )
 from tesseract_robotics.common import GeneralResourceLocator
+from tesseract_robotics.environment import Environment
 
 type ContactManager = DiscreteContactManager | ContinuousContactManager
 
@@ -94,6 +100,78 @@ def create_manager(factory: ContactManagersPluginFactory, name: str) -> ContactM
     """
     manager = getattr(factory, _CREATE[name])(name)
     assert manager is not None, f"{name}: its factory did not load"
+    return manager
+
+
+# The managers a collision evaluator runs on: it takes the environment's active discrete manager
+# or its active continuous one.
+EVALUATOR_MANAGERS = {
+    CollisionEvaluatorType.DISCRETE: DISCRETE_MANAGERS,
+    CollisionEvaluatorType.LVS_DISCRETE: DISCRETE_MANAGERS,
+    CollisionEvaluatorType.CONTINUOUS: CONTINUOUS_MANAGERS,
+    CollisionEvaluatorType.LVS_CONTINUOUS: CONTINUOUS_MANAGERS,
+}
+
+
+def evaluator_cases(*evaluators: CollisionEvaluatorType) -> list[object]:
+    """One test case per evaluator and manager it can run on.
+
+    Args:
+        *evaluators: The evaluators to pair with their managers.
+
+    Returns:
+        `pytest.param(evaluator, manager_name)` values for
+        `@pytest.mark.parametrize(("evaluator", "manager_name"), ...)`.
+    """
+    return [
+        pytest.param(evaluator, name, id=f"{evaluator.name}-{name}")
+        for evaluator in evaluators
+        for name in EVALUATOR_MANAGERS[evaluator]
+    ]
+
+
+_ACTIVATE = {
+    **dict.fromkeys(
+        DISCRETE_MANAGERS, ("setActiveDiscreteContactManager", "getDiscreteContactManager")
+    ),
+    **dict.fromkeys(
+        CONTINUOUS_MANAGERS, ("setActiveContinuousContactManager", "getContinuousContactManager")
+    ),
+}
+
+
+def environment_getter(name: str) -> str:
+    """The `Environment` method that returns a manager of `name`'s kind.
+
+    Called with `name` it returns that manager, called bare the active one. A script run in a
+    child interpreter takes the method by this name.
+
+    Raises:
+        KeyError: `name` is not in `MANAGERS`.
+    """
+    return _ACTIVATE[name][1]
+
+
+def activate_manager(env: Environment, name: str) -> ContactManager:
+    """Make `name` the environment's active manager of its kind.
+
+    Planners and `checkTrajectory` callers take the environment's active manager, so this is how
+    a test above the collision level runs on one backend.
+
+    Args:
+        env: An environment whose plugin config names `name`; the shipped robots' do.
+        name: One of `MANAGERS`.
+
+    Returns:
+        The manager the environment hands out after the switch.
+
+    Raises:
+        KeyError: `name` is not in `MANAGERS`.
+    """
+    activate, get = _ACTIVATE[name]
+    assert getattr(env, activate)(name), f"{name}: the environment's plugin config lacks it"
+    manager = getattr(env, get)()
+    assert manager.getName() == name
     return manager
 
 
