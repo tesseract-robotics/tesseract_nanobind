@@ -61,6 +61,7 @@
     # equal-pose cast fix, the witness as the local point of a contact pinned to one end of a
     # sweep, signed distance fields (tesseract-robotics/tesseract_collision_coal#47, ported), sphere
     # octrees and the refusal of geometry with no Coal shape (#492), and planes up to the full
-    # margin and against swept shapes (#494). Branch nanobind-pin/c0875822 on the fork.
+    # margin and against swept shapes (#494), links active until an active list is set, and
+    # planes and fields active but unswept. Branch nanobind-pin/ff666966 on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: c087582225e5ed767a0c89e6fa85e6d9a4a88b8b
+    version: ff66696636110d8d8cfd0163002ab3eeff0ef70c
