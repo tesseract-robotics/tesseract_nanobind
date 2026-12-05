@@ -55,7 +55,8 @@ SLOT_0_OBJECT = {
     BULLET_DISCRETE_BVH: "added_last",
     BULLET_DISCRETE_SIMPLE: "added_first",
     FCL_DISCRETE_BVH: "added_first",
-    COAL_DISCRETE_BVH: "added_last",
+    # added_last until the plugin's ff666966 pin, where links became active at the add.
+    COAL_DISCRETE_BVH: "added_first",
 }
 
 FLOAT_FIELDS = {
