@@ -36,6 +36,14 @@ from ..planning_validity import (
 FREESPACE_GOAL = JointGoal.build([0.4, 0.2762, 0.0, -1.3348, 0.0, 1.4959, 0.0])
 # End joints of both online planning examples: the robot's run down the cell (m and rad).
 ONLINE_GOAL = JointGoal.build(list(online_planning_scene.TARGET_JOINTS))
+# Per discrete manager: is the box-box gap distance exact at the margin-0.1 boundary?
+BOX_BOX_GAP_EXACT_AT_MARGIN = {
+    "BulletDiscreteBVHManager": True,
+    "BulletDiscreteSimpleManager": True,
+    "FCLDiscreteBVHManager": True,
+    # off by about 5e-11 m; which side of 0.1 it lands on is not guaranteed across platforms
+    "CoalDiscreteBVHManager": False,
+}
 
 # === Viewer Examples ===
 
@@ -290,26 +298,38 @@ def test_contact_managers_example():
     assert result["discrete_plugins"] == [
         "BulletDiscreteBVHManager",
         "BulletDiscreteSimpleManager",
+        "CoalDiscreteBVHManager",
         "FCLDiscreteBVHManager",
     ]
-    assert result["continuous_plugins"] == ["BulletCastBVHManager", "BulletCastSimpleManager"]
+    assert result["continuous_plugins"] == [
+        "BulletCastBVHManager",
+        "BulletCastSimpleManager",
+        "CoalCastBVHManager",
+    ]
     assert result["defaults"] == ("BulletDiscreteBVHManager", "BulletCastBVHManager")
     assert result["created_by_plugin_info"] == (
         "BulletDiscreteSimpleManager",
         "BulletCastSimpleManager",
     )
 
-    # box_box_example on every discrete backend: the pair set agrees, depths need not
+    # box_box_example on every discrete manager: the pair set agrees, depths need not
     assert result["hull_vertex_count"] == 8
+    assert list(result["box_box"]) == result["discrete_plugins"]
+    assert ex.BOX_GAP > ex.MARGIN
     for name, box_box in result["box_box"].items():
         assert box_box["manager_name"] == name
         assert box_box["penetrating_pairs"] == [("box_link", "second_box_link")], name
         assert box_box["penetration_distance"] < 0.0, name
-        # x = 1.6: the gap is 0.1 m plus one ulp, so margin 0.1 reports nothing
-        assert box_box["gap_pairs_at_margin_0_1"] == [], name
-        assert ex.BOX_GAP > ex.MARGIN
-        assert box_box["gap_distance_at_margin_0_25"] > ex.MARGIN, name
-        assert abs(box_box["gap_distance_at_margin_0_25"] - ex.BOX_GAP) <= ex.BOX_BOX_TOL, name
+        gap = box_box["gap_distance_at_margin_0_25"]
+        assert abs(gap - ex.BOX_GAP) <= ex.BOX_BOX_TOL, name
+        if BOX_BOX_GAP_EXACT_AT_MARGIN[name]:
+            # x = 1.6: the gap is 0.1 m plus one ulp, so margin 0.1 reports nothing
+            assert box_box["gap_pairs_at_margin_0_1"] == [], name
+            assert gap > ex.MARGIN, name
+        else:
+            assert box_box["gap_pairs_at_margin_0_1"] in ([], [("box_link", "second_box_link")]), (
+                name
+            )
 
     # CollisionMarginData / CollisionMarginPairData arithmetic -> predicted contact at the gap pose
     margins = result["margins"]
@@ -710,17 +730,20 @@ def test_environment_commands_example():
         "search_libraries": [
             "tesseract_collision_bullet_factories",
             "tesseract_collision_fcl_factories",
+            "tesseract_collision_coal_coal_factories",
         ],
         "discrete_default": "BulletDiscreteBVHManager",
         "discrete_plugins": {
             "BulletDiscreteBVHManager": "BulletDiscreteBVHManagerFactory",
             "BulletDiscreteSimpleManager": "BulletDiscreteSimpleManagerFactory",
             "FCLDiscreteBVHManager": "FCLDiscreteBVHManagerFactory",
+            "CoalDiscreteBVHManager": "CoalDiscreteBVHManagerFactory",
         },
         "continuous_default": "BulletCastBVHManager",
         "continuous_plugins": {
             "BulletCastBVHManager": "BulletCastBVHManagerFactory",
             "BulletCastSimpleManager": "BulletCastSimpleManagerFactory",
+            "CoalCastBVHManager": "CoalCastBVHManagerFactory",
         },
         "equals_environment_info": True,
     }
@@ -872,7 +895,7 @@ def test_environment_state_example():
 def test_plugin_configuration_example():
     result = tesseract_robotics.examples.plugin_configuration_example()
 
-    # contact_manager_plugins.yaml, built as a Bullet part and an FCL part merged with insert
+    # contact_manager_plugins.yaml, built as Bullet, FCL and Coal parts merged with insert
     contact = result["contact_managers"]
     assert contact["empty"] == {"new": True, "part": False, "merged": False, "cleared": True}
     assert contact["merged"] == {
@@ -880,17 +903,20 @@ def test_plugin_configuration_example():
         "search_libraries": [
             "tesseract_collision_bullet_factories",
             "tesseract_collision_fcl_factories",
+            "tesseract_collision_coal_coal_factories",
         ],
         "discrete_default": "BulletDiscreteBVHManager",
         "discrete_plugins": {
             "BulletDiscreteBVHManager": "BulletDiscreteBVHManagerFactory",
             "BulletDiscreteSimpleManager": "BulletDiscreteSimpleManagerFactory",
+            "CoalDiscreteBVHManager": "CoalDiscreteBVHManagerFactory",
             "FCLDiscreteBVHManager": "FCLDiscreteBVHManagerFactory",
         },
         "continuous_default": "BulletCastBVHManager",
         "continuous_plugins": {
             "BulletCastBVHManager": "BulletCastBVHManagerFactory",
             "BulletCastSimpleManager": "BulletCastSimpleManagerFactory",
+            "CoalCastBVHManager": "CoalCastBVHManagerFactory",
         },
     }
     # wheels strip search_paths from the shipped YAML, so compare the rest
@@ -903,8 +929,10 @@ def test_plugin_configuration_example():
         "BulletDiscreteBVHManager": "BulletDiscreteBVHManager",
         "BulletDiscreteSimpleManager": "BulletDiscreteSimpleManager",
         "FCLDiscreteBVHManager": "FCLDiscreteBVHManager",
+        "CoalDiscreteBVHManager": "CoalDiscreteBVHManager",
         "BulletCastBVHManager": "BulletCastBVHManager",
         "BulletCastSimpleManager": "BulletCastSimpleManager",
+        "CoalCastBVHManager": "CoalCastBVHManager",
     }
 
     # upstream ProfilePluginInfoUnit fixture (tesseract_common_unit.cpp:1268-1298)

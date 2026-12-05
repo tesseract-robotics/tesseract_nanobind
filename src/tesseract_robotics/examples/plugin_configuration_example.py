@@ -16,7 +16,7 @@ C++ Reference:
 
 **Overview**
 1. `ContactManagersPluginInfo` as in `contact_manager_plugins.yaml`, built as a
-   Bullet part and an FCL part and merged with `insert`; it equals the shipped
+   Bullet, an FCL and a Coal part and merged with `insert`; it equals the shipped
    file's information and, applied to a URDF-only IIWA environment with
    `AddContactManagersPluginInfoCommand`, creates each manager by name.
 2. `ProfilesPluginInfo` with upstream's unit-test values (there is no shipped
@@ -73,6 +73,7 @@ SRDF_URL = "package://tesseract/support/urdf/lbr_iiwa_14_r820.srdf"
 SEARCH_PATH = "/usr/local/lib"
 BULLET_LIBRARY = "tesseract_collision_bullet_factories"
 FCL_LIBRARY = "tesseract_collision_fcl_factories"
+COAL_LIBRARY = "tesseract_collision_coal_coal_factories"
 TASK_LIBRARIES = ["tesseract_task_composer_factories", "tesseract_task_composer_planning_factories"]
 TASKFLOW_LIBRARY = "tesseract_task_composer_taskflow_factories"
 EXECUTOR_CONFIG = "threads: 5"
@@ -122,7 +123,7 @@ def contact_summary(info: ContactManagersPluginInfo) -> dict[str, Any]:
 
 
 def contact_managers(locator: GeneralResourceLocator) -> dict[str, Any]:
-    """contact_manager_plugins.yaml as two parts merged with insert, applied to an environment."""
+    """contact_manager_plugins.yaml as three parts merged with insert, applied to an environment."""
     # --8<-- [start:contact_managers]
     bullet = ContactManagersPluginInfo()
     bullet.search_paths = [SEARCH_PATH]
@@ -141,17 +142,26 @@ def contact_managers(locator: GeneralResourceLocator) -> dict[str, Any]:
         },
         default="BulletCastBVHManager",
     )
-    # No default: insert keeps the Bullet one
+    # No defaults in the FCL and Coal parts: insert keeps the Bullet ones
     fcl = ContactManagersPluginInfo()
     fcl.search_libraries = [FCL_LIBRARY]
     fcl.discrete_plugin_infos = container(
         {"FCLDiscreteBVHManager": plugin("FCLDiscreteBVHManagerFactory")}
+    )
+    coal = ContactManagersPluginInfo()
+    coal.search_libraries = [COAL_LIBRARY]
+    coal.discrete_plugin_infos = container(
+        {"CoalDiscreteBVHManager": plugin("CoalDiscreteBVHManagerFactory")}
+    )
+    coal.continuous_plugin_infos = container(
+        {"CoalCastBVHManager": plugin("CoalCastBVHManagerFactory")}
     )
 
     merged = ContactManagersPluginInfo()
     new_empty = merged.empty()
     merged.insert(bullet)
     merged.insert(fcl)
+    merged.insert(coal)
     # --8<-- [end:contact_managers]
 
     # The shipped file's information, as the IIWA SRDF loads it
@@ -330,7 +340,7 @@ def main() -> None:
     """Console entry point (`tesseract_plugin_configuration_example`): run() and print the results."""
     result = run()
     contact = result["contact_managers"]
-    print(f"ContactManagersPluginInfo (Bullet part + FCL part): {contact['merged']}")
+    print(f"ContactManagersPluginInfo (Bullet + FCL + Coal parts): {contact['merged']}")
     print(
         f"  matches the shipped YAML (search paths aside): {contact['matches_shipped_except_search_paths']}"
     )

@@ -7,9 +7,12 @@
 # same prefix the bindings' CMakeLists.txt uses: the colcon install of scripts/native_stack.py.
 #
 #   TESSERACT_CPP_PREFIX=/path/to/install pip wheel packaging/tesseract-robotics-nanobind-support
+#
+# One file is edited on the way: contact_manager_plugins.yaml gains Coal's contact managers, which
+# tesseract's own config does not name (contact_manager_config.py; pyyaml reads and writes it).
 
 [build-system]
-requires = ["setuptools>=77", "setuptools-scm>=8"]
+requires = ["setuptools>=77", "setuptools-scm>=8", "pyyaml"]
 build-backend = "setuptools.build_meta"
 
 [project]
