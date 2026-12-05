@@ -12,7 +12,7 @@ tesseract `c2c50332` · tesseract_planning `719de13c` · trajopt `98b85d55` · l
 | common | 262 | 89 | 28 | 56 | 0 | 47 |
 | environment | 236 | 10 | 4 | 55 | 0 | 48 |
 | geometry | 171 | 12 | 5 | 26 | 0 | 27 |
-| kinematics | 106 | 6 | 2 | 16 | 0 | 5 |
+| kinematics | 106 | 6 | 5 | 16 | 0 | 5 |
 | motion_planners | 40 | 2 | 0 | 7 | 0 | 4 |
 | motion_planners_descartes | 62 | 0 | 0 | 34 | 0 | 8 |
 | motion_planners_ompl | 181 | 3 | 4 | 33 | 0 | 6 |
@@ -759,6 +759,9 @@ None.
 
 | Python name | kind | stub | arity | issue |
 |---|---|---|---|---|
+| `JointGroup.calcFwdKin_each` | method | src/tesseract_robotics/kinematics.pyi | — | won't fix: Python-only batch form of `calcFwdKin` for numpy callers over (M, N) arrays; no C++ counterpart. |
+| `JointGroup.calcJacobian_each` | method | src/tesseract_robotics/kinematics.pyi | — | won't fix: Python-only batch form of `calcJacobian` for numpy callers over (M, N) arrays; no C++ counterpart. |
+| `KinematicGroup.calcInvKin_each` | method | src/tesseract_robotics/kinematics.pyi | — | won't fix: Python-only batch form of `calcInvKin` for numpy callers over (M, 4, 4) arrays; no C++ counterpart. |
 | `PositionerSampleResolution.__init__` | overload | src/tesseract_robotics/kinematics.pyi | 2-4 | won't fix: Spells the C++ aggregate initialization `{name, value, min, max}`; `min` and `max` default to None, the joint's limits. |
 | `calcManipulabilityVolume_each` | function | src/tesseract_robotics/kinematics.pyi | — | won't fix: Python-only batch form for numpy callers over (M, 6, n) arrays; no C++ counterpart. |
 
@@ -1206,7 +1209,7 @@ None.
 
 | C++ symbol | kind | header:line | missing overload (arity) | issue |
 |---|---|---|---|---|
-| `KDLStateSolver.__init__` | constructor | tesseract/state_solver/kdl/kdl_state_solver.h:54 | 2 | won't fix: `data` is a `KDLTreeData`, a KDL tree type; KDL is never exposed to Python. |
+| `KDLStateSolver.__init__` | constructor | tesseract/state_solver/kdl/kdl_state_solver.h:55 | 2 | won't fix: `data` is a `KDLTreeData`, a KDL tree type; KDL is never exposed to Python. |
 
 ### Deviations
 
@@ -1216,8 +1219,8 @@ None.
 
 | symbol | rule | location |
 |---|---|---|
-| `KDLStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/kdl/kdl_state_solver.h:89 |
-| `KDLStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/kdl/kdl_state_solver.h:94 |
+| `KDLStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/kdl/kdl_state_solver.h:90 |
+| `KDLStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/kdl/kdl_state_solver.h:95 |
 | `OFKTStateSolver.__init__` | upstream-broken-default | tesseract/state_solver/ofkt/ofkt_state_solver.h:67 |
 | `OFKTStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/ofkt/ofkt_state_solver.h:103 |
 | `OFKTStateSolver.getLinkTransforms` | out-param | tesseract/state_solver/ofkt/ofkt_state_solver.h:108 |
