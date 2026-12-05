@@ -2,12 +2,15 @@
 
 // (M, 4, 4) stacks of rigid transforms and the rule a matrix must meet to be one. Shared by the
 // tesseract_common readouts (common_eigen.cpp: Isometry3d(matrix), compose_each, ...) and the
-// contact managers' setCollisionObjectsTransform(ids, transforms) (collision.cpp), so both refuse
-// exactly the same matrices with exactly the same message.
+// contact managers' setCollisionObjectsTransform(ids, transforms) (collision.cpp) and
+// KinematicGroup.calcInvKin_each (kinematics.cpp), so all refuse exactly the same matrices with
+// exactly the same message.
 
 #include "tesseract_nb.h"
 
 #include <cmath>
+#include <initializer_list>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -50,6 +53,27 @@ static std::optional<std::string> rotation_defect(const Eigen::Matrix3d& r) {
     std::ostringstream ss;
     ss << "the rotation is not orthonormal (max |Rᵀ·R − I| = " << dev << ", bound " << EIGEN_DEFAULT_PREC << ")";
     return ss.str();
+}
+
+// Raise tesseract_robotics.common.NotRotationError from a module other than common. The C++ type
+// lives in the common module, and a C++ exception thrown elsewhere would not match that module's
+// translator: every module links nanobind statically, and libc++ on macOS compares typeinfo by
+// pointer (see register_python_error_translator). So the Python class is raised directly, with the
+// GIL held.
+[[noreturn]] inline void raise_not_rotation(const std::string& message) {
+    const nb::object type = nb::module_::import_("tesseract_robotics.common._common").attr("NotRotationError");
+    PyErr_SetString(type.ptr(), message.c_str());
+    throw nb::python_error();
+}
+
+// A new C-contiguous float64 array over `data`, which it owns from here on. Built with the GIL
+// held: the capsule is a Python object.
+template <class Shape>
+nb::ndarray<nb::numpy, double, Shape, nb::c_contig> owned_array(std::unique_ptr<double[]> data,
+                                                                std::initializer_list<std::size_t> shape) {
+    double* raw = data.release();
+    nb::capsule owner(raw, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+    return nb::ndarray<nb::numpy, double, Shape, nb::c_contig>(raw, shape, owner);
 }
 
 // Why `mat` is not a rigid transform, or nothing if it is one: the bottom row is exactly

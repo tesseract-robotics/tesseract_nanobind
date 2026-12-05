@@ -144,6 +144,7 @@ nav:
   - User guide:
     - Environment and scene graph: user-guide/environment.md
     - Kinematics: user-guide/kinematics.md
+    - Batched API: user-guide/batched.md
     - Collision checking: user-guide/collision.md
     - Motion planning: user-guide/planning.md
     - Task composer: user-guide/task-composer.md

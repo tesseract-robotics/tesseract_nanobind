@@ -182,6 +182,54 @@ class JointGroup:
 
     def checkJoints(self, vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> bool: ...
 
+    def calcFwdKin_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_ids: Sequence[tesseract_robotics.common.LinkId | str]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C')]:
+        """
+        Forward kinematics at each row of joint_angles: the poses of link_ids, stacked.
+
+        Entry [m, k] is bitwise calcFwdKin(joint_angles[m])[link_ids[k]].matrix. Releases the GIL
+        while computing.
+
+        Args:
+            joint_angles: (M, N) float64, one configuration per row in group joint order.
+            link_ids: The L links to report (LinkId or str).
+
+        Returns:
+            (M, L, 4, 4) float64 poses in the group's base frame (translation in m).
+
+        Raises:
+            ValueError: N is not the group's joint count.
+            KeyError: a link is not in the group.
+        """
+
+    @overload
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+
+    @overload
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+
+    @overload
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+
+    @overload
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]:
+        """
+        Jacobian at each row of joint_angles, stacked.
+
+        Row m is bitwise calcJacobian(joint_angles[m], ...) with the same trailing arguments, for
+        each of its four forms: (link_id), (link_id, link_point), (base_link_id, link_id) and
+        (base_link_id, link_id, link_point). Releases the GIL while computing.
+
+        Args:
+            joint_angles: (M, N) float64, one configuration per row in group joint order.
+
+        Returns:
+            (M, 6, N) float64 jacobians, linear rows 0-2 over angular rows 3-5.
+
+        Raises:
+            ValueError: N is not the group's joint count.
+            KeyError: a link is not in the group.
+        """
+
 class KinematicGroup(JointGroup):
     def __init__(self, name: str, joint_ids: Sequence[tesseract_robotics.common.JointId | str], inv_kin: InverseKinematics, scene_graph: tesseract_robotics.scene_graph.SceneGraph, scene_state: tesseract_robotics.state_solver.SceneState) -> None: ...
 
@@ -199,6 +247,38 @@ class KinematicGroup(JointGroup):
     def getAllPossibleTipLinkIds(self) -> list[tesseract_robotics.common.LinkId]: ...
 
     def getInverseKinematics(self) -> InverseKinematics: ...
+
+    @overload
+    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]: ...
+
+    @overload
+    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]]) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Inverse kinematics of each pose of a stack, all solutions in one array.
+
+        Pose i's solutions are rows offsets[i]:offsets[i + 1] of solutions, in the order and with
+        the values calcInvKin(KinGroupIKInput(Isometry3d(tip_link_poses[i]), working_frame,
+        tip_link_id), seed) returns them; a pose with none has offsets[i] == offsets[i + 1].
+        np.split(solutions, offsets[1:-1]) gives the per-pose list. Releases the GIL while solving.
+
+        Args:
+            tip_link_poses: (M, 4, 4) float64 target poses of tip_link_id in working_frame
+                (translation in m). A C-contiguous float64 array is read in place; any other layout
+                or dtype is converted first.
+            working_frame: The frame the poses are given in (LinkId or str).
+            tip_link_id: The link the poses place (LinkId or str).
+            seed: (N,) seed for every pose, or (M, N) one seed per pose.
+
+        Returns:
+            (solutions, offsets): the (S, N) solutions in group joint order and the (M + 1,) int64
+            offsets, offsets[0] == 0 and offsets[M] == S.
+
+        Raises:
+            NotRotationError: tip_link_poses[i] is not a rigid transform, as Isometry3d(matrix)
+                refuses it; the message names i. Nothing is solved.
+            ValueError: a seed's length is not the group's joint count, or (M, N) seeds have a row
+                count other than M.
+        """
 
 class KinematicsPluginFactory:
     @overload

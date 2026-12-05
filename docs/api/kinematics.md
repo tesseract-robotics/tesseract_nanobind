@@ -94,6 +94,25 @@ J = group.calcJacobian(q, "link_2", "tool0", p)
 An unknown link name raises `KeyError`. `calcJacobianWithPoint` is removed:
 pass the point to `calcJacobian(q, link, p)`.
 
+### Batched FK, Jacobian and IK
+
+One call for M configurations or poses, with the GIL released; row `m` is bitwise the
+single-sample call. Timings, threads and worked examples are on the
+[Batched API](../user-guide/batched.md) page.
+
+```python
+qs = np.zeros((4, 6))                                    # (M, N), group joint order, rad
+T = group.calcFwdKin_each(qs, ["tool0"])                 # (M, L, 4, 4)
+Js = group.calcJacobian_each(qs, "link_2", "tool0")      # (M, 6, N); all four calcJacobian forms
+sols, offsets = manip.calcInvKin_each(T[:, 0], "base_link", "tool0", np.zeros(6))
+assert sols.shape == (offsets[-1], 6)                    # pose i: sols[offsets[i]:offsets[i + 1]]
+```
+
+| Call | Raises |
+|---|---|
+| `calcFwdKin_each`, `calcJacobian_each` | `ValueError`: the joint count is not the group's; `KeyError`: a link is not in the group |
+| `calcInvKin_each` | `NotRotationError`: a pose is not a rigid transform (the message names its row); `ValueError`: a seed's length is not the joint count, or an `(M, N)` seed has a row count other than M |
+
 ## Forward Kinematics
 
 Compute link transforms from joint values.

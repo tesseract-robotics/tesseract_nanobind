@@ -294,9 +294,7 @@ assert w == ellipsoids.m.volume
 
 # Along a path: one call for the (M, 6, n) stack, with the GIL released
 waypoints = np.linspace(joints, joints + 0.2, 5)
-volumes = calcManipulabilityVolume_each(
-    np.stack([manip.calcJacobian(q, "tool0") for q in waypoints])
-)
+volumes = calcManipulabilityVolume_each(manip.calcJacobian_each(waypoints, "tool0"))
 ```
 
 `isNearSingularity` answers "is one direction of motion nearly lost?"; the manipulability
@@ -350,6 +348,11 @@ full_chain = robot.env.getKinematicGroup("manipulator_with_positioner")
 
 ## Performance tips
 
+!!! tip "Batch many configurations"
+    For many configurations or poses, pass them as one array: `calcFwdKin_each`,
+    `calcJacobian_each` and `calcInvKin_each` are 3–6× faster than a Python loop, release the
+    GIL and scale across threads. See [Batched API](batched.md).
+
 !!! tip "Cache kinematic groups"
     Creating a kinematic group walks the SRDF. Cache the group if you're
     looping over many configurations:
@@ -367,7 +370,8 @@ full_chain = robot.env.getKinematicGroup("manipulator_with_positioner")
 !!! note "IK runs without the GIL"
     `calcInvKin` (on `KinematicGroup` and `InverseKinematics`) releases the GIL,
     so IK on worker threads runs in parallel. `calcFwdKin` and
-    `getKinematicGroup` hold it. See
+    `getKinematicGroup` hold it; the batched `calcFwdKin_each`, `calcJacobian_each` and
+    `calcInvKin_each` release it. See
     [Threading and the GIL](../developer/threading.md).
 
 ## Next steps
