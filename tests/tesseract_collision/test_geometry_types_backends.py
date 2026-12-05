@@ -84,7 +84,11 @@ SWEEP_HALF = 0.5
 # [m] Upstream's EXPECT_NEAR bound on a primitive's distance (collision_box_sphere_unit.hpp:166).
 DISTANCE_TOL_M = 0.001
 # [m] Upstream's bound on a 16-sample sphere field's distance
-# (tesseract/collision/test/collision_signed_distance_field_unit.cpp:116).
+# (tesseract/collision/test/collision_signed_distance_field_unit.cpp:116). It bounds the field's
+# trilinear interpolation (samples 0.133 m apart), not the solver, which iterates to a 1e-4 m step.
+# Bullet and FCL answer a field pair through tesseract's implicit SDF solver
+# (tesseract_convex_sdf_algorithm.cpp:127, fcl_utils.cpp processImplicitSDFPair), and so does Coal
+# (#496), so one bound holds for all three.
 SDF_DISTANCE_TOL_M = 0.02
 
 # [m] The 0.25 m sphere mesh: its vertices on the z axis lie on the sphere, so the distance from a
@@ -296,10 +300,12 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         BULLET_DISCRETE_BVH: O.CONTACT,
         BULLET_DISCRETE_SIMPLE: O.CONTACT,
         FCL_DISCRETE_BVH: O.CONTACT,
-        COAL_DISCRETE_BVH: O.IGNORED,
+        # Coal hands a pair with a field to tesseract's implicit SDF solver, as FCL does, and
+        # refuses to sweep one (#496, tesseract_collision_coal#47).
+        COAL_DISCRETE_BVH: O.CONTACT,
         BULLET_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
         BULLET_CAST_SIMPLE: Cast(O.ADD_RAISES, O.ADD_RAISES),
-        COAL_CAST_BVH: Cast(O.IGNORED, O.IGNORED),
+        COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
     },
     OctreeSubType.BOX: _EVERYWHERE,
     OctreeSubType.SPHERE_INSIDE: _BULLET_ONLY,

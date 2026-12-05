@@ -592,7 +592,7 @@ link that stays put while another one sweeps past it.
 | PolygonMesh | crashes | crashes | ignored | ignored | crashes / crashes | crashes / crashes | ignored / ignored |
 | CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | CompoundMesh of Mesh | yes | yes | no depth | yes | ignored / yes | ignored / yes | sweep raises / yes |
-| SignedDistanceField | yes | yes | yes | ignored | add raises / add raises | add raises / add raises | ignored / ignored |
+| SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | activate raises / yes |
 | Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Octree, SPHERE_INSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
 | Octree, SPHERE_OUTSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
@@ -605,13 +605,15 @@ link that stays put while another one sweeps past it.
 | zero margin only | Right at zero margin. With a margin above zero, `contactTest` crashes the process while a shape penetrates the plane or lies within about half the margin of it. |
 | ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL and Coal log `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
 | add raises | `addCollisionObject` raises `RuntimeError` (Bullet's cast managers take convex shapes only). |
-| activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane. |
+| activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane or a signed distance field. A field already on an active link raises at `addCollisionObject` instead. |
 | sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Coal sweeps convex shapes, compounds of convex shapes and box octrees only. |
 | check raises | `contactTest` raises `RuntimeError` ("Unsupported geometric shape") when a shape sweeps past the plane. |
 | crashes | The process dies with a segmentation fault. Bullet has no plane shape and no `PolygonMesh` shape: `addCollisionObject` of a link whose one shape is either crashes. |
 
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
-use. The table comes from `tests/tesseract_collision/test_geometry_types_backends.py`, which
+use. Coal refuses two field cases the table does not show: a field with a non-uniform scale
+(`addCollisionObject` raises `ValueError`), and a field paired with a plane, mesh or octree
+(`contactTest` raises `RuntimeError`). The table comes from `tests/tesseract_collision/test_geometry_types_backends.py`, which
 checks every cell that does not crash against an analytic distance and keeps this table equal to
 its own; `test_geometry_types_crashes.py` runs each crash in a child process and fails once the
 crash is fixed, so the table changes with it.
@@ -719,18 +721,18 @@ octree:
   ESDFs, TSDF integration) *is* a distance field. Feeding it in directly avoids
   meshing it first and then throwing the distance information away.
 
-!!! warning "Requires a discrete-only environment"
-    An SDF is concave, so continuous (cast) managers reject it — and an
+!!! warning "Requires a config without Bullet's cast managers"
+    An SDF is concave, so Bullet's cast managers reject it — and an
     `Environment` populates *every* manager its contact-manager plugin config
-    declares. Against the stock config, which declares a cast manager, merely
-    adding an SDF link fails with `RuntimeError: I can only collision check
-    convex shapes and compound shapes made of convex shapes`.
+    declares. Against the stock config, which declares them, merely adding an
+    SDF link fails with `RuntimeError: I can only collision check convex shapes
+    and compound shapes made of convex shapes`.
 
     The fix is configuration, not code: point the SRDF at a
-    `contact_manager_plugins.yaml` with no `continuous_plugins` block (step 2
-    below). Such an environment then behaves normally for SDFs —
-    `create_obstacle()`, contact tests, margins — at the cost of having no
-    continuous/cast collision checking at all.
+    `contact_manager_plugins.yaml` with no `continuous_plugins` block, or with
+    `CoalCastBVHManager` as the only one (step 2 below). Without a cast manager
+    there is no continuous checking; with Coal's, a static field is checked
+    against swept convex shapes, and a field on a moving link is refused.
 
 The snippets below are loaded directly from
 [`sdf_collision_example.py`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/sdf_collision_example.py),
@@ -765,7 +767,7 @@ from tesseract_robotics.geometry import readSignedDistanceFieldVDB
 field = readSignedDistanceFieldVDB(Path("scan.vdb").read_bytes())
 ```
 
-**2. Configure the environment with discrete plugins only.**
+**2. Configure the environment without Bullet's cast managers.**
 
 Write a `contact_manager_plugins.yaml` that omits the `continuous_plugins`
 block. `hasContinuousContactManagerPlugins()` is then false, the `Environment`
@@ -773,6 +775,32 @@ never builds a cast manager, and concave geometry stops being rejected:
 
 ```yaml title="contact_manager_plugins.yaml"
 --8<-- "src/tesseract_robotics/examples/sdf_collision_example.py:contact_manager_yaml"
+```
+
+To keep continuous checking, declare `CoalCastBVHManager` as the only cast
+manager instead. It checks the static field against swept convex links, and
+refuses a field on a link that moves:
+
+```yaml title="contact_manager_plugins.yaml"
+contact_manager_plugins:
+  search_libraries:
+    - tesseract_collision_bullet_factories
+    - tesseract_collision_fcl_factories
+    - tesseract_collision_coal_coal_factories
+  discrete_plugins:
+    default: BulletDiscreteBVHManager
+    plugins:
+      BulletDiscreteBVHManager:
+        class: BulletDiscreteBVHManagerFactory
+      FCLDiscreteBVHManager:
+        class: FCLDiscreteBVHManagerFactory
+      CoalDiscreteBVHManager:
+        class: CoalDiscreteBVHManagerFactory
+  continuous_plugins:
+    default: CoalCastBVHManager
+    plugins:
+      CoalCastBVHManager:
+        class: CoalCastBVHManagerFactory
 ```
 
 Point the SRDF at it, exactly as the stock scenes do:
