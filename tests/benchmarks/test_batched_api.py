@@ -23,6 +23,7 @@ from tesseract_robotics import get_tesseract_support_path
 from tesseract_robotics.common import Isometry3d
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.kinematics import (
+    JointGroup,
     KinGroupIKInput,
     calcManipulabilityVolume,
     calcManipulabilityVolume_each,
@@ -62,8 +63,9 @@ MIN_RATIO = {
     "link_transforms": 1.5,
     "compose": 50.0,
 }
-# Threads for the threaded ratio, and the least speedup over one thread it must give for the
-# calls that scale (FK and IK); a jacobian does not scale, see the user guide.
+# Threads for the threaded ratio, and the least speedup over one thread it must give: FK and IK
+# on one group, jacobians on one group per thread. Jacobians on one shared group serialize on
+# its jacobian-solver lock (see the user guide), so they get no bound.
 THREADS = 4
 MIN_THREAD_SPEEDUP = 1.8
 # Timing repeats for the ratio tests: the minimum of these is taken, as scheduler noise only
@@ -177,6 +179,26 @@ def test_batched_threads(benchmark, group, qs, name, threads):
         benchmark(_threaded, call, rows, pool, threads)
 
 
+def _groups_per_thread(env, group, threads):
+    """`threads` independent JointGroups: Environment.getJointGroup returns one cached object."""
+    return [
+        JointGroup(group.getName(), group.getJointIds(), env.getSceneGraph(), env.getState())
+        for _ in range(threads)
+    ]
+
+
+@pytest.mark.parametrize("threads", [1, 2, 4, 8])
+def test_jacobian_threads_group_per_thread(benchmark, env, group, qs, threads):
+    """Jacobians with one JointGroup per thread: no shared jacobian-solver lock."""
+    benchmark.group = f"jacobian threads, group per thread (100x{ROWS} rows)"
+    rows = np.repeat(qs, 100, axis=0)
+    benchmark.extra_info["rows"] = len(rows)
+    groups = _groups_per_thread(env, group, threads)
+    chunks = np.array_split(rows, threads)
+    with ThreadPoolExecutor(threads) as pool:
+        benchmark(lambda: list(pool.map(lambda g, c: g.calcJacobian_each(c, TIP), groups, chunks)))
+
+
 # ---------- The documented claims, as ratios ----------
 
 
@@ -204,3 +226,15 @@ def test_ratio_threads_scale(group, qs, name):
             lambda: _threaded(call, rows, pool, THREADS)
         )
     assert speedup >= MIN_THREAD_SPEEDUP, f"{name}: {THREADS} threads gave only {speedup:.2f}x"
+
+
+def test_ratio_jacobian_threads_scale_with_group_per_thread(env, group, qs):
+    rows = np.repeat(qs, 20, axis=0)
+    groups = _groups_per_thread(env, group, THREADS)
+    chunks = np.array_split(rows, THREADS)
+    with ThreadPoolExecutor(THREADS) as pool:
+        threaded = lambda: list(pool.map(lambda g, c: g.calcJacobian_each(c, TIP), groups, chunks))  # noqa: E731
+        speedup = _best_s(lambda: group.calcJacobian_each(rows, TIP)) / _best_s(threaded)
+    assert speedup >= MIN_THREAD_SPEEDUP, (
+        f"jacobian, group per thread: {THREADS} threads gave only {speedup:.2f}x"
+    )
