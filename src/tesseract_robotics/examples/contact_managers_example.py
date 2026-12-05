@@ -1,7 +1,7 @@
 """
 Contact Managers Example
 
-Port of upstream `box_box_example.cpp` on every discrete backend, then the
+Port of upstream `box_box_example.cpp` on every discrete manager, then the
 contact-manager plugin factory, collision margins, the allowed collision
 matrix, a Python contact validator, `ContactResultMap`, a continuous (cast)
 manager and the environment's contact managers.
@@ -16,10 +16,11 @@ C++ Reference:
 
 **Overview**
 1. `ContactManagersPluginFactory(Path, locator)` from `contact_manager_plugins.yaml`;
-   list the discrete and continuous plugins.
-2. Run `box_box_example` on BulletDiscreteBVH, BulletDiscreteSimple and
-   FCLDiscreteBVH: a unit box inside the 2 m convex hull, then 0.1 m outside it
-   at margin 0.1 (no contact) and margin 0.25 (distance 0.1).
+   list the discrete (Bullet BVH and simple, FCL BVH, Coal BVH) and continuous
+   (Bullet cast BVH and simple, Coal cast BVH) plugins.
+2. Run `box_box_example` on every discrete manager: a unit box inside the 2 m
+   convex hull, then 0.1 m outside it at margin 0.1 (no contact on Bullet and
+   FCL, see the margin boundary below) and margin 0.25 (distance 0.1).
 3. Margin arithmetic: the pair-margin cases of upstream's box-box unit test,
    built with the pair-data constructors, plus `incrementMargins`,
    `scaleMargins` and `apply`; each outcome is checked by a contact test.
@@ -41,15 +42,18 @@ C++ Reference:
     `makeConvexMesh`, the same call upstream makes on the loaded mesh.
 
 **Margin boundary at x = 1.6**:
-    Both backends keep a contact whose distance is at most the margin
+    Bullet and FCL keep a contact whose distance is at most the margin
     (`bullet_utils.cpp:1072`, `fcl_utils.cpp:307`). The gap is
-    `(1.6 - 0.5) - 1.0 = 0.10000000000000009` in doubles, one ulp above 0.1, so
-    margin 0.1 reports nothing, as upstream's unit test expects
-    (`collision_box_box_unit.hpp:201`).
+    `(1.6 - 0.5) - 1.0 = 0.10000000000000009` in doubles, one ulp above 0.1;
+    Bullet and FCL report exactly that, so margin 0.1 reports nothing, as
+    upstream's unit test expects (`collision_box_box_unit.hpp:201`). Coal reported the gap
+    about 5e-11 m below 0.1 (0.09999999995 m, measured on macOS arm64), so there
+    margin 0.1 reported the pair; which side of 0.1 Coal lands on is a measured
+    value on one platform, not a guarantee.
 
 **What the backends agree on**:
     They agree on the colliding pair set. Penetration depth is backend-defined:
-    FCL reports the analytic 1.3 m, Bullet 1.266 m on this hull (upstream's own
+    FCL and Coal report the analytic 1.3 m, Bullet 1.266 m on this hull (upstream's own
     unit test avoids `box_2m.ply` for Bullet, `collision_box_box_unit.hpp:58`).
     Bullet's simple manager also reports `link_ids` in the other order, so pairs
     are compared as `ContactResultMap` keys: `LinkIdPair` is unordered, and

@@ -12,7 +12,14 @@ import yaml
 from tesseract_robotics import get_tesseract_support_path
 from tesseract_robotics.collision import ContinuousContactManager, DiscreteContactManager
 
-from .contact_manager_backends import CONTINUOUS_MANAGERS, DISCRETE_MANAGERS
+from .contact_manager_backends import (
+    BULLET_CAST_BVH,
+    BULLET_DISCRETE_BVH,
+    CONTINUOUS_MANAGERS,
+    DISCRETE_MANAGERS,
+    FACTORY_LIBRARIES,
+    factory_class,
+)
 
 TESTS = Path(__file__).parent
 # A manager's plugin name, or its constant in contact_manager_backends.
@@ -25,6 +32,9 @@ NAMES_A_BACKEND = re.compile(
 BACKEND_SPECIFIC = {
     "contact_manager_backends.py": "the matrix itself",
     "examples/test_examples.py": "the plugins the examples read from the shipped config",
+    "scripts/test_support_contact_manager_config.py": (
+        "the config the support wheel's build adds Coal's managers to (#481)"
+    ),
     "tesseract_collision/test_bullet_pool_config.py": "Bullet's pool allocator config (#140)",
     "tesseract_collision/test_contact_manager_config.py": "the shipped config's defaults",
     "tesseract_collision/test_contact_managers_plugin_factory.py": (
@@ -40,12 +50,22 @@ BACKEND_SPECIFIC = {
 }
 
 
-def test_matrix_names_every_plugin_of_the_shipped_config():
-    """A manager the shipped config gains joins the matrix, or no shared test runs on it."""
+def test_shipped_config_names_exactly_the_matrix():
+    """The shipped config and the matrix name the same managers (#481).
+
+    A manager only the config names has no shared test; one only the matrix names cannot be
+    activated on a shipped robot's environment. Bullet's BVH managers stay the defaults.
+    """
     path = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
     shipped = yaml.safe_load(path.read_text())["contact_manager_plugins"]
-    assert set(shipped["discrete_plugins"]["plugins"]) <= set(DISCRETE_MANAGERS)
-    assert set(shipped["continuous_plugins"]["plugins"]) <= set(CONTINUOUS_MANAGERS)
+    assert set(shipped["discrete_plugins"]["plugins"]) == set(DISCRETE_MANAGERS)
+    assert set(shipped["continuous_plugins"]["plugins"]) == set(CONTINUOUS_MANAGERS)
+    assert set(shipped["search_libraries"]) == set(FACTORY_LIBRARIES)
+    assert shipped["discrete_plugins"]["default"] == BULLET_DISCRETE_BVH
+    assert shipped["continuous_plugins"]["default"] == BULLET_CAST_BVH
+    for section in ("discrete_plugins", "continuous_plugins"):
+        for name, plugin in shipped[section]["plugins"].items():
+            assert plugin == {"class": factory_class(name)}
 
 
 def test_every_manager_is_created_as_its_base_class(contact_manager, manager_name):

@@ -80,8 +80,8 @@ have:
 ```
 
 The same SRDF's `contact_managers_plugin_info` is read from
-`contact_manager_plugins.yaml`: the Bullet and FCL factory libraries, three
-discrete managers and two continuous ones, and it equals the environment's
+`contact_manager_plugins.yaml`: the Bullet, FCL and Coal factory libraries, four
+discrete managers and three continuous ones, and it equals the environment's
 `getContactManagersPluginInfo()`.
 
 ### Applying commands
@@ -268,7 +268,7 @@ and `clear` do what they say.
 ### Contact managers
 
 The example builds `contact_manager_plugins.yaml` as a Bullet part, with the
-defaults, and an FCL part without one, and merges them. The result equals the
+defaults, and an FCL and a Coal part without them, and merges them. The result equals the
 information the IIWA SRDF loads from the shipped file. (Wheels strip
 `search_paths` from the shipped support YAMLs, so the example compares the
 other fields.)
