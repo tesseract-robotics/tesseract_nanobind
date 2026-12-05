@@ -1,6 +1,3 @@
-import gc
-from pathlib import Path
-
 import numpy as np
 import numpy.testing as nptest
 
@@ -13,11 +10,6 @@ from tesseract_robotics import (
 from tesseract_robotics import (
     geometry as tesseract_geometry,
 )
-from tesseract_robotics import (
-    get_tesseract_support_path,
-)
-
-from ..tesseract_support_resource_locator import TesseractSupportResourceLocator
 
 
 def addCollisionObjects(checker):
@@ -137,36 +129,6 @@ def run_test(checker):
     # Further C++ code not relevant to testing Python wrappers
 
 
-def get_plugin_factory():
-    support_dir = str(get_tesseract_support_path())
-    collision_config = Path(support_dir) / "urdf" / "contact_manager_plugins.yaml"
-    locator = TesseractSupportResourceLocator()
-    return tesseract_collision.ContactManagersPluginFactory(collision_config, locator), locator
-
-
-def test_bullet_discrete_simple():
-    factory, locator = get_plugin_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteSimpleManager")
-    run_test(checker)
-    # Explicit cleanup to prevent segfault from gc order issues
-    del checker
-    del factory
-    del locator
-    gc.collect()
-
-
-def test_bullet_discrete_bvh():
-    factory, locator = get_plugin_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    run_test(checker)
-    # Explicit cleanup to prevent segfault from gc order issues
-    del checker
-    del factory
-    del locator
-    gc.collect()
-
-
-def __test_fcl_discrete_bvh():
-    factory, locator = get_plugin_factory()
-    checker = factory.createDiscreteContactManager("FCLDiscreteBVHManager")
-    run_test(checker)
+def test_box_cone(discrete_manager):
+    """Upstream's collision_box_cone_unit, once per discrete manager."""
+    run_test(discrete_manager)

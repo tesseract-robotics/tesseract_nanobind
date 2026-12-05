@@ -11,17 +11,14 @@ import sys
 
 import pytest
 
+from .contact_manager_backends import BACKENDS_YAML, CONTINUOUS_MANAGERS, DISCRETE_MANAGERS
+
 _SHAPES = """
-import os
-from pathlib import Path
 from tesseract_robotics.collision import ContactManagersPluginFactory
-from tesseract_robotics import get_tesseract_resource_path, get_tesseract_support_path
-from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.common import GeneralResourceLocator, Isometry3d
 from tesseract_robotics.geometry import Box
-cfg = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
-factory = ContactManagersPluginFactory(cfg, GeneralResourceLocator(paths=[get_tesseract_resource_path()]))
-manager = factory.create{kind}ContactManager("{plugin}")
+factory = ContactManagersPluginFactory({config!r}, GeneralResourceLocator())
+manager = factory.create{kind}ContactManager({plugin!r})
 call = lambda: manager.addCollisionObject(
     "obj", 0, [Box(1, 1, 1), None], [Isometry3d.Identity(), Isometry3d.Identity()]
 )
@@ -47,14 +44,15 @@ CASES = {
         "call = lambda: CompoundMesh([None, None])  # upstream needs more than one mesh\n",
         "meshes[0]",
     ),
-    "DiscreteContactManager.addCollisionObject": (
-        _SHAPES.format(kind="Discrete", plugin="BulletDiscreteBVHManager"),
-        "shapes[1]",
-    ),
-    "ContinuousContactManager.addCollisionObject": (
-        _SHAPES.format(kind="Continuous", plugin="BulletCastBVHManager"),
-        "shapes[1]",
-    ),
+    # The guard is the binding's, ahead of the backend; each backend would dereference the null.
+    **{
+        f"{kind}ContactManager.addCollisionObject[{plugin}]": (
+            _SHAPES.format(config=BACKENDS_YAML, kind=kind, plugin=plugin),
+            "shapes[1]",
+        )
+        for kind, plugins in (("Discrete", DISCRETE_MANAGERS), ("Continuous", CONTINUOUS_MANAGERS))
+        for plugin in plugins
+    },
     "JointVelConstraint": (_VARS.format(cls="JointVelConstraint"), "position_vars[0]"),
     "JointAccelConstraint": (_VARS.format(cls="JointAccelConstraint"), "position_vars[0]"),
     "JointJerkConstraint": (_VARS.format(cls="JointJerkConstraint"), "position_vars[0]"),

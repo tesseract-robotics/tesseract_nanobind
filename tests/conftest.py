@@ -23,7 +23,12 @@ from tesseract_robotics.planning.toolpaths import zigzag_square
 
 # `example_coverage` fails a full session that leaves an example unexecuted (#445); it is
 # registered here so the xdist controller, which collects nothing, loads it too.
-pytest_plugins = ["pytester", "tests.examples.example_coverage"]
+# `contact_manager_backends` holds the fixtures that run a test once per contact manager (#479).
+pytest_plugins = [
+    "pytester",
+    "tests.examples.example_coverage",
+    "tests.contact_manager_backends",
+]
 
 # Arbitrary nonzero value; any fixed seed works (zero is rejected by OMPL once
 # generation has started). Changing it just selects a different fixed path.

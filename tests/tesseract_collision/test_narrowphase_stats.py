@@ -4,10 +4,10 @@ The unit is one narrowphase call on one primitive against one mesh triangle (`le
 two primitives (`primitive_tests`). Bullet wraps a mesh link as a compound of one triangle shape
 per face and a single shape at an identity origin as that shape alone, so a box link against an
 n-triangle mesh link is dispatched by the compound algorithm once per triangle whose child box
-passes, and counts one leaf test per such triangle.
+passes, and counts one leaf test per such triangle. Coal counts one leaf test per triangle its BVH
+traversal reaches. FCL's manager is not instrumented and counts nothing.
 """
 
-import gc
 import threading
 
 import numpy as np
@@ -22,7 +22,12 @@ from tesseract_robotics import (
     geometry as tesseract_geometry,
 )
 
-from .test_collision_box_cone_unit import get_plugin_factory
+from ..contact_manager_backends import (
+    BULLET_DISCRETE_BVH,
+    BULLET_DISCRETE_SIMPLE,
+    COAL_DISCRETE_BVH,
+    FCL_DISCRETE_BVH,
+)
 
 # [m] Edge of the cube at the origin; its top face is at BOX_SIZE / 2.
 BOX_SIZE = 0.2
@@ -37,6 +42,13 @@ TRIANGLE_FACES = np.array([3, 0, 1, 2], dtype=np.int32)
 # Primitives on the box link, triangles on the mesh link: the expected leaf count is their product.
 BOX_PRIMITIVES = 1
 MESH_TRIANGLES = 1
+# Leaf tests one contact test of the cube against the triangle counts, per discrete manager.
+LEAF_TESTS = {
+    BULLET_DISCRETE_BVH: BOX_PRIMITIVES * MESH_TRIANGLES,
+    BULLET_DISCRETE_SIMPLE: BOX_PRIMITIVES * MESH_TRIANGLES,
+    COAL_DISCRETE_BVH: BOX_PRIMITIVES * MESH_TRIANGLES,
+    FCL_DISCRETE_BVH: 0,
+}
 
 
 def _single_shape(geometry):
@@ -81,21 +93,14 @@ def _assert_zero(stats):
     assert (stats.leaf_tests, stats.primitive_tests, stats.box_tests) == (0, 0, 0)
 
 
-def _bullet_checker():
-    factory, locator = get_plugin_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    _box_against_one_triangle(checker)
-    return factory, locator, checker
-
-
-def test_reset_zeroes_every_counter():
-    factory, locator, checker = _bullet_checker()
-    _contact_test(checker)
-    assert tesseract_collision.narrowphaseStats().leaf_tests > 0
+def test_reset_zeroes_every_counter(discrete_manager, discrete_manager_name):
+    _box_against_one_triangle(discrete_manager)
+    _contact_test(discrete_manager)
+    # The totals are never reset implicitly, so this thread holds at least this query's count.
+    counted = tesseract_collision.narrowphaseStats().leaf_tests
+    assert counted >= LEAF_TESTS[discrete_manager_name]
     tesseract_collision.resetNarrowphaseStats()
     _assert_zero(tesseract_collision.narrowphaseStats())
-    del checker, factory, locator
-    gc.collect()
 
 
 def test_counters_are_read_only():
@@ -108,22 +113,23 @@ def test_counters_are_read_only():
         raise AssertionError(f"NarrowphaseStats.{field} is writable")
 
 
-def test_discrete_bullet_box_against_one_triangle_counts_one_leaf_test():
-    factory, locator, checker = _bullet_checker()
+def test_box_against_one_triangle_counts_the_backends_leaf_tests(
+    discrete_manager, discrete_manager_name
+):
+    _box_against_one_triangle(discrete_manager)
     tesseract_collision.resetNarrowphaseStats()
-    _contact_test(checker)
+    _contact_test(discrete_manager)
     stats = tesseract_collision.narrowphaseStats()
-    assert stats.leaf_tests == BOX_PRIMITIVES * MESH_TRIANGLES
+    assert stats.leaf_tests == LEAF_TESTS[discrete_manager_name]
     assert stats.primitive_tests == 0
-    del checker, factory, locator
-    gc.collect()
 
 
-def test_counters_are_per_thread():
-    factory, locator, checker = _bullet_checker()
+def test_counters_are_per_thread(discrete_manager, discrete_manager_name):
+    checker = discrete_manager
+    _box_against_one_triangle(checker)
     tesseract_collision.resetNarrowphaseStats()
     _contact_test(checker)
-    expected = BOX_PRIMITIVES * MESH_TRIANGLES
+    expected = LEAF_TESTS[discrete_manager_name]
     seen: dict[str, tesseract_collision.NarrowphaseStats] = {}
     failures: list[BaseException] = []
 
@@ -146,5 +152,3 @@ def test_counters_are_per_thread():
     assert seen["after_check"].leaf_tests == expected
     # The worker's reset and check left the main thread's totals as they were.
     assert tesseract_collision.narrowphaseStats().leaf_tests == expected
-    del checker, factory, locator
-    gc.collect()

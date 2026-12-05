@@ -1,6 +1,7 @@
-"""ContactResult.cc_time / cc_type: the continuous-collision fields (gh-158)."""
+"""ContactResult.cc_time / cc_type: the continuous-collision fields (gh-158).
 
-import gc
+The sweeps run once per continuous manager (tests/contact_manager_backends.py).
+"""
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from tesseract_robotics.collision import (
 )
 from tesseract_robotics.common import CollisionMarginData, Isometry3d
 
-from .test_contact_manager_config import _box, _get_discrete_factory
+from .test_contact_manager_config import _box
 
 
 def test_cc_time_default():
@@ -45,42 +46,40 @@ def test_cc_time_rejects_wrong_length(bad):
         cr.cc_time = bad
 
 
-def test_continuous_sweep_populates_cc_time():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
+def _static_and_moving_box(checker):
+    """Two unit boxes: static_box at the origin, moving_box the only active object."""
+    shapes_a, poses_a = _box()
+    shapes_b, poses_b = _box()
+    checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
+    checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
+    checker.setActiveCollisionObjects(["moving_box"])
+    checker.setCollisionMarginData(CollisionMarginData(0.1))
+    checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
 
-        # sweep through the static box and out the other side: contact strictly inside the motion
-        start = np.eye(4)
-        start[0][3] = -5.0
-        end = np.eye(4)
-        end[0][3] = 5.0
-        checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
 
-        result = ContactResultMap()
-        checker.contactTest(result, ContactRequest(ContactTestType.ALL))
-        flat = ContactResultVector()
-        result.flattenMoveResults(flat)
-        assert len(flat) > 0
+def test_continuous_sweep_populates_cc_time(continuous_manager):
+    checker = continuous_manager
+    _static_and_moving_box(checker)
 
-        none = ContinuousCollisionType.CCType_None
-        for cr in flat:
-            cast = [i for i in range(2) if cr.cc_type[i] != none]
-            assert cast, "continuous contact must mark the cast link's cc_type"
-            for i in cast:
-                assert 0.0 <= cr.cc_time[i] <= 1.0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    # sweep through the static box and out the other side: contact strictly inside the motion
+    start = np.eye(4)
+    start[0][3] = -5.0
+    end = np.eye(4)
+    end[0][3] = 5.0
+    checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
+
+    result = ContactResultMap()
+    checker.contactTest(result, ContactRequest(ContactTestType.ALL))
+    flat = ContactResultVector()
+    result.flattenMoveResults(flat)
+    assert len(flat) > 0
+
+    none = ContinuousCollisionType.CCType_None
+    for cr in flat:
+        cast = [i for i in range(2) if cr.cc_type[i] != none]
+        assert cast, "continuous contact must mark the cast link's cc_type"
+        for i in cast:
+            assert 0.0 <= cr.cc_time[i] <= 1.0
 
 
 # --------------------------------------------------------------------------- #
@@ -92,32 +91,18 @@ def _sweep_x(x):
     return Isometry3d(m)
 
 
-def _cast_contact(set_cast):
+def _cast_contact(checker, set_cast):
     """Sweep moving_box through static_box with `set_cast(checker, start, end)`; return the contact."""
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
-        set_cast(checker, _sweep_x(-5.0), _sweep_x(5.0))
+    _static_and_moving_box(checker)
+    set_cast(checker, _sweep_x(-5.0), _sweep_x(5.0))
 
-        result = ContactResultMap()
-        checker.contactTest(result, ContactRequest(ContactTestType.ALL))
-        flat = ContactResultVector()
-        result.flattenMoveResults(flat)
-        assert len(flat) == 1
-        cr = flat[0]
-        return list(cr.cc_time), list(cr.cc_type), list(cr.link_ids)
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    result = ContactResultMap()
+    checker.contactTest(result, ContactRequest(ContactTestType.ALL))
+    flat = ContactResultVector()
+    result.flattenMoveResults(flat)
+    assert len(flat) == 1
+    cr = flat[0]
+    return list(cr.cc_time), list(cr.cc_type), list(cr.link_ids)
 
 
 CAST_SHAPES = {
@@ -138,10 +123,10 @@ CAST_SHAPES = {
 
 
 @pytest.mark.parametrize("shape", CAST_SHAPES)
-def test_native_cast_overload_matches_cast_alias(shape):
+def test_native_cast_overload_matches_cast_alias(make_continuous_manager, shape):
     native, alias = CAST_SHAPES[shape]
-    expected = _cast_contact(alias)
-    assert _cast_contact(native) == expected
+    expected = _cast_contact(make_continuous_manager(), alias)
+    assert _cast_contact(make_continuous_manager(), native) == expected
     assert expected[1] != [ContinuousCollisionType.CCType_None] * 2
 
 
@@ -152,23 +137,10 @@ def _static_names_contacts_at(checker, x):
     return result.count()
 
 
-def test_arity_two_static_names_overload_still_sets_static_pose():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
+def test_arity_two_static_names_overload_still_sets_static_pose(continuous_manager):
+    checker = continuous_manager
+    _static_and_moving_box(checker)
 
-        # unit boxes, margin 0.1: apart at x = 3, overlapping at x = 0.5
-        assert _static_names_contacts_at(checker, 3.0) == 0
-        assert _static_names_contacts_at(checker, 0.5) == 1
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    # unit boxes, margin 0.1: apart at x = 3, overlapping at x = 0.5
+    assert _static_names_contacts_at(checker, 3.0) == 0
+    assert _static_names_contacts_at(checker, 0.5) == 1

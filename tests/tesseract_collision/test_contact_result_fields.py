@@ -4,8 +4,6 @@ nanobind's array caster accepts exactly two items, so a short or long list raise
 instead of being ignored or truncated.
 """
 
-import gc
-
 import numpy as np
 import pytest
 
@@ -19,7 +17,7 @@ from tesseract_robotics.collision import (
 )
 from tesseract_robotics.common import CollisionMarginData, Isometry3d
 
-from .test_contact_manager_config import _box, _get_discrete_factory
+from .test_contact_manager_config import _box
 
 
 def _translation(x, y, z):
@@ -89,36 +87,29 @@ def test_new_pair_field_defaults_match_header():
     assert [_plain(t) for t in cr.cc_transform] == [np.eye(4).tolist(), np.eye(4).tolist()]
 
 
-def test_continuous_contact_cc_transform_is_cast_end_pose():
-    """types.h:113-117: cc_transform holds the cast object's end transform."""
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
+def test_continuous_contact_cc_transform_is_cast_end_pose(continuous_manager):
+    """types.h:113-117: cc_transform holds the cast object's end transform, on every backend."""
+    checker = continuous_manager
+    shapes_a, poses_a = _box()
+    shapes_b, poses_b = _box()
+    checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
+    checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
+    checker.setActiveCollisionObjects(["moving_box"])
+    checker.setCollisionMarginData(CollisionMarginData(0.1))
+    checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
 
-        start = _translation(-5.0, 0.0, 0.0)
-        end = _translation(5.0, 0.0, 0.0)
-        checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
+    start = _translation(-5.0, 0.0, 0.0)
+    end = _translation(5.0, 0.0, 0.0)
+    checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
 
-        result = ContactResultMap()
-        checker.contactTest(result, ContactRequest(ContactTestType.ALL))
-        flat = ContactResultVector()
-        result.flattenMoveResults(flat)
-        assert len(flat) > 0
+    result = ContactResultMap()
+    checker.contactTest(result, ContactRequest(ContactTestType.ALL))
+    flat = ContactResultVector()
+    result.flattenMoveResults(flat)
+    assert len(flat) > 0
 
-        none = ContinuousCollisionType.CCType_None
-        for cr in flat:
-            moving = list(cr.link_ids).index("moving_box")
-            assert cr.cc_type[moving] != none
-            np.testing.assert_array_equal(np.asarray(cr.cc_transform[moving].matrix), end)
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    none = ContinuousCollisionType.CCType_None
+    for cr in flat:
+        moving = list(cr.link_ids).index("moving_box")
+        assert cr.cc_type[moving] != none
+        np.testing.assert_array_equal(np.asarray(cr.cc_transform[moving].matrix), end)

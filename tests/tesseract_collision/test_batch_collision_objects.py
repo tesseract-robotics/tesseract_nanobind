@@ -9,9 +9,10 @@ does `getCollisionObjectsTransform` of an id the manager does not hold.
 
 `setCollisionObjectsTransform(ids, transforms)` with a `(K, 4, 4)` array checks every transform
 as `Isometry3d(matrix)` does before it moves any object.
-"""
 
-import gc
+`make_manager` runs a test on every manager of every backend, `cast_manager` on every continuous
+one (tests/contact_manager_backends.py).
+"""
 
 import numpy as np
 import pytest
@@ -26,36 +27,13 @@ from tesseract_robotics.collision import (
 )
 from tesseract_robotics.common import CollisionMarginData, Isometry3d, LinkId, NotRotationError
 
-from .test_contact_manager_config import _box, _get_discrete_factory
+from .test_contact_manager_config import _box
 
 # m: contact margin, so separated boxes within it still report a distance
 MARGIN = 0.1
 # m: the three boxes' x positions; unit boxes, so 0 and 0.5 overlap and 3 is far from both
 X_POSITIONS = (0.0, 0.5, 3.0)
 NAMES = ("box_a", "box_b", "box_c")
-
-MANAGERS = {
-    "BulletDiscreteBVH": lambda f: f.createDiscreteContactManager("BulletDiscreteBVHManager"),
-    "FCLDiscreteBVH": lambda f: f.createDiscreteContactManager("FCLDiscreteBVHManager"),
-    "BulletCastBVH": lambda f: f.createContinuousContactManager("BulletCastBVHManager"),
-}
-
-
-@pytest.fixture(params=list(MANAGERS), ids=list(MANAGERS))
-def make_manager(request):
-    """A factory of fresh managers of one backend; the plugin factory outlives them."""
-    factory, _locator = _get_discrete_factory()
-    managers = []
-
-    def make():
-        manager = MANAGERS[request.param](factory)
-        managers.append(manager)
-        return manager
-
-    yield make
-    # Each manager keeps its plugin factory alive (gh-72); drop them before the next test.
-    managers.clear()
-    gc.collect()
 
 
 def _pose(x: float) -> Isometry3d:
@@ -181,18 +159,15 @@ CAST_IDS = {"list": list, "set": lambda names: {LinkId(name) for name in names}}
 
 
 @pytest.fixture
-def cast_manager():
-    """A Bullet cast manager holding the three boxes, placed; box_a and box_b can move."""
-    factory, _locator = _get_discrete_factory()
-    manager = factory.createContinuousContactManager("BulletCastBVHManager")
+def cast_manager(continuous_manager):
+    """A cast manager holding the three boxes, placed; box_a and box_b can move."""
+    manager = continuous_manager
     assert manager.addCollisionObjects(_specs())
     manager.setActiveCollisionObjects(list(NAMES[:2]))
     manager.setCollisionMarginData(CollisionMarginData(MARGIN))
     _place(manager, NAMES[:2], X_POSITIONS[:2])
     manager.setCollisionObjectsTransform(NAMES[2], _pose(X_POSITIONS[2]))
-    yield manager
-    del manager
-    gc.collect()
+    return manager
 
 
 def _cast_contact_pairs(manager) -> list[tuple[str, str]]:
@@ -316,7 +291,12 @@ def _contacts_in_place(manager) -> list[tuple[str, str, float]]:
 
 
 def test_stack_transform_equals_list_overload(make_manager):
-    """Same poses and same contacts as the (ids, list[Isometry3d]) overload, both manager kinds."""
+    """Same poses and same contacts as the (ids, list[Isometry3d]) overload, bit for bit.
+
+    Each manager is queried once. Coal warm-starts GJK/EPA per pair from a cache (coal_utils.cpp),
+    so its distance moves by ~4e-11 m from one query of a manager to the next; two managers agree
+    exactly only after the same queries.
+    """
     stack = _rigid_stack()
     from_stack = make_manager()
     assert from_stack.addCollisionObjects(_specs())

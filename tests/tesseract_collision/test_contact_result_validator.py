@@ -1,6 +1,8 @@
 """ContactResultValidator and ContactRequest.is_valid: Python approves or rejects contacts (gh-171).
 
-contactTest releases the GIL; the trampoline takes it again before calling __call__.
+contactTest releases the GIL; the trampoline takes it again before calling __call__. Each backend
+calls the validator from its own narrowphase callback, so every manager-backed test runs once per
+discrete manager (tests/contact_manager_backends.py).
 """
 
 import gc
@@ -8,8 +10,6 @@ import subprocess
 import sys
 import threading
 from typing import override
-
-import pytest
 
 import tesseract_robotics.collision as tc
 from tesseract_robotics.collision import (
@@ -19,7 +19,8 @@ from tesseract_robotics.collision import (
     ContactTestType,
 )
 
-from .test_contact_manager_config import _box, _get_discrete_factory, _two_overlapping_boxes
+from ..contact_manager_backends import BACKENDS_YAML
+from .test_contact_manager_config import _box, _two_overlapping_boxes
 
 # Seconds a contactTest in a worker thread may take before the GIL hand-off counts as hung.
 THREAD_JOIN_TIMEOUT_S = 30.0
@@ -43,45 +44,34 @@ def _validator_class():
     return Recording
 
 
-@pytest.fixture
-def discrete_checker():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    yield checker
-    del checker
-    del factory
-    del locator
-    gc.collect()
-
-
 def _contacts(checker, request):
     result = ContactResultMap()
     checker.contactTest(result, request)
     return result
 
 
-def test_reject_all_leaves_no_contacts(discrete_checker):
-    _two_overlapping_boxes(discrete_checker)
-    assert _contacts(discrete_checker, ContactRequest(ContactTestType.ALL)).count() == 1
+def test_reject_all_leaves_no_contacts(discrete_manager):
+    _two_overlapping_boxes(discrete_manager)
+    assert _contacts(discrete_manager, ContactRequest(ContactTestType.ALL)).count() == 1
 
     validator = _validator_class()(lambda r: False)
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = validator
-    assert _contacts(discrete_checker, request).count() == 0
+    assert _contacts(discrete_manager, request).count() == 0
     assert validator.seen == [("box_a", "box_b")]
 
 
-def test_reject_by_link_names_keeps_allowed_pairs(discrete_checker):
-    _two_overlapping_boxes(discrete_checker)
+def test_reject_by_link_names_keeps_allowed_pairs(discrete_manager):
+    _two_overlapping_boxes(discrete_manager)
     shapes_c, poses_c = _box()
-    discrete_checker.addCollisionObject("box_c", 0, shapes_c, poses_c)
-    discrete_checker.setActiveCollisionObjects(["box_a", "box_b", "box_c"])
-    assert _contacts(discrete_checker, ContactRequest(ContactTestType.ALL)).count() == 3
+    discrete_manager.addCollisionObject("box_c", 0, shapes_c, poses_c)
+    discrete_manager.setActiveCollisionObjects(["box_a", "box_b", "box_c"])
+    assert _contacts(discrete_manager, ContactRequest(ContactTestType.ALL)).count() == 3
 
     validator = _validator_class()(lambda r: "box_c" not in r.link_ids)
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = validator
-    result = _contacts(discrete_checker, request)
+    result = _contacts(discrete_manager, request)
     kept = [key.orderedNameView() for key, v in result.getContainer().items() if len(v)]
     assert kept == [("box_a", "box_b")]
     assert sorted(validator.seen) == [("box_a", "box_b"), ("box_a", "box_c"), ("box_b", "box_c")]
@@ -105,25 +95,25 @@ def test_validator_is_directly_callable():
     assert validator(r) is False
 
 
-def test_validator_survives_caller_reference(discrete_checker):
-    _two_overlapping_boxes(discrete_checker)
+def test_validator_survives_caller_reference(discrete_manager):
+    _two_overlapping_boxes(discrete_manager)
     calls = []
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = _validator_class()(lambda r: calls.append(r) or False)
     gc.collect()
-    assert _contacts(discrete_checker, request).count() == 0
+    assert _contacts(discrete_manager, request).count() == 0
     assert len(calls) == 1
 
 
-def test_contact_test_in_thread_takes_gil_for_validator(discrete_checker):
-    _two_overlapping_boxes(discrete_checker)
+def test_contact_test_in_thread_takes_gil_for_validator(discrete_manager):
+    _two_overlapping_boxes(discrete_manager)
     validator = _validator_class()(lambda r: True)
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = validator
     counts = []
 
     worker = threading.Thread(
-        target=lambda: counts.append(_contacts(discrete_checker, request).count())
+        target=lambda: counts.append(_contacts(discrete_manager, request).count())
     )
     worker.start()
     worker.join(THREAD_JOIN_TIMEOUT_S)
@@ -133,13 +123,8 @@ def test_contact_test_in_thread_takes_gil_for_validator(discrete_checker):
 
 
 _RAISING_VALIDATOR_SCRIPT = """\
-import os
-from pathlib import Path
-
 import numpy as np
 
-from tesseract_robotics import get_tesseract_resource_path, get_tesseract_support_path
-from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.collision import (
     ContactManagersPluginFactory, ContactRequest, ContactResultMap, ContactResultValidator,
     ContactTestType,
@@ -155,9 +140,8 @@ class Raising(ContactResultValidator):
         raise ValueError("validator rejected loudly")
 
 
-cfg = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
-factory = ContactManagersPluginFactory(cfg, GeneralResourceLocator(paths=[get_tesseract_resource_path()]))
-checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
+factory = ContactManagersPluginFactory({config!r}, GeneralResourceLocator())
+checker = factory.createDiscreteContactManager({manager!r})
 for name in ("box_a", "box_b"):
     shapes = GeometriesConst()
     shapes.append(Box(1.0, 1.0, 1.0))
@@ -172,14 +156,15 @@ request.is_valid = Raising()
 try:
     checker.contactTest(ContactResultMap(), request)
 except ValueError as exc:
-    print(f"RAISED: {exc}")
+    print(f"RAISED: {{exc}}")
 """
 
 
-def test_raising_validator_propagates_value_error():
+def test_raising_validator_propagates_value_error(discrete_manager_name):
     """Run in a subprocess: an exception crossing a noexcept backend frame would abort."""
+    script = _RAISING_VALIDATOR_SCRIPT.format(config=BACKENDS_YAML, manager=discrete_manager_name)
     proc = subprocess.run(
-        [sys.executable, "-c", _RAISING_VALIDATOR_SCRIPT],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,
