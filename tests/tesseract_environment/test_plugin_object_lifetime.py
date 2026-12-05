@@ -22,6 +22,8 @@ from tesseract_robotics import kinematics as tesseract_kinematics
 from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.environment import Environment
 
+from ..contact_manager_backends import activate_manager, environment_getter
+
 # Byte-equivalent to the gh-72 forensic reproducer: module globals in this
 # exact order made interpreter teardown destroy env (unmapping the OPW plugin
 # dylib) before kg -> EXC_BAD_ACCESS in ~KinematicGroup. Deterministic SIGSEGV
@@ -92,10 +94,10 @@ def test_joint_group_usable_after_env_release():
     assert "tool0" in state.keys()
 
 
-def test_contact_manager_usable_after_env_release():
-    """Contact managers are plugin-created (bullet/fcl factories) — same hazard."""
+def test_contact_manager_usable_after_env_release(manager_name):
+    """Contact managers are plugin-created (each backend's factories) — same hazard."""
     env = _make_env()
-    manager = env.getDiscreteContactManager()
+    manager = activate_manager(env, manager_name)
     del env
     gc.collect()
     assert len(manager.getActiveCollisionObjects()) > 0
@@ -199,8 +201,7 @@ def test_rop_solver_usable_after_factory_and_env_release():
 
 
 # gh-187: contact managers by name. Same plugin-built objects as the active-manager getters,
-# so the same keep_alive<0, 1> contract. The default plugin names come from the env's own
-# plugin info, so the test does not hard-code the support SRDF's plugin list.
+# so the same keep_alive<0, 1> contract, on every manager of every backend (#481).
 _NAMED_MANAGER_TEARDOWN_SCRIPT = """\
 from pathlib import Path
 from tesseract_robotics.common import GeneralResourceLocator
@@ -212,17 +213,18 @@ urdf = locator.locateResource("package://tesseract/support/urdf/abb_irb2400.urdf
 srdf = locator.locateResource("package://tesseract/support/urdf/abb_irb2400.srdf").getFilePath()
 env = Environment()
 assert env.init(Path(urdf), Path(srdf), locator)
-info = env.getContactManagersPluginInfo()
-dm = env.getDiscreteContactManager(info.discrete_plugin_infos.default_plugin)
-cm = env.getContinuousContactManager(info.continuous_plugin_infos.default_plugin)
-print("OK:", len(dm.getActiveCollisionObjects()) > 0, len(cm.getActiveCollisionObjects()) > 0)
+manager = env.{getter}({manager!r})
+print("OK:", manager.getName(), len(manager.getActiveCollisionObjects()) > 0)
 """
 
 
-def test_interpreter_teardown_survives_named_contact_managers():
-    """gh-72 teardown with env plus by-name contact managers as module globals."""
+def test_interpreter_teardown_survives_named_contact_manager(manager_name):
+    """gh-72 teardown with env plus a by-name contact manager as module globals."""
+    script = _NAMED_MANAGER_TEARDOWN_SCRIPT.format(
+        getter=environment_getter(manager_name), manager=manager_name
+    )
     proc = subprocess.run(
-        [sys.executable, "-c", _NAMED_MANAGER_TEARDOWN_SCRIPT],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,
@@ -230,16 +232,14 @@ def test_interpreter_teardown_survives_named_contact_managers():
     assert proc.returncode == 0, (
         f"interpreter teardown died (rc={proc.returncode}, SIGSEGV is -11/139): {proc.stderr[-500:]}"
     )
-    assert "OK: True True" in proc.stdout
+    assert f"OK: {manager_name} True" in proc.stdout
 
 
-def test_named_contact_managers_usable_after_env_release():
+def test_named_contact_manager_usable_after_env_release(manager_name):
     """keep_alive contract: a by-name manager keeps the Environment (and plugin libs) alive."""
     env = _make_env()
-    info = env.getContactManagersPluginInfo()
-    discrete = env.getDiscreteContactManager(info.discrete_plugin_infos.default_plugin)
-    continuous = env.getContinuousContactManager(info.continuous_plugin_infos.default_plugin)
+    manager = getattr(env, environment_getter(manager_name))(manager_name)
     del env
     gc.collect()
-    assert len(discrete.getActiveCollisionObjects()) > 0
-    assert len(continuous.getActiveCollisionObjects()) > 0
+    assert manager.getName() == manager_name
+    assert len(manager.getActiveCollisionObjects()) > 0
