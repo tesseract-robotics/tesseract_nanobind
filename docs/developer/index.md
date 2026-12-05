@@ -136,6 +136,35 @@ subprocess, the blocks of a page in order. A broken snippet fails CI.
 `tests/docs/test_examples_gallery.py` checks that the examples page lists every example console
 script and shows a card for every published demo recording.
 
+### Contact-manager tests run on every backend
+
+A test that needs a contact manager takes it from a fixture and runs once per manager of every
+backend ([#479](https://github.com/tesseract-robotics/tesseract_nanobind/issues/479)). No backend
+class is bound: Bullet's, FCL's and Coal's managers are all `DiscreteContactManager` or
+`ContinuousContactManager`, so a test of either class claims something about all of them.
+
+| Fixture | The test runs on |
+|---|---|
+| `discrete_manager`, `make_discrete_manager` | `BulletDiscreteBVHManager`, `BulletDiscreteSimpleManager`, `FCLDiscreteBVHManager`, `CoalDiscreteBVHManager` |
+| `continuous_manager`, `make_continuous_manager` | `BulletCastBVHManager`, `BulletCastSimpleManager`, `CoalCastBVHManager`; FCL has none |
+| `contact_manager`, `make_manager` | all seven |
+
+A `make_*` fixture returns a callable, for a test that needs more than one manager.
+`discrete_manager_name`, `continuous_manager_name` and `manager_name` give the name alone, for a
+script that runs in a child interpreter and builds its factory from `BACKENDS_YAML`. All of it is
+in `tests/contact_manager_backends.py`.
+
+Where the backends differ, the test holds one expected value per manager: `SLOT_0_OBJECT` in
+`tests/tesseract_collision/test_contact_result_arrays.py` for the slot order, `LEAF_TESTS` in
+`test_narrowphase_stats.py` for the counters FCL does not have, `REJECTED_CONFIG` in
+`test_contact_managers_plugin_factory.py` for the config each factory refuses. A file that names a
+manager is listed with its reason in `BACKEND_SPECIFIC` (`tests/test_contact_manager_backends.py`).
+That test fails on a file that names one without being listed, and on a manager the shipped
+`contact_manager_plugins.yaml` gains while the matrix lacks it.
+
+Coal warm-starts each pair from a cache, so a distance moves by about 4e-11 m from one query of a
+manager to the next (measured on macOS arm64). Compare two managers only after the same queries.
+
 ### Daily Workflow
 
 ```bash

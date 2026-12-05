@@ -241,14 +241,14 @@ def test_create_mesh_releases_gil(kind):
 TRANSFORM_STACK_SIZE = 1_000
 
 
-@pytest.mark.parametrize("kind", ["Discrete", "Continuous"])
-def test_set_collision_objects_transform_stack_releases_gil(kind):
-    """setCollisionObjectsTransform(ids, (K, 4, 4) array): validated with the GIL, set without."""
-    from .tesseract_collision.test_contact_manager_config import _box, _get_discrete_factory
+def test_set_collision_objects_transform_stack_releases_gil(contact_manager):
+    """setCollisionObjectsTransform(ids, (K, 4, 4) array): validated with the GIL, set without.
 
-    factory, _locator = _get_discrete_factory()
-    create = getattr(factory, f"create{kind}ContactManager")
-    manager = create("BulletDiscreteBVHManager" if kind == "Discrete" else "BulletCastBVHManager")
+    Once per manager of every backend (tests/contact_manager_backends.py).
+    """
+    from .tesseract_collision.test_contact_manager_config import _box
+
+    manager = contact_manager
     names = [f"box_{k}" for k in range(TRANSFORM_STACK_SIZE)]
     for name in names:
         shapes, poses = _box(0.1)

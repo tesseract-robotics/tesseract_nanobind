@@ -20,6 +20,17 @@ from tesseract_robotics.collision import (
 )
 from tesseract_robotics.common import Isometry3d, PluginInfo
 
+from ..contact_manager_backends import (
+    BACKENDS_YAML,
+    BULLET_CAST_BVH,
+    BULLET_CAST_SIMPLE,
+    BULLET_DISCRETE_BVH,
+    BULLET_DISCRETE_SIMPLE,
+    COAL_CAST_BVH,
+    COAL_DISCRETE_BVH,
+    DISCRETE_MANAGERS,
+    factory_class,
+)
 from .test_contact_manager_config import _get_discrete_factory, _two_overlapping_boxes
 
 DISCRETE = "Discrete"
@@ -29,6 +40,7 @@ KINDS = [DISCRETE, CONTINUOUS]
 
 @pytest.fixture
 def factory():
+    """The factory of the shipped config: the plugin API tests read and edit its registry."""
     factory, locator = _get_discrete_factory()
     yield factory
     del factory
@@ -38,6 +50,10 @@ def factory():
 
 def _method(factory, template, kind):
     return getattr(factory, template.format(kind=kind))
+
+
+def _kind(manager_name):
+    return DISCRETE if manager_name in DISCRETE_MANAGERS else CONTINUOUS
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -72,18 +88,18 @@ def test_unknown_plugin_name_raises_key_error(factory, kind, template):
         _method(factory, template, kind)("NoSuchPlugin")
 
 
-def test_create_discrete_from_plugin_info(factory):
-    info = factory.getDiscreteContactManagerPlugins()["BulletDiscreteBVHManager"]
-    checker = factory.createDiscreteContactManager("from_info", info)
+def test_create_discrete_from_plugin_info(contact_manager_factory, discrete_manager_name):
+    info = contact_manager_factory.getDiscreteContactManagerPlugins()[discrete_manager_name]
+    checker = contact_manager_factory.createDiscreteContactManager("from_info", info)
     _two_overlapping_boxes(checker)
     result = ContactResultMap()
     checker.contactTest(result, ContactRequest(ContactTestType.ALL))
     assert result.count() == 1
 
 
-def test_create_continuous_from_plugin_info(factory):
-    info = factory.getContinuousContactManagerPlugins()["BulletCastBVHManager"]
-    checker = factory.createContinuousContactManager("from_info", info)
+def test_create_continuous_from_plugin_info(contact_manager_factory, continuous_manager_name):
+    info = contact_manager_factory.getContinuousContactManagerPlugins()[continuous_manager_name]
+    checker = contact_manager_factory.createContinuousContactManager("from_info", info)
     _two_overlapping_boxes(checker)
     for name in ("box_a", "box_b"):
         checker.setCollisionObjectsTransform(name, Isometry3d())
@@ -103,8 +119,13 @@ def test_clear_search_paths_and_libraries(factory):
 def test_get_config_is_yaml_with_both_plugin_sections(factory):
     config = yaml.safe_load(factory.getConfig())
     section = config["contact_manager_plugins"]
-    assert "BulletDiscreteBVHManager" in section["discrete_plugins"]["plugins"]
-    assert "BulletCastBVHManager" in section["continuous_plugins"]["plugins"]
+    assert set(section["discrete_plugins"]["plugins"]) == set(
+        factory.getDiscreteContactManagerPlugins()
+    )
+    assert set(section["continuous_plugins"]["plugins"]) == set(
+        factory.getContinuousContactManagerPlugins()
+    )
+    assert section["discrete_plugins"]["plugins"] and section["continuous_plugins"]["plugins"]
 
 
 def test_save_config_round_trips(factory, tmp_path):
@@ -127,13 +148,9 @@ def test_save_config_missing_directory_raises(factory, tmp_path):
 
 _MANAGER_OUTLIVES_FACTORY_SCRIPT = """\
 import gc
-import os
-from pathlib import Path
 
 import numpy as np
 
-from tesseract_robotics import get_tesseract_resource_path, get_tesseract_support_path
-from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.collision import (
     ContactManagersPluginFactory, ContactRequest, ContactResultMap, ContactTestType,
 )
@@ -142,8 +159,7 @@ from tesseract_robotics.common import (
 )
 from tesseract_robotics.geometry import Box, GeometriesConst
 
-cfg = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
-factory = ContactManagersPluginFactory(cfg, GeneralResourceLocator(paths=[get_tesseract_resource_path()]))
+factory = ContactManagersPluginFactory({config!r}, GeneralResourceLocator())
 checker = {create}
 del factory
 gc.collect()
@@ -154,6 +170,7 @@ for name in ("box_a", "box_b"):
     poses = []
     poses.append(Isometry3d(np.eye(4)))
     checker.addCollisionObject(name, 0, shapes, poses)
+    checker.setCollisionObjectsTransform(name, Isometry3d(np.eye(4)))
 checker.setActiveCollisionObjects(["box_a", "box_b"])
 checker.setCollisionMarginData(CollisionMarginData(0.1))
 result = ContactResultMap()
@@ -161,26 +178,29 @@ checker.contactTest(result, ContactRequest(ContactTestType.ALL))
 print(f"OK: {{result.count()}}")
 """
 
+# How the script creates its manager: by the name the config registers, or from that plugin's info.
+_CREATE = {
+    "by_name": "factory.create{kind}ContactManager({name!r})",
+    "by_plugin_info": (
+        "factory.create{kind}ContactManager(\n"
+        '    "from_info", factory.get{kind}ContactManagerPlugins()[{name!r}]\n'
+        ")"
+    ),
+}
 
-@pytest.mark.parametrize(
-    "create",
-    [
-        'factory.createDiscreteContactManager("BulletDiscreteBVHManager")',
-        "factory.createDiscreteContactManager(\n"
-        '    "from_info", factory.getDiscreteContactManagerPlugins()["BulletDiscreteBVHManager"]\n'
-        ")",
-    ],
-    ids=["by_name", "by_plugin_info"],
-)
-def test_manager_outlives_factory(create):
+
+@pytest.mark.parametrize("how", _CREATE)
+def test_manager_outlives_factory(manager_name, how):
     """gh-72 rule: `del factory` must not dlclose the plugin the manager runs from.
 
+    Every backend's factory library is its own dlopen, so each manager is checked.
     Before keep_alive<0, 1> was added, the by_name case already passed on macOS
     (2026-10-06, `.scratch/phaseB-a-170-lifetime-red.log`): this process did not crash
     after the factory was dropped. The tie is kept anyway, as the gh-72 rule requires,
     since unmapping on dlclose is platform-dependent.
     """
-    script = _MANAGER_OUTLIVES_FACTORY_SCRIPT.format(create=create)
+    create = _CREATE[how].format(kind=_kind(manager_name), name=manager_name)
+    script = _MANAGER_OUTLIVES_FACTORY_SCRIPT.format(config=BACKENDS_YAML, create=create)
     proc = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, check=False
     )
@@ -188,38 +208,52 @@ def test_manager_outlives_factory(create):
     assert "OK: 1" in proc.stdout
 
 
-# Above the Bullet factories' schema maximum for the pool (4096): the factory exists but rejects
-# its config, so creation raises instead of returning None.
-REJECTED_POOL_CONFIG = "max_persistent_manifold_pool_size: 99999"
-BULLET_CLASS = {
-    DISCRETE: "BulletDiscreteBVHManagerFactory",
-    CONTINUOUS: "BulletCastBVHManagerFactory",
+# A config each backend's factories reject, as (config, the key the error names): the factory
+# exists but refuses its config, so creation raises instead of returning None.
+# Bullet: above the schema maximum for the pool (4096).
+BULLET_REJECTED = ("max_persistent_manifold_pool_size: 99999", "max_persistent_manifold_pool_size")
+# Coal: a value outside the enum of the CLOSEST query option.
+COAL_REJECTED = ("closest_query: no_such_query", "closest_query")
+# FCL's factory has an empty schema and reads no config, so it has nothing to reject.
+REJECTED_CONFIG = {
+    BULLET_DISCRETE_BVH: BULLET_REJECTED,
+    BULLET_DISCRETE_SIMPLE: BULLET_REJECTED,
+    BULLET_CAST_BVH: BULLET_REJECTED,
+    BULLET_CAST_SIMPLE: BULLET_REJECTED,
+    COAL_DISCRETE_BVH: COAL_REJECTED,
+    COAL_CAST_BVH: COAL_REJECTED,
 }
 
 
-def _rejected_info(kind):
+def _rejected_info(manager_name):
     info = PluginInfo()
-    info.class_name = BULLET_CLASS[kind]
-    info.config = REJECTED_POOL_CONFIG
+    info.class_name = factory_class(manager_name)
+    info.config = REJECTED_CONFIG[manager_name][0]
     return info
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_factory_rejecting_its_config_raises_creation_error(factory, kind):
+@pytest.mark.parametrize("rejecting", REJECTED_CONFIG)
+def test_factory_rejecting_its_config_raises_creation_error(contact_manager_factory, rejecting):
     """The message names the manager, the factory class and the rejected key; it is a RuntimeError."""
-    create = _method(factory, "create{kind}ContactManager", kind)
+    create = _method(contact_manager_factory, "create{kind}ContactManager", _kind(rejecting))
+    _config, key = REJECTED_CONFIG[rejecting]
     # Twice: the first call loads the factory, the second takes the cached one.
     for _ in range(2):
         with pytest.raises(ContactManagerCreationError) as raised:
-            create("Rejected", _rejected_info(kind))
+            create("Rejected", _rejected_info(rejecting))
         message = str(raised.value)
-        for needle in ("Rejected", BULLET_CLASS[kind], "max_persistent_manifold_pool_size"):
+        for needle in ("Rejected", factory_class(rejecting), key):
             assert needle in message
     assert issubclass(ContactManagerCreationError, RuntimeError)
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_registered_plugin_rejecting_its_config_raises_creation_error(factory, kind):
-    _method(factory, "add{kind}ContactManagerPlugin", kind)("Rejected", _rejected_info(kind))
-    with pytest.raises(ContactManagerCreationError, match=BULLET_CLASS[kind]):
-        _method(factory, "create{kind}ContactManager", kind)("Rejected")
+@pytest.mark.parametrize("rejecting", REJECTED_CONFIG)
+def test_registered_plugin_rejecting_its_config_raises_creation_error(
+    contact_manager_factory, rejecting
+):
+    kind = _kind(rejecting)
+    _method(contact_manager_factory, "add{kind}ContactManagerPlugin", kind)(
+        "Rejected", _rejected_info(rejecting)
+    )
+    with pytest.raises(ContactManagerCreationError, match=factory_class(rejecting)):
+        _method(contact_manager_factory, "create{kind}ContactManager", kind)("Rejected")

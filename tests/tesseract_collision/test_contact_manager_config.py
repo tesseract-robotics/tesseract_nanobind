@@ -3,9 +3,10 @@
 them (applyContactManagerConfig, set/getContactAllowedValidator, incrementCollisionMargin,
 setCollisionMarginPairData) plus the continuous-manager methods that were previously
 missing (addCollisionObject, cast transforms, etc.).
+
+The manager-backed tests run once per backend (tests/contact_manager_backends.py).
 """
 
-import gc
 import types
 from pathlib import Path
 
@@ -145,117 +146,82 @@ def _num_contacts(checker):
     return result.count()
 
 
-def test_apply_contact_manager_config_acm_suppresses_contact():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        _two_overlapping_boxes(checker)
-        # Without an ACM the two overlapping boxes are in contact
-        assert _num_contacts(checker) > 0
+def test_apply_contact_manager_config_acm_suppresses_contact(discrete_manager):
+    checker = discrete_manager
+    _two_overlapping_boxes(checker)
+    # Without an ACM the two overlapping boxes are in contact
+    assert _num_contacts(checker) > 0
 
-        # Apply a config whose ACM allows box_a <-> box_b collision; ASSIGN replaces
-        # the manager's validator entirely with one generated from the ACM.
-        cfg = ContactManagerConfig()
-        acm = AllowedCollisionMatrix()
-        acm.addAllowedCollision("box_a", "box_b", "unit_test")
-        cfg.acm = acm
-        cfg.acm_override_type = ACMOverrideType.ASSIGN
-        checker.applyContactManagerConfig(cfg)
+    # Apply a config whose ACM allows box_a <-> box_b collision; ASSIGN replaces
+    # the manager's validator entirely with one generated from the ACM.
+    cfg = ContactManagerConfig()
+    acm = AllowedCollisionMatrix()
+    acm.addAllowedCollision("box_a", "box_b", "unit_test")
+    cfg.acm = acm
+    cfg.acm_override_type = ACMOverrideType.ASSIGN
+    checker.applyContactManagerConfig(cfg)
 
-        assert _num_contacts(checker) == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    assert _num_contacts(checker) == 0
 
 
-def test_set_contact_allowed_validator_suppresses_contact():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        _two_overlapping_boxes(checker)
-        assert _num_contacts(checker) > 0
+def test_set_contact_allowed_validator_suppresses_contact(discrete_manager):
+    checker = discrete_manager
+    _two_overlapping_boxes(checker)
+    assert _num_contacts(checker) > 0
 
-        acm = AllowedCollisionMatrix()
-        acm.addAllowedCollision("box_a", "box_b", "unit_test")
-        validator = ACMContactAllowedValidator(acm)
-        checker.setContactAllowedValidator(validator)
+    acm = AllowedCollisionMatrix()
+    acm.addAllowedCollision("box_a", "box_b", "unit_test")
+    validator = ACMContactAllowedValidator(acm)
+    checker.setContactAllowedValidator(validator)
 
-        assert checker.getContactAllowedValidator() is not None
-        assert _num_contacts(checker) == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    assert checker.getContactAllowedValidator() is not None
+    assert _num_contacts(checker) == 0
 
 
-def test_modify_object_enabled_disables_object():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        _two_overlapping_boxes(checker)
-        assert _num_contacts(checker) > 0
+def test_modify_object_enabled_disables_object(discrete_manager):
+    checker = discrete_manager
+    _two_overlapping_boxes(checker)
+    assert _num_contacts(checker) > 0
 
-        cfg = ContactManagerConfig()
-        cfg.modify_object_enabled = {"box_b": False}
-        checker.applyContactManagerConfig(cfg)
+    cfg = ContactManagerConfig()
+    cfg.modify_object_enabled = {"box_b": False}
+    checker.applyContactManagerConfig(cfg)
 
-        assert not checker.isCollisionObjectEnabled("box_b")
-        assert _num_contacts(checker) == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    assert not checker.isCollisionObjectEnabled("box_b")
+    assert _num_contacts(checker) == 0
 
 
-def test_discrete_increment_and_pair_margin():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        checker.addCollisionObject("box_a", 0, shapes_a, poses_a)
-        checker.setCollisionMarginData(CollisionMarginData(0.0))
+def test_discrete_increment_and_pair_margin(discrete_manager):
+    checker = discrete_manager
+    shapes_a, poses_a = _box()
+    checker.addCollisionObject("box_a", 0, shapes_a, poses_a)
+    checker.setCollisionMarginData(CollisionMarginData(0.0))
 
-        checker.incrementCollisionMargin(0.25)
-        assert checker.getCollisionMarginData().getMaxCollisionMargin() == pytest.approx(0.25)
+    checker.incrementCollisionMargin(0.25)
+    assert checker.getCollisionMarginData().getMaxCollisionMargin() == pytest.approx(0.25)
 
-        pair_data = CollisionMarginPairData()
-        # Should not raise; REPLACE is the binding's default override type.
-        checker.setCollisionMarginPairData(pair_data)
-        checker.setCollisionMarginPairData(pair_data, CollisionMarginPairOverrideType.MODIFY)
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    pair_data = CollisionMarginPairData()
+    # Should not raise; REPLACE is the binding's default override type.
+    checker.setCollisionMarginPairData(pair_data)
+    checker.setCollisionMarginPairData(pair_data, CollisionMarginPairOverrideType.MODIFY)
 
 
-def test_discrete_set_transform_vector_overload():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("box_a", 0, shapes_a, poses_a)
-        checker.addCollisionObject("box_b", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["box_a", "box_b"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
+def test_discrete_set_transform_vector_overload(discrete_manager):
+    checker = discrete_manager
+    shapes_a, poses_a = _box()
+    shapes_b, poses_b = _box()
+    checker.addCollisionObject("box_a", 0, shapes_a, poses_a)
+    checker.addCollisionObject("box_b", 0, shapes_b, poses_b)
+    checker.setActiveCollisionObjects(["box_a", "box_b"])
+    checker.setCollisionMarginData(CollisionMarginData(0.1))
 
-        # Move box_b far away using the (names, poses) vector overload
-        far = np.eye(4)
-        far[0][3] = 10.0
-        poses = [Isometry3d(np.eye(4)), Isometry3d(far)]
-        checker.setCollisionObjectsTransform(["box_a", "box_b"], poses)
+    # Move box_b far away using the (names, poses) vector overload
+    far = np.eye(4)
+    far[0][3] = 10.0
+    poses = [Isometry3d(np.eye(4)), Isometry3d(far)]
+    checker.setCollisionObjectsTransform(["box_a", "box_b"], poses)
 
-        assert _num_contacts(checker) == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    assert _num_contacts(checker) == 0
 
 
 # --------------------------------------------------------------------------- #
@@ -273,108 +239,79 @@ def test_set_transform_has_one_single_mapping_overload(manager):
 
 
 @pytest.mark.parametrize("as_mapping", [dict, types.MappingProxyType], ids=["dict", "mappingproxy"])
-@pytest.mark.parametrize(
-    "create",
-    [
-        lambda f: f.createDiscreteContactManager("BulletDiscreteBVHManager"),
-        lambda f: f.createContinuousContactManager("BulletCastBVHManager"),
-    ],
-    ids=["discrete", "continuous"],
-)
-def test_set_transform_mapping_overload_moves_object(create, as_mapping):
-    factory, locator = _get_discrete_factory()
-    checker = create(factory)
-    try:
-        _two_overlapping_boxes(checker)
-        assert _num_contacts(checker) == 1
+def test_set_transform_mapping_overload_moves_object(contact_manager, as_mapping):
+    checker = contact_manager
+    _two_overlapping_boxes(checker)
+    assert _num_contacts(checker) == 1
 
-        far = np.eye(4)
-        far[0][3] = 10.0
-        checker.setCollisionObjectsTransform(as_mapping({"box_b": Isometry3d(far)}))
-        assert _num_contacts(checker) == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    far = np.eye(4)
+    far[0][3] = 10.0
+    checker.setCollisionObjectsTransform(as_mapping({"box_b": Isometry3d(far)}))
+    assert _num_contacts(checker) == 0
 
 
-def test_continuous_manager_add_object_and_cast_transform():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        # addCollisionObject / getCollisionObjectGeometries were previously unbound
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        assert checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        assert checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        assert len(checker.getCollisionObjectGeometries("static_box")) == 1
-        assert len(checker.getCollisionObjectGeometriesTransforms("moving_box")) == 1
+def test_continuous_manager_add_object_and_cast_transform(continuous_manager):
+    checker = continuous_manager
+    # addCollisionObject / getCollisionObjectGeometries were previously unbound
+    shapes_a, poses_a = _box()
+    shapes_b, poses_b = _box()
+    assert checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
+    assert checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
+    assert len(checker.getCollisionObjectGeometries("static_box")) == 1
+    assert len(checker.getCollisionObjectGeometriesTransforms("moving_box")) == 1
 
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        assert checker.getCollisionMarginData().getMaxCollisionMargin() == pytest.approx(0.1)
+    checker.setActiveCollisionObjects(["moving_box"])
+    checker.setCollisionMarginData(CollisionMarginData(0.1))
+    assert checker.getCollisionMarginData().getMaxCollisionMargin() == pytest.approx(0.1)
 
-        # static object stays at origin
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
+    # static object stays at origin
+    checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
 
-        # cast (moving) object sweeps from far away through the static box
-        start = np.eye(4)
-        start[0][3] = -5.0
-        end = np.eye(4)
-        end[0][3] = 0.0  # ends overlapping the static box
-        checker.setCollisionObjectsTransformCast(
-            "moving_box",
-            Isometry3d(start),
-            Isometry3d(end),
-        )
+    # cast (moving) object sweeps from far away through the static box
+    start = np.eye(4)
+    start[0][3] = -5.0
+    end = np.eye(4)
+    end[0][3] = 0.0  # ends overlapping the static box
+    checker.setCollisionObjectsTransformCast(
+        "moving_box",
+        Isometry3d(start),
+        Isometry3d(end),
+    )
 
-        result = ContactResultMap()
-        checker.contactTest(result, ContactRequest(ContactTestType.ALL))
-        assert result.count() > 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    result = ContactResultMap()
+    checker.contactTest(result, ContactRequest(ContactTestType.ALL))
+    assert result.count() > 0
 
 
-def test_continuous_manager_apply_config_acm():
-    factory, locator = _get_discrete_factory()
-    checker = factory.createContinuousContactManager("BulletCastBVHManager")
-    try:
-        shapes_a, poses_a = _box()
-        shapes_b, poses_b = _box()
-        checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
-        checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
-        checker.setActiveCollisionObjects(["moving_box"])
-        checker.setCollisionMarginData(CollisionMarginData(0.1))
-        checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
+def test_continuous_manager_apply_config_acm(continuous_manager):
+    checker = continuous_manager
+    shapes_a, poses_a = _box()
+    shapes_b, poses_b = _box()
+    checker.addCollisionObject("static_box", 0, shapes_a, poses_a)
+    checker.addCollisionObject("moving_box", 0, shapes_b, poses_b)
+    checker.setActiveCollisionObjects(["moving_box"])
+    checker.setCollisionMarginData(CollisionMarginData(0.1))
+    checker.setCollisionObjectsTransform("static_box", Isometry3d(np.eye(4)))
 
-        start = np.eye(4)
-        start[0][3] = -5.0
-        end = np.eye(4)
-        checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
+    start = np.eye(4)
+    start[0][3] = -5.0
+    end = np.eye(4)
+    checker.setCollisionObjectsTransformCast("moving_box", Isometry3d(start), Isometry3d(end))
 
-        result = ContactResultMap()
-        checker.contactTest(result, ContactRequest(ContactTestType.ALL))
-        assert result.count() > 0
+    result = ContactResultMap()
+    checker.contactTest(result, ContactRequest(ContactTestType.ALL))
+    assert result.count() > 0
 
-        cfg = ContactManagerConfig()
-        acm = AllowedCollisionMatrix()
-        acm.addAllowedCollision("static_box", "moving_box", "unit_test")
-        cfg.acm = acm
-        cfg.acm_override_type = ACMOverrideType.ASSIGN
-        checker.applyContactManagerConfig(cfg)
+    cfg = ContactManagerConfig()
+    acm = AllowedCollisionMatrix()
+    acm.addAllowedCollision("static_box", "moving_box", "unit_test")
+    cfg.acm = acm
+    cfg.acm_override_type = ACMOverrideType.ASSIGN
+    checker.applyContactManagerConfig(cfg)
 
-        result2 = ContactResultMap()
-        checker.contactTest(result2, ContactRequest(ContactTestType.ALL))
-        assert result2.count() == 0
-    finally:
-        del checker
-        del factory
-        del locator
-        gc.collect()
+    result2 = ContactResultMap()
+    checker.contactTest(result2, ContactRequest(ContactTestType.ALL))
+    assert result2.count() == 0
 
 
 @pytest.mark.parametrize("form", ["path", "content"])
@@ -403,23 +340,16 @@ def test_no_pre_033_margin_aliases(cls, alias, native):
     assert hasattr(cls, native)
 
 
-def test_contact_manager_config_pair_margin_reaches_manager():
+def test_contact_manager_config_pair_margin_reaches_manager(discrete_manager):
     """gh-177: the docs/api/tesseract_collision.md ContactManagerConfig snippet, on a manager."""
-    factory, locator = _get_discrete_factory()
-    manager = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    try:
-        config = ContactManagerConfig()
-        config.default_margin = 0.025
-        config.pair_margin_data.setCollisionMargin("link_a", "link_b", 0.05)
-        config.pair_margin_override_type = CollisionMarginPairOverrideType.REPLACE
-        manager.applyContactManagerConfig(config)
+    manager = discrete_manager
+    config = ContactManagerConfig()
+    config.default_margin = 0.025
+    config.pair_margin_data.setCollisionMargin("link_a", "link_b", 0.05)
+    config.pair_margin_override_type = CollisionMarginPairOverrideType.REPLACE
+    manager.applyContactManagerConfig(config)
 
-        margins = manager.getCollisionMarginData()
-        assert margins.getDefaultCollisionMargin() == pytest.approx(0.025)
-        pair_data = margins.getCollisionMarginPairData()
-        assert pair_data.getCollisionMargin(("link_a", "link_b")) == pytest.approx(0.05)
-    finally:
-        del manager
-        del factory
-        del locator
-        gc.collect()
+    margins = manager.getCollisionMarginData()
+    assert margins.getDefaultCollisionMargin() == pytest.approx(0.025)
+    pair_data = margins.getCollisionMarginPairData()
+    assert pair_data.getCollisionMargin(("link_a", "link_b")) == pytest.approx(0.05)

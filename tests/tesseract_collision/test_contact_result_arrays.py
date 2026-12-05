@@ -3,6 +3,8 @@
 Row r of every array describes element r of `flattenCopyResults()` (the vector's own element r),
 and every array equals what a per-field Python loop over those elements builds, bit for bit.
 The slot tests pin what the docs state about `[k]` fields and `normal`.
+
+Every test that needs a contact manager runs once per backend (tests/contact_manager_backends.py).
 """
 
 import gc
@@ -22,7 +24,12 @@ from tesseract_robotics.collision import (
 from tesseract_robotics.common import CollisionMarginData, Isometry3d, LinkId
 from tesseract_robotics.geometry import Box, Capsule, Sphere
 
-from .test_contact_manager_config import _get_discrete_factory
+from ..contact_manager_backends import (
+    BULLET_DISCRETE_BVH,
+    BULLET_DISCRETE_SIMPLE,
+    COAL_DISCRETE_BVH,
+    FCL_DISCRETE_BVH,
+)
 
 # [m] Contact threshold of the discrete scene: larger than every gap in it, so each pair reports.
 SCENE_MARGIN_M = 0.3
@@ -42,12 +49,14 @@ SLOT_BOX_X_PENETRATING_M = 0.15
 # them apart with a factor of 50 to spare.
 WITNESS_TOL_M = 1e-3
 
-DISCRETE_MANAGERS = [
-    "BulletDiscreteBVHManager",
-    "BulletDiscreteSimpleManager",
-    "FCLDiscreteBVHManager",
-]
-CAST_MANAGERS = ["BulletCastBVHManager", "BulletCastSimpleManager"]
+# Which of two objects a discrete manager reports in slot 0, as docs/user-guide/collision.md
+# states it ("Which body is which"). Observed, not promised by upstream.
+SLOT_0_OBJECT = {
+    BULLET_DISCRETE_BVH: "added_last",
+    BULLET_DISCRETE_SIMPLE: "added_first",
+    FCL_DISCRETE_BVH: "added_first",
+    COAL_DISCRETE_BVH: "added_last",
+}
 
 FLOAT_FIELDS = {
     "distance": (),
@@ -138,17 +147,8 @@ def _rot_z(angle_rad):
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
-@pytest.fixture
-def factory():
-    plugin_factory, locator = _get_discrete_factory()
-    yield plugin_factory
-    del plugin_factory, locator
-    gc.collect()
-
-
-def _discrete_scene(factory, manager_name):
+def _discrete_scene(manager):
     """Four bodies within the margin of each other; body_a has two shapes, every body a type id."""
-    manager = factory.createDiscreteContactManager(manager_name)
     assert manager.addCollisionObject(
         "body_a", 1, [Box(0.2, 0.2, 0.2), Sphere(0.05)], [_pose(0, 0, 0), _pose(0, 0, 0.2)]
     )
@@ -168,9 +168,8 @@ def _discrete_scene(factory, manager_name):
     return manager
 
 
-def _cast_scene(factory, manager_name):
+def _cast_scene(manager):
     """A static box; one sphere cast through it and two capsules cast through each other."""
-    manager = factory.createContinuousContactManager(manager_name)
     assert manager.addCollisionObject("wall", 5, [Box(0.1, 1.0, 1.0)], [_pose(0, 0, 0)])
     assert manager.addCollisionObject("ball", 6, [Sphere(0.05)], [_pose(0, 0, 0)])
     assert manager.addCollisionObject("rod_a", 7, [Capsule(0.03, 0.3)], [_pose(0, 0, 0)])
@@ -196,9 +195,8 @@ def _contact_test(manager, test_type):
 @pytest.mark.parametrize(
     "test_type", [ContactTestType.CLOSEST, ContactTestType.ALL], ids=["CLOSEST", "ALL"]
 )
-@pytest.mark.parametrize("manager_name", DISCRETE_MANAGERS)
-def test_discrete_map_arrays_equal_field_loop(factory, manager_name, test_type):
-    results = _contact_test(_discrete_scene(factory, manager_name), test_type)
+def test_discrete_map_arrays_equal_field_loop(discrete_manager, test_type):
+    results = _contact_test(_discrete_scene(discrete_manager), test_type)
     flat = results.flattenCopyResults()
     assert len(flat) >= 4  # every body is within the margin of another
     arrays = results.to_arrays()
@@ -206,16 +204,15 @@ def test_discrete_map_arrays_equal_field_loop(factory, manager_name, test_type):
     _assert_bitwise_equal(arrays, flat)
 
 
-def test_all_reports_at_least_closest(factory):
-    manager = _discrete_scene(factory, "BulletDiscreteBVHManager")
+def test_all_reports_at_least_closest(discrete_manager):
+    manager = _discrete_scene(discrete_manager)
     closest = _contact_test(manager, ContactTestType.CLOSEST).to_arrays()
     every = _contact_test(manager, ContactTestType.ALL).to_arrays()
     assert len(every.distance) >= len(closest.distance)
 
 
-@pytest.mark.parametrize("manager_name", CAST_MANAGERS)
-def test_cast_map_arrays_equal_field_loop(factory, manager_name):
-    results = _contact_test(_cast_scene(factory, manager_name), ContactTestType.ALL)
+def test_cast_map_arrays_equal_field_loop(continuous_manager):
+    results = _contact_test(_cast_scene(continuous_manager), ContactTestType.ALL)
     flat = results.flattenCopyResults()
     arrays = results.to_arrays()
     _assert_bitwise_equal(arrays, flat)
@@ -230,9 +227,8 @@ def test_cast_map_arrays_equal_field_loop(factory, manager_name):
     assert np.all((arrays.cc_time[cast] >= 0.0) & (arrays.cc_time[cast] <= 1.0))
 
 
-@pytest.mark.parametrize("manager_name", ["BulletDiscreteBVHManager", "FCLDiscreteBVHManager"])
-def test_vector_arrays_equal_map_arrays(factory, manager_name):
-    results = _contact_test(_discrete_scene(factory, manager_name), ContactTestType.ALL)
+def test_vector_arrays_equal_map_arrays(discrete_manager):
+    results = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL)
     from_map = results.to_arrays()
     from_vector = results.flattenCopyResults().to_arrays()
     _assert_bitwise_equal(from_vector, results.flattenCopyResults())
@@ -241,10 +237,8 @@ def test_vector_arrays_equal_map_arrays(factory, manager_name):
     assert from_vector.links == from_map.links
 
 
-def test_link_index_resolves_to_link_ids(factory):
-    results = _contact_test(
-        _discrete_scene(factory, "BulletDiscreteBVHManager"), ContactTestType.ALL
-    )
+def test_link_index_resolves_to_link_ids(discrete_manager):
+    results = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL)
     flat = results.flattenCopyResults()
     arrays = results.to_arrays()
     for r in range(len(flat)):
@@ -322,10 +316,8 @@ def _cleared_map():
     return m
 
 
-def test_shapes_and_dtypes(factory):
-    arrays = _contact_test(
-        _discrete_scene(factory, "BulletDiscreteBVHManager"), ContactTestType.ALL
-    ).to_arrays()
+def test_shapes_and_dtypes(discrete_manager):
+    arrays = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL).to_arrays()
     n = len(arrays.distance)
     for name, dtype in ARRAY_DTYPES.items():
         a = getattr(arrays, name)
@@ -337,10 +329,8 @@ def test_shapes_and_dtypes(factory):
 # --------------------------------------------------------------------------- #
 # Ownership
 # --------------------------------------------------------------------------- #
-def test_arrays_survive_clear_and_release(factory):
-    results = _contact_test(
-        _discrete_scene(factory, "BulletDiscreteBVHManager"), ContactTestType.ALL
-    )
+def test_arrays_survive_clear_and_release(discrete_manager):
+    results = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL)
     flat = results.flattenCopyResults()
     arrays = results.to_arrays()
     distance = arrays.distance
@@ -352,10 +342,8 @@ def test_arrays_survive_clear_and_release(factory):
     assert distance.tobytes() == arrays.distance.tobytes()
 
 
-def test_arrays_outlive_contact_arrays_object(factory):
-    results = _contact_test(
-        _discrete_scene(factory, "BulletDiscreteBVHManager"), ContactTestType.ALL
-    )
+def test_arrays_outlive_contact_arrays_object(discrete_manager):
+    results = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL)
     expected = results.flattenCopyResults()[0].distance
     normal = results.to_arrays().normal  # the ContactArrays is dropped at once
     distance = results.to_arrays().distance
@@ -364,10 +352,8 @@ def test_arrays_outlive_contact_arrays_object(factory):
     assert normal.shape[1] == 3
 
 
-def test_writing_arrays_leaves_source_unchanged(factory):
-    results = _contact_test(
-        _discrete_scene(factory, "BulletDiscreteBVHManager"), ContactTestType.ALL
-    )
+def test_writing_arrays_leaves_source_unchanged(discrete_manager):
+    results = _contact_test(_discrete_scene(discrete_manager), ContactTestType.ALL)
     before = results.flattenCopyResults()
     arrays = results.to_arrays()
     for name in ARRAY_DTYPES:
@@ -410,9 +396,8 @@ def test_repr_names_rows_and_links():
 # --------------------------------------------------------------------------- #
 # Slot semantics: what the docs state about [k] fields and normal
 # --------------------------------------------------------------------------- #
-def _two_body_result(factory, manager_name, box_x, sphere_first):
+def _two_body_result(manager, box_x, sphere_first):
     """One CLOSEST result between a sphere at the origin and a box centred at (box_x, 0, 0)."""
-    manager = factory.createDiscreteContactManager(manager_name)
     sphere = ("sphere", 21, [Sphere(SLOT_SPHERE_RADIUS_M)], [_pose(0, 0, 0)])
     box = (
         "box",
@@ -438,9 +423,8 @@ def _two_body_result(factory, manager_name, box_x, sphere_first):
 @pytest.mark.parametrize(
     "box_x", [SLOT_BOX_X_SEPARATED_M, SLOT_BOX_X_PENETRATING_M], ids=["apart", "penetrating"]
 )
-@pytest.mark.parametrize("manager_name", DISCRETE_MANAGERS)
-def test_slot_k_fields_belong_to_link_ids_k(factory, manager_name, box_x, sphere_first):
-    a = _two_body_result(factory, manager_name, box_x, sphere_first)
+def test_slot_k_fields_belong_to_link_ids_k(discrete_manager, box_x, sphere_first):
+    a = _two_body_result(discrete_manager, box_x, sphere_first)
     names = [a.links[a.link_index[0, k]].name() for k in range(2)]
     assert sorted(names) == ["box", "sphere"]
     centre = {"sphere": np.zeros(3), "box": np.array([box_x, 0.0, 0.0])}
@@ -468,13 +452,28 @@ def test_slot_k_fields_belong_to_link_ids_k(factory, manager_name, box_x, sphere
 
 
 @pytest.mark.parametrize(
+    "sphere_first", [True, False], ids=["sphere_added_first", "box_added_first"]
+)
+@pytest.mark.parametrize(
+    "box_x", [SLOT_BOX_X_SEPARATED_M, SLOT_BOX_X_PENETRATING_M], ids=["apart", "penetrating"]
+)
+def test_discrete_slot_0_is_the_object_the_docs_name(
+    discrete_manager, discrete_manager_name, box_x, sphere_first
+):
+    """Slot 0 holds the object added first or the one added last, whichever the backend chooses."""
+    a = _two_body_result(discrete_manager, box_x, sphere_first)
+    first, last = ("sphere", "box") if sphere_first else ("box", "sphere")
+    expected = {"added_first": first, "added_last": last}[SLOT_0_OBJECT[discrete_manager_name]]
+    assert a.links[a.link_index[0, 0]].name() == expected
+
+
+@pytest.mark.parametrize(
     "static_first", [True, False], ids=["static_added_first", "cast_added_first"]
 )
 @pytest.mark.parametrize("cast_name", ["a_mover", "z_mover"])
-@pytest.mark.parametrize("manager_name", CAST_MANAGERS)
-def test_bullet_cast_object_is_slot_1(factory, manager_name, cast_name, static_first):
-    """Bullet's cast managers put the cast object of a cast-vs-static pair in slot 1."""
-    manager = factory.createContinuousContactManager(manager_name)
+def test_cast_object_is_slot_1(continuous_manager, cast_name, static_first):
+    """Every cast manager puts the cast object of a cast-vs-static pair in slot 1."""
+    manager = continuous_manager
     static = ("m_static", [Box(0.1, 1.0, 1.0)])
     cast = (cast_name, [Sphere(0.05)])
     for name, shapes in (static, cast) if static_first else (cast, static):
