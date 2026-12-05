@@ -1,5 +1,19 @@
 {
   "figures": {
+    "batched_api": {
+      "inputs": {
+        "docs/assets/figures/data/batched_api.json": "db7a82b8bb7451165d6d116e90158353398066ad064fd7e6a23928b35c852593",
+        "scripts/docs_figures/__main__.py": "67260b4c504c99e51ebdb375f1d0445622c79151e5fa2012b7b30e1a7017ad47",
+        "scripts/docs_figures/batched_api.py": "2db86e10c46cf4e197a24f12abeee10f773ebf838b0ac7133eb9fc6273ecdc0f",
+        "scripts/docs_figures/lock.py": "ba442c15cd008a78aa19843b59c6d709c12d63644fd4387dffad0137b7ffe6e7",
+        "scripts/docs_figures/scene3d.py": "9d3ae8aab0372dd17463b7a8eec259fb9267e216778276a35da5867ac1bd2c48",
+        "scripts/docs_figures/style.py": "877e4b34f88e90dc8a8ffb82e481f6005705708931fd9b39d77bb8af8e6de30c"
+      },
+      "outputs": {
+        "docs/assets/figures/batched_api-dark.svg": "c6d523b21904daf4dbcb2128b338c1ab45b657e5cc2f06ffc35d941c7e6d3f6c",
+        "docs/assets/figures/batched_api.svg": "a73f75a1c04634ab28a724cd207e050ddc5d61466d8e7359cfa8e4822bbbab46"
+      }
+    },
     "collision_distance": {
       "inputs": {
         "scripts/docs_figures/__main__.py": "31e46fd4c08856d0017f6e7f075cbe994576f8cbf9fc46d1a1bc5cf8741249e3",
@@ -222,7 +236,7 @@
     "trimesh": "4.12.2"
   },
   "upstream": {
-    "tesseract-robotics/tesseract": "5dfd5ae224883d676e50ebb17807899001385be5",
+    "tesseract-robotics/tesseract": "a6c8e781e7d5a139604134935b7e47ea7151b6e0",
     "tesseract-robotics/tesseract_planning": "4e27d94b160f757e064dbad2a5277657cd33bbf8",
     "tesseract-robotics/trajopt": "98b85d559e9fc7cb60a4dbfeb6d3baa177c94df5"
   }

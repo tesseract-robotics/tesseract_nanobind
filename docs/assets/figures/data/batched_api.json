@@ -1,0 +1,340 @@
+{
+  "benchmark": "tests/benchmarks/test_batched_api.py",
+  "format": 1,
+  "library": {
+    "tesseract_robotics": "0.36.0.0rc2.dev31",
+    "upstream": {
+      "tesseract-robotics/tesseract": "a6c8e781e7d5a139604134935b7e47ea7151b6e0",
+      "tesseract-robotics/tesseract_planning": "4e27d94b160f757e064dbad2a5277657cd33bbf8",
+      "tesseract-robotics/trajopt": "98b85d559e9fc7cb60a4dbfeb6d3baa177c94df5"
+    }
+  },
+  "rows": [
+    {
+      "group": "fwd_kin threads (100x1000 rows)",
+      "iqr_s": 0.00034087551466654986,
+      "median_s": 0.041090750019066036,
+      "min_s": 0.04050074995029718,
+      "name": "test_batched_threads[fwd_kin-1]",
+      "rounds": 25,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "fwd_kin threads (100x1000 rows)",
+      "iqr_s": 0.00039665620715823025,
+      "median_s": 0.022060041956137866,
+      "min_s": 0.02149562502745539,
+      "name": "test_batched_threads[fwd_kin-2]",
+      "rounds": 45,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "fwd_kin threads (100x1000 rows)",
+      "iqr_s": 0.0004718750133179128,
+      "median_s": 0.012128353992011398,
+      "min_s": 0.011685042001772672,
+      "name": "test_batched_threads[fwd_kin-4]",
+      "rounds": 78,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "fwd_kin threads (100x1000 rows)",
+      "iqr_s": 0.0013556664634961635,
+      "median_s": 0.008746834006160498,
+      "min_s": 0.006798792048357427,
+      "name": "test_batched_threads[fwd_kin-8]",
+      "rounds": 103,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "inv_kin threads (100x1000 rows)",
+      "iqr_s": 0.001178563485154882,
+      "median_s": 0.08431758350343443,
+      "min_s": 0.08323650003876537,
+      "name": "test_batched_threads[inv_kin-1]",
+      "rounds": 12,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "inv_kin threads (100x1000 rows)",
+      "iqr_s": 0.0015101355238584802,
+      "median_s": 0.04775979102123529,
+      "min_s": 0.046952417003922164,
+      "name": "test_batched_threads[inv_kin-2]",
+      "rounds": 21,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "inv_kin threads (100x1000 rows)",
+      "iqr_s": 0.0009724170085974038,
+      "median_s": 0.031153062504017726,
+      "min_s": 0.029746249958407134,
+      "name": "test_batched_threads[inv_kin-4]",
+      "rounds": 34,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "inv_kin threads (100x1000 rows)",
+      "iqr_s": 0.0009442914742976427,
+      "median_s": 0.022329728992190212,
+      "min_s": 0.02020675002131611,
+      "name": "test_batched_threads[inv_kin-8]",
+      "rounds": 48,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads (100x1000 rows)",
+      "iqr_s": 0.0002830824814736843,
+      "median_s": 0.0678760830196552,
+      "min_s": 0.06718254100997001,
+      "name": "test_batched_threads[jacobian-1]",
+      "rounds": 15,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads (100x1000 rows)",
+      "iqr_s": 0.00042283296352252364,
+      "median_s": 0.04340979200787842,
+      "min_s": 0.0427289999788627,
+      "name": "test_batched_threads[jacobian-2]",
+      "rounds": 22,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads (100x1000 rows)",
+      "iqr_s": 0.002706167026190087,
+      "median_s": 0.044136042008176446,
+      "min_s": 0.0396975830080919,
+      "name": "test_batched_threads[jacobian-4]",
+      "rounds": 23,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads (100x1000 rows)",
+      "iqr_s": 0.001092186983441934,
+      "median_s": 0.0826181874726899,
+      "min_s": 0.08142312499694526,
+      "name": "test_batched_threads[jacobian-8]",
+      "rounds": 12,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "compose (1000 rows)",
+      "iqr_s": 4.5797787606716156e-07,
+      "median_s": 1.229200279340148e-05,
+      "min_s": 1.170899486169219e-05,
+      "name": "test_batched_vs_loop[compose-batched]",
+      "rounds": 23599,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "compose (1000 rows)",
+      "iqr_s": 0.00015322925173677504,
+      "median_s": 0.0020898329676128924,
+      "min_s": 0.0019637909717857838,
+      "name": "test_batched_vs_loop[compose-loop]",
+      "rounds": 453,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "fwd_kin (1000 rows)",
+      "iqr_s": 2.190626400988549e-05,
+      "median_s": 0.00043304101563990116,
+      "min_s": 0.0004189159953966737,
+      "name": "test_batched_vs_loop[fwd_kin-batched]",
+      "rounds": 2001,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "fwd_kin (1000 rows)",
+      "iqr_s": 0.0001698334963293746,
+      "median_s": 0.002609791001304984,
+      "min_s": 0.0024312500027008355,
+      "name": "test_batched_vs_loop[fwd_kin-loop]",
+      "rounds": 381,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "inv_kin (1000 rows)",
+      "iqr_s": 0.00010060399654321373,
+      "median_s": 0.0011056454968638718,
+      "min_s": 0.001025750010740012,
+      "name": "test_batched_vs_loop[inv_kin-batched]",
+      "rounds": 688,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "inv_kin (1000 rows)",
+      "iqr_s": 0.0003485415072645992,
+      "median_s": 0.005238333949819207,
+      "min_s": 0.004902167012915015,
+      "name": "test_batched_vs_loop[inv_kin-loop]",
+      "rounds": 175,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "jacobian (1000 rows)",
+      "iqr_s": 4.079176869709045e-05,
+      "median_s": 0.0006854170351289213,
+      "min_s": 0.0006495420238934457,
+      "name": "test_batched_vs_loop[jacobian-batched]",
+      "rounds": 1229,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "jacobian (1000 rows)",
+      "iqr_s": 0.00020539600518532097,
+      "median_s": 0.002104854502249509,
+      "min_s": 0.0019487919635139406,
+      "name": "test_batched_vs_loop[jacobian-loop]",
+      "rounds": 484,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "jacobian_relative (1000 rows)",
+      "iqr_s": 0.0001027089892886579,
+      "median_s": 0.0019114164751954377,
+      "min_s": 0.0018060830188915133,
+      "name": "test_batched_vs_loop[jacobian_relative-batched]",
+      "rounds": 506,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "jacobian_relative (1000 rows)",
+      "iqr_s": 0.00025695801014080644,
+      "median_s": 0.004631437506759539,
+      "min_s": 0.004319500003475696,
+      "name": "test_batched_vs_loop[jacobian_relative-loop]",
+      "rounds": 198,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "link_transforms (1000 rows)",
+      "iqr_s": 5.541602149605751e-05,
+      "median_s": 0.001150374999269843,
+      "min_s": 0.00111008295789361,
+      "name": "test_batched_vs_loop[link_transforms-batched]",
+      "rounds": 798,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "link_transforms (1000 rows)",
+      "iqr_s": 0.00019611524476204067,
+      "median_s": 0.0035420829663053155,
+      "min_s": 0.0033039170084521174,
+      "name": "test_batched_vs_loop[link_transforms-loop]",
+      "rounds": 273,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "manipulability (1000 rows)",
+      "iqr_s": 0.0001445410307496786,
+      "median_s": 0.0037666670395992696,
+      "min_s": 0.00361429201439023,
+      "name": "test_batched_vs_loop[manipulability-batched]",
+      "rounds": 266,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "manipulability (1000 rows)",
+      "iqr_s": 0.000144458026625216,
+      "median_s": 0.004191417014226317,
+      "min_s": 0.004016834020148963,
+      "name": "test_batched_vs_loop[manipulability-loop]",
+      "rounds": 238,
+      "rows": 1000,
+      "run": 0
+    },
+    {
+      "group": "jacobian threads, group per thread (100x1000 rows)",
+      "iqr_s": 0.0003187297552358359,
+      "median_s": 0.06769258301937953,
+      "min_s": 0.06687804200919345,
+      "name": "test_jacobian_threads_group_per_thread[1]",
+      "rounds": 15,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads, group per thread (100x1000 rows)",
+      "iqr_s": 0.0001831040281103924,
+      "median_s": 0.034180916962213814,
+      "min_s": 0.03385545901255682,
+      "name": "test_jacobian_threads_group_per_thread[2]",
+      "rounds": 29,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads, group per thread (100x1000 rows)",
+      "iqr_s": 0.0009152815182460472,
+      "median_s": 0.021401291014626622,
+      "min_s": 0.01984958304092288,
+      "name": "test_jacobian_threads_group_per_thread[4]",
+      "rounds": 47,
+      "rows": 100000,
+      "run": 1
+    },
+    {
+      "group": "jacobian threads, group per thread (100x1000 rows)",
+      "iqr_s": 0.0015193637664197013,
+      "median_s": 0.014015708991792053,
+      "min_s": 0.011616958014201373,
+      "name": "test_jacobian_threads_group_per_thread[8]",
+      "rounds": 65,
+      "rows": 100000,
+      "run": 1
+    }
+  ],
+  "runs": [
+    {
+      "git_commit": "27f7bad6b74dc0a0241e03611cb9b6220fd682a6",
+      "git_dirty": true,
+      "hardware": {
+        "cpu": "Apple M1 Max",
+        "load_average_1_5_15": null,
+        "logical_cpus": 10,
+        "os": "Darwin-24.3.0-arm64",
+        "python": "3.14.10"
+      },
+      "measured_at": "2026-12-05T02:17:22.666708+00:00"
+    },
+    {
+      "git_commit": "a970595f84be07836d2f681a1cb8e744b5ff8499",
+      "git_dirty": true,
+      "hardware": {
+        "cpu": "Apple M1 Max",
+        "load_average_1_5_15": null,
+        "logical_cpus": 10,
+        "os": "Darwin-24.3.0-arm64",
+        "python": "3.14.10"
+      },
+      "measured_at": "2026-12-05T02:31:13.619682+00:00"
+    }
+  ]
+}

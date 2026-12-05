@@ -32,6 +32,7 @@ FIGURES: Final[tuple[str, ...]] = (
     "raster_toolpath",
     "planner_comparison",
     "ik_branches",
+    "batched_api",
 )
 CHECK_DIR: Final[Path] = REPO_ROOT / "build" / "docs-figures-check"
 
