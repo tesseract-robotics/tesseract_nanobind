@@ -12,6 +12,7 @@ suite checks bitwise against the loop.
 | `test_pose_accessors.py` | `Pose` scalar accessors; asserts the ratios the `transforms.py` perf note claims |
 | `test_batched_api.py` | Every batched call (`calcFwdKin_each`, `calcInvKin_each`, `compose_each`, ...) against the Python loop it replaces, and FK / Jacobian / IK split across 1-8 threads; asserts lower bounds on the ratios the user guide's Batched API page quotes. Its results are checked bitwise in the normal suite (`tests/tesseract_kinematics/test_batched_kinematics.py`) |
 | `freespace_problems.py` | The scaling problem. Its correctness tests run in the normal suite (`tests/test_freespace_benchmark_problems.py`) |
+| `test_collision_backend_benchmarks.py` | Contact queries (`FIRST` / `CLOSEST` / `ALL`) on every manager of the backend matrix, and the glass-upright TrajOpt plan per backend (#488); `collision_backend_report.py` writes `docs/developer/collision-backend-benchmarks.md` |
 
 ```bash
 pixi run test-benchmark
