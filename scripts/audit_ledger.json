@@ -45,6 +45,9 @@
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
     },
+    "tesseract/collision/plane_contact.h": {
+      "wont_fix": "Plane contact the C++ backends compute for a `Plane` pair; Python reads it from any contact manager's results."
+    },
     "tesseract/collision/utils.h": {
       "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
     }

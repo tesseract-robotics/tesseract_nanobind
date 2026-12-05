@@ -7,7 +7,7 @@ tesseract `c2c50332` · tesseract_planning `719de13c` · trajopt `98b85d55` · l
 
 | module | covered | gaps | deviations | accepted | quoted types | type fallbacks |
 |---|---|---|---|---|---|---|
-| collision | 285 | 11 | 5 | 17 | 0 | 18 |
+| collision | 285 | 12 | 5 | 17 | 0 | 18 |
 | command_language | 380 | 1 | 1 | 129 | 0 | 48 |
 | common | 262 | 89 | 28 | 56 | 0 | 47 |
 | environment | 236 | 10 | 4 | 55 | 0 | 48 |
@@ -195,6 +195,7 @@ None.
 | `countPrimitiveTest` | function | tesseract/collision/narrowphase_stats.h:55 | — | won't fix: Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`. |
 | `tesseract/collision/common.h` | header | tesseract/collision/common.h:49 | — | won't fix: Helpers for C++ collision backends; a Python subclass cannot be a backend. |
 | `tesseract/collision/per_thread_contact_manager.h` | header | tesseract/collision/per_thread_contact_manager.h:57 | — | won't fix: Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager. |
+| `tesseract/collision/plane_contact.h` | header | tesseract/collision/plane_contact.h:28 | — | won't fix: Plane contact the C++ backends compute for a `Plane` pair; Python reads it from any contact manager's results. |
 | `tesseract/collision/utils.h` | header | tesseract/collision/utils.h:42 | — | won't fix: Helpers for C++ collision backends; a Python subclass cannot be a backend. |
 
 ### Deviations
