@@ -312,9 +312,8 @@ What follows from the last three rows, all measured on macOS arm64:
   centroid and Coal's to its extreme vertex. TrajOpt's continuous collision terms build their
   gradient from these two fields, so the same problem plans to different collision-free paths:
   1.3e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
-  `LVS_CONTINUOUS`. One defect of the Coal plugin sits beside this: a contact at one end of its
-  sweep (`CCType_Time0`, `CCType_Time1`) carries the supporting face's centre as
-  `nearest_points_local`, where Bullet carries the nearest point.
+  `LVS_CONTINUOUS`. A contact at one end of its sweep (`CCType_Time0`, `CCType_Time1`) carries
+  the nearest point as `nearest_points_local` on every cast manager.
 - **Two moving links in one cast.** Either backend can report a contact on a motion that is
   clear at every sampled state; neither hides a real one in these cases. Bullet does when two
   links pass through the same space at different moments: an IRB2400 lowering a stick past its
