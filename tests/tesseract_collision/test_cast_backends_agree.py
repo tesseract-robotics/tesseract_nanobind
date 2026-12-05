@@ -15,11 +15,10 @@ the bottom face's centre for the contact point and Coal the lowest edge, so `cc_
 builds its collision gradient from these two fields, which is why the same problem plans to
 different paths on the two backends.
 
-For a contact pinned to one end of the sweep, Bullet's `nearest_points_local` is the witness, as
-the field's contract asks, and Coal's the supporting face's centre: a defect of the Coal plugin
-(#487). `PINNED_LOCAL_POINT` pins each manager's value as reported, in closed form, and
-`PAIR_PINNED_LOCAL_POINT` does the same for a pair of two moving links, where Bullet reports
-each link's witness too.
+For a contact pinned to one end of the sweep, `nearest_points_local` is the witness on every
+manager, as the field's contract asks: `PINNED_LOCAL_POINT` for one moving link,
+`PAIR_PINNED_LOCAL_POINT` for a pair of two moving links. Coal's plugin reported the supporting
+face's centre there up to its b8b96d21 pin (#487).
 """
 
 import numpy as np
@@ -250,27 +249,13 @@ PINNED_SWEEPS = {
     ),
 }
 
-# `nearest_points_local` of a pinned contact, in the link's start frame, as each manager reports it.
-# The witness is the point of the cube's bottom face straight above the obstacle, OFFSET_M beside
+# `nearest_points_local` of a pinned contact, in the link's start frame: the witness, on every
+# manager. It is the point of the cube's bottom face straight above the obstacle, OFFSET_M beside
 # the face centre; on the approaching sweep it lies on the end pose's face, LIFT_M below the start.
-_RECEDING_WITNESS = (-OFFSET_M, 0.0, -HALF_SIDE_M)
-_APPROACHING_WITNESS = (-OFFSET_M, 0.0, -HALF_SIDE_M - LIFT_M)
+# Up to the b8b96d21 pin of the Coal plugin, Coal reported the face centre here (#487).
 PINNED_LOCAL_POINT = {
-    "receding": {
-        BULLET_CAST_BVH: _RECEDING_WITNESS,
-        BULLET_CAST_SIMPLE: _RECEDING_WITNESS,
-        # A defect of the Coal plugin (#487): its `sweepWitnessInLinkFrame` reports the supporting
-        # face's centre, where the field's contract asks for the nearest point. Once the plugin is
-        # fixed this row is `_RECEDING_WITNESS`, as Bullet's.
-        COAL_CAST_BVH: (0.0, 0.0, -HALF_SIDE_M),
-    },
-    "approaching": {
-        BULLET_CAST_BVH: _APPROACHING_WITNESS,
-        BULLET_CAST_SIMPLE: _APPROACHING_WITNESS,
-        # The same defect (#487), at the end pose's face centre. Once the plugin is fixed this row is
-        # `_APPROACHING_WITNESS`, as Bullet's.
-        COAL_CAST_BVH: (0.0, 0.0, -HALF_SIDE_M - LIFT_M),
-    },
+    "receding": (-OFFSET_M, 0.0, -HALF_SIDE_M),
+    "approaching": (-OFFSET_M, 0.0, -HALF_SIDE_M - LIFT_M),
 }
 
 # Two moving links: the cube lifts straight off the obstacle sphere while the sphere drops DROP_M
@@ -282,7 +267,7 @@ BALL = "ball"
 DROP_M = 0.2
 # [m] Witness points of two swept hulls: Bullet's strays 1.6e-5 m off the closed form on macOS
 # arm64 (the hull-against-hull GJK converges in distance, not in point); six times that. The
-# differences pinned below are 50 mm.
+# face centre Coal reported before its fix is OFFSET_M = 50 mm from the witness.
 PAIR_POINT_TOL_M = 1e-4
 PAIR_PINNED_SWEEPS = {
     "parting": (
@@ -303,29 +288,15 @@ PAIR_PINNED_SWEEPS = {
     ),
 }
 
-# `nearest_points_local` of each link, in its start frame, as each manager reports it. The witnesses
-# are the cube's bottom face straight above the sphere, OFFSET_M beside its centre, and the
-# sphere's top; when closing they lie on the end poses, LIFT_M and DROP_M from the start poses.
-_PARTING_WITNESS = {CUBE: (-OFFSET_M, 0.0, -HALF_SIDE_M), BALL: (0.0, 0.0, OBSTACLE_RADIUS_M)}
-_CLOSING_WITNESS = {
-    CUBE: (-OFFSET_M, 0.0, -HALF_SIDE_M - LIFT_M),
-    BALL: (0.0, 0.0, OBSTACLE_RADIUS_M + DROP_M),
-}
+# `nearest_points_local` of each link, in its own start frame: its witness, on every manager. The
+# witnesses are the cube's bottom face straight above the sphere, OFFSET_M beside its centre, and
+# the sphere's top; when closing they lie on the end poses, LIFT_M and DROP_M from the start poses.
+# Up to the b8b96d21 pin of the Coal plugin, Coal reported the cube's face centre here (#487).
 PAIR_PINNED_LOCAL_POINT = {
-    "parting": {
-        BULLET_CAST_BVH: _PARTING_WITNESS,
-        BULLET_CAST_SIMPLE: _PARTING_WITNESS,
-        # The defect of #487 on Coal's path for two moving links: the cube reports its supporting
-        # face's centre. The sphere's support is its witness, so its value is right already. Once the
-        # plugin is fixed this row is `_PARTING_WITNESS`, as Bullet's.
-        COAL_CAST_BVH: {CUBE: (0.0, 0.0, -HALF_SIDE_M), BALL: _PARTING_WITNESS[BALL]},
-    },
+    "parting": {CUBE: (-OFFSET_M, 0.0, -HALF_SIDE_M), BALL: (0.0, 0.0, OBSTACLE_RADIUS_M)},
     "closing": {
-        BULLET_CAST_BVH: _CLOSING_WITNESS,
-        BULLET_CAST_SIMPLE: _CLOSING_WITNESS,
-        # The same defect (#487), at the end pose's face centre. Once the plugin is fixed this row is
-        # `_CLOSING_WITNESS`, as Bullet's.
-        COAL_CAST_BVH: {CUBE: (0.0, 0.0, -HALF_SIDE_M - LIFT_M), BALL: _CLOSING_WITNESS[BALL]},
+        CUBE: (-OFFSET_M, 0.0, -HALF_SIDE_M - LIFT_M),
+        BALL: (0.0, 0.0, OBSTACLE_RADIUS_M + DROP_M),
     },
 }
 
@@ -350,12 +321,11 @@ def test_sweep_with_a_unique_support(continuous_manager, case):
 
 
 @pytest.mark.parametrize("case", PINNED_SWEEPS)
-def test_contact_pinned_to_one_end(continuous_manager, continuous_manager_name, case):
-    """Distance, type, time and end transform agree; `nearest_points_local` is pinned as reported.
+def test_contact_pinned_to_one_end(continuous_manager, case):
+    """Distance, type, time, end transform and the local point agree on every manager.
 
-    Bullet reports the witness, as the field's contract asks; Coal reports the supporting face's
-    centre, a defect of its plugin (#487). `PINNED_LOCAL_POINT` holds each manager's value, so a fix
-    of the plugin fails this test until Coal's row is set to the witness.
+    The local point is the witness, as the field's contract asks: the link's start pose times it
+    is the world contact point.
     """
     start, end, cc_type, cc_time = PINNED_SWEEPS[case]
     result, slot = _cast(continuous_manager, _cube(), start, end)
@@ -365,26 +335,21 @@ def test_contact_pinned_to_one_end(continuous_manager, continuous_manager_name, 
     assert result.cc_time[slot] == cc_time
     np.testing.assert_allclose(result.cc_transform[slot].matrix, end, atol=TRANSFORM_TOL_M)
     np.testing.assert_allclose(
-        result.nearest_points_local[slot],
-        PINNED_LOCAL_POINT[case][continuous_manager_name],
-        atol=POINT_TOL_M,
+        result.nearest_points_local[slot], PINNED_LOCAL_POINT[case], atol=POINT_TOL_M
     )
 
 
 @pytest.mark.parametrize("case", PAIR_PINNED_SWEEPS)
-def test_pair_contact_pinned_to_one_end(continuous_manager, continuous_manager_name, case):
-    """Two moving links: distance, type, time and end transforms agree; local points as reported.
+def test_pair_contact_pinned_to_one_end(continuous_manager, case):
+    """Two moving links: distance, type, time, end transforms and both local points agree.
 
-    Bullet reports each link's witness through its start pose. Coal reports the cube's supporting
-    face centre, the defect of #487 on its path for two moving links; `PAIR_PINNED_LOCAL_POINT`
-    holds each manager's values, so a fix of the plugin fails this test until Coal's row is set to
-    the witness.
+    Each link reports its own witness through its own start pose, on every manager.
     """
     sweeps, cc_type, cc_time = PAIR_PINNED_SWEEPS[case]
     result, slots = _cast_pair(continuous_manager, sweeps)
 
     assert result.distance == pytest.approx(SWEPT_CUBE_DISTANCE_M, abs=DISTANCE_TOL_M)
-    expected_local = PAIR_PINNED_LOCAL_POINT[case][continuous_manager_name]
+    expected_local = PAIR_PINNED_LOCAL_POINT[case]
     for name, slot in slots.items():
         assert result.cc_type[slot] == cc_type, name
         assert result.cc_time[slot] == cc_time, name

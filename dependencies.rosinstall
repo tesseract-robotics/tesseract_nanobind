@@ -56,7 +56,8 @@
     version: 06e72602e25f267afd4cf5af651f79843a08e370
 - git:
     local-name: tesseract_collision_coal
-    # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts and the
-    # equal-pose cast fix. Branch nanobind-pin/b8b96d21 on the fork.
+    # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts, the
+    # equal-pose cast fix and the witness as the local point of a contact pinned to one end of a
+    # sweep. Branch nanobind-pin/355b4424 on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: b8b96d2124b35a4978abf6b49e2dcdcd10f1a32d
+    version: 355b442457020e37399e7638d2b787f13f168c76
