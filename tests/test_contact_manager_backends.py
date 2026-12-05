@@ -50,10 +50,12 @@ BACKEND_SPECIFIC = {
         "what each manager does with each geometry type (#486)"
     ),
     "tesseract_collision/test_geometry_types_backends_units.py": (
-        "each manager's octree tolerances, contact counts and sub-shape types, and field support"
-        " (#486)"
+        "each manager's octree tolerances, contact counts and sub-shape types (#486)"
     ),
     "tesseract_collision/test_narrowphase_stats.py": "the backends that count narrowphase tests",
+    "tesseract_environment/test_sdf_cast_backends.py": (
+        "Coal's cast manager as the only one that lets an environment hold a field (#496)"
+    ),
     "tesseract_environment/test_tesseract_environment.py": (
         "the shipped config's plugin names and defaults"
     ),

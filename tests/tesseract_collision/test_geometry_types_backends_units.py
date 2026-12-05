@@ -349,15 +349,7 @@ SDF_RADIUS = 0.5
 SDF_HALF_EDGE = 1.0
 SDF_SAMPLES = 16
 SDF_PROBE_RADIUS = 0.1
-# Per discrete manager: whether it reports a field's contacts. Coal has no field shape; it accepts
-# the object, logs that the type is not supported and reports nothing (SUPPORT in
-# test_geometry_types_backends.py).
-SDF_REPORTED = {
-    BULLET_DISCRETE_BVH: True,
-    BULLET_DISCRETE_SIMPLE: True,
-    FCL_DISCRETE_BVH: True,
-    COAL_DISCRETE_BVH: False,
-}
+# Every discrete manager reports a field's contacts: Bullet and FCL, and Coal since #496.
 # (probe x [m], margin [m], expected distance [m] or None for no contact): :94-136 and :138-183.
 SDF_PROBES = (
     (0.45, 0.0, -0.15),
@@ -367,7 +359,7 @@ SDF_PROBES = (
 )
 
 
-def test_signed_distance_field(discrete_manager, discrete_manager_name):
+def test_signed_distance_field(discrete_manager):
     """collision_signed_distance_field_unit.cpp:78-183, runSDFTest and runSDFPositiveDistanceTest."""
     checker = discrete_manager
     field = createDiscreteSignedDistanceField(
@@ -379,12 +371,11 @@ def test_signed_distance_field(discrete_manager, discrete_manager_name):
     _add(checker, "sdf_link", field)
     _add(checker, "sphere_link", Sphere(SDF_PROBE_RADIUS))
     checker.setActiveCollisionObjects(["sdf_link", "sphere_link"])
-    reported = SDF_REPORTED[discrete_manager_name]
     for x, margin, expected in SDF_PROBES:
         checker.setDefaultCollisionMargin(margin)
         checker.setCollisionObjectsTransform({"sdf_link": _pose(), "sphere_link": _pose(x)})
         contacts = _contacts(checker)
-        if expected is None or not reported:
+        if expected is None:
             assert contacts == []
             continue
         (contact,) = contacts

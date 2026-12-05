@@ -15,17 +15,19 @@ in the volume. Two reasons to reach for one:
   integration) *is* a distance field; feeding it in directly avoids meshing it and throwing
   the distance information away.
 
-The one constraint: an SDF is concave, so **continuous (cast) contact managers reject it**.
-An `Environment` populates
+The one constraint: an SDF is concave, so **Bullet's continuous (cast) contact managers reject
+it**. An `Environment` populates
 every manager its contact-manager plugin config declares, so with the stock config — which
-declares a cast manager — merely adding an SDF link throws.
+declares Bullet's cast managers — merely adding an SDF link throws.
 
 The fix is configuration, not code: point the SRDF at a `contact_manager_plugins.yaml` that
 declares only discrete plugins. This example writes exactly that (see
 `DISCRETE_ONLY_CONTACT_MANAGER_PLUGINS`) and then everything behaves normally —
 `create_obstacle`, contact tests, margins. The trade is that such an environment has no
 continuous/cast collision checking at all, so use it for cells where discrete checking is
-enough. Step 5 below demonstrates the rejection you get without it.
+enough. Step 5 below demonstrates the rejection you get without it. To keep continuous checks,
+declare `CoalCastBVHManager` as the only continuous plugin: it checks a static field against
+swept convex shapes (the user guide's collision page shows that config).
 
 **Pipeline**
 1. Sample a concave distance function onto a grid with `createDiscreteSignedDistanceField`.
