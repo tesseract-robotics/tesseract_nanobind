@@ -218,6 +218,7 @@ nav:
       - Threading and the GIL: developer/threading.md
       - TrajOpt-Ifopt constraints: developer/trajopt_ifopt_missing_constraints.md
       - TrajOpt collision memory: developer/trajopt-collision-memory.md
+      - Collision backend benchmarks: developer/collision-backend-benchmarks.md
       - SWIG to nanobind: developer/migration.md
 
 extra:
