@@ -108,13 +108,16 @@ OCTREE_SPHERE_INSIDE_RADIUS = OCTREE_NODE / 2
 OCTREE_SPHERE_OUTSIDE_RADIUS = float(np.sqrt(2 * (OCTREE_NODE / 2) ** 2))
 
 
+# What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Coal names the
+# link whose geometry it has no shape for (#492).
+ADD_REFUSALS = "convex shapes|Link 'geometry': Coal cannot build a collision shape"
+
+
 class Outcome(enum.Enum):
     """What a manager does with a geometry; the value is the docs table's cell."""
 
     # In collision when overlapping, the separation inside the margin, nothing outside it.
     CONTACT = "yes"
-    # As CONTACT, but a separation is reported only up to half the margin.
-    HALF_MARGIN = "half margin"
     # Separations are right; a penetration is missed at zero margin and reported with distance 0
     # at a positive margin.
     NO_DEPTH = "no depth"
@@ -129,8 +132,6 @@ class Outcome(enum.Enum):
     ACTIVATE_RAISES = "activate raises"
     # setCollisionObjectsTransformCast, which sweeps the link, raises naming the link.
     SWEEP_RAISES = "sweep raises"
-    # contactTest raises.
-    CHECK_RAISES = "check raises"
     # The process dies (SIGSEGV); run in a child process (test_geometry_types_crashes.py).
     CRASHES = "crashes"
 
@@ -247,15 +248,8 @@ _EVERYWHERE = {
     BULLET_CAST_SIMPLE: Cast(O.CONTACT, O.CONTACT),
     COAL_CAST_BVH: Cast(O.CONTACT, O.CONTACT),
 }
-_BULLET_ONLY = {
-    BULLET_DISCRETE_BVH: O.CONTACT,
-    BULLET_DISCRETE_SIMPLE: O.CONTACT,
-    FCL_DISCRETE_BVH: O.IGNORED,
-    COAL_DISCRETE_BVH: O.IGNORED,
-    BULLET_CAST_BVH: Cast(O.CONTACT, O.CONTACT),
-    BULLET_CAST_SIMPLE: Cast(O.CONTACT, O.CONTACT),
-    COAL_CAST_BVH: Cast(O.IGNORED, O.IGNORED),
-}
+# Coal builds a sphere octree's leaves as spheres since #492; FCL still ignores them.
+_NOT_FCL = {**_EVERYWHERE, FCL_DISCRETE_BVH: O.IGNORED}
 # One row per geometry type (an octree per sub-shape type), one cell per manager. Measured on
 # macOS arm64; the outcomes, not the last bits of a distance, are what every platform must match.
 SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
@@ -268,10 +262,12 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         BULLET_DISCRETE_BVH: O.CRASHES,
         BULLET_DISCRETE_SIMPLE: O.CRASHES,
         FCL_DISCRETE_BVH: O.ZERO_MARGIN_ONLY,
-        COAL_DISCRETE_BVH: O.HALF_MARGIN,
+        # Coal reports a plane's separation up to the full margin, and checks a static plane
+        # against swept shapes, since #494.
+        COAL_DISCRETE_BVH: O.CONTACT,
         BULLET_CAST_BVH: Cast(O.CRASHES, O.CRASHES),
         BULLET_CAST_SIMPLE: Cast(O.CRASHES, O.CRASHES),
-        COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CHECK_RAISES),
+        COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
     },
     GeometryType.MESH: {
         **_EVERYWHERE,
@@ -283,10 +279,11 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         BULLET_DISCRETE_BVH: O.CRASHES,
         BULLET_DISCRETE_SIMPLE: O.CRASHES,
         FCL_DISCRETE_BVH: O.IGNORED,
-        COAL_DISCRETE_BVH: O.IGNORED,
+        # Coal refuses geometry it has no shape for, naming the link (#492).
+        COAL_DISCRETE_BVH: O.ADD_RAISES,
         BULLET_CAST_BVH: Cast(O.CRASHES, O.CRASHES),
         BULLET_CAST_SIMPLE: Cast(O.CRASHES, O.CRASHES),
-        COAL_CAST_BVH: Cast(O.IGNORED, O.IGNORED),
+        COAL_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
     },
     GeometryType.COMPOUND_MESH: _EVERYWHERE,
     Variant.COMPOUND_OF_MESHES: {
@@ -308,8 +305,8 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
     },
     OctreeSubType.BOX: _EVERYWHERE,
-    OctreeSubType.SPHERE_INSIDE: _BULLET_ONLY,
-    OctreeSubType.SPHERE_OUTSIDE: _BULLET_ONLY,
+    OctreeSubType.SPHERE_INSIDE: _NOT_FCL,
+    OctreeSubType.SPHERE_OUTSIDE: _NOT_FCL,
 }
 
 
@@ -451,18 +448,6 @@ def _check_contact(manager, scene, role):
     assert _apart(manager, scene, role) == []
 
 
-def _check_half_margin(manager, scene, role):
-    overlap = _overlap(manager, scene, role, 0.0)
-    assert len(overlap) == 1 and abs(overlap[0] - OVERLAP_GAP) <= scene.tol, overlap
-    # NEAR_GAP lies between half the margin and the margin: missed. Doubling the margin puts it
-    # inside the half, where the distance is right.
-    assert NEAR_GAP > MARGIN / 2
-    assert _near(manager, scene, role, MARGIN) == []
-    near = _near(manager, scene, role, 2 * MARGIN)
-    assert len(near) == 1 and abs(near[0] - NEAR_GAP) <= scene.tol, near
-    assert _apart(manager, scene, role) == []
-
-
 def _check_no_depth(manager, scene, role):
     assert _overlap(manager, scene, role, 0.0) == [], "a penetration at zero margin is missed"
     overlap = _overlap(manager, scene, role, MARGIN)
@@ -492,7 +477,6 @@ def _check_ignored(manager, scene, role):
 
 _CHECKS = {
     Outcome.CONTACT: _check_contact,
-    Outcome.HALF_MARGIN: _check_half_margin,
     Outcome.NO_DEPTH: _check_no_depth,
     Outcome.ZERO_MARGIN_ONLY: _check_zero_margin_only,
     Outcome.IGNORED: _check_ignored,
@@ -501,7 +485,7 @@ _CHECKS = {
 
 def _run_cell(make_manager, scene, role, outcome):
     if outcome is Outcome.ADD_RAISES:
-        with pytest.raises(RuntimeError, match="convex shapes"):
+        with pytest.raises(RuntimeError, match=ADD_REFUSALS):
             _add(make_manager(), "geometry", scene.make())
         return
     manager = _setup(make_manager, scene)
@@ -513,11 +497,6 @@ def _run_cell(make_manager, scene, role, outcome):
     if outcome is Outcome.SWEEP_RAISES:
         with pytest.raises(RuntimeError, match="Link 'geometry'"):
             _place(manager, scene, role, OVERLAP_GAP)
-        return
-    if outcome is Outcome.CHECK_RAISES:
-        _place(manager, scene, role, OVERLAP_GAP)
-        with pytest.raises(RuntimeError, match="Unsupported geometric shape"):
-            _distances(manager, 0.0)
         return
     _CHECKS[outcome](manager, scene, role)
 

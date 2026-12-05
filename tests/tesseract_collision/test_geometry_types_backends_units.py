@@ -83,22 +83,23 @@ OCTOMAP_MESH_CONTACTS = {
 }
 # C/collision_octomap_octomap_unit.hpp: two box_2m octrees 2.2 m apart. Expected distance per
 # sub-shape pair (C/../../test/collision_octomap_octomap_unit.cpp:16-18): the cubes' faces are
-# 0.2 m apart; Bullet's sphere nodes (radius 0.5 and sqrt(0.5)) overlap by 0.0071 m. None: the
-# manager ignores sphere nodes and reports nothing (test_geometry_types_backends.SUPPORT).
+# 0.2 m apart; the sphere nodes (radius 0.5 and sqrt(0.5)), which Bullet and Coal (#492) build,
+# overlap by 0.0071 m. None: FCL ignores sphere nodes and reports nothing
+# (test_geometry_types_backends.SUPPORT).
 BOX_PAIR = (OctreeSubType.BOX, OctreeSubType.BOX)
 SPHERE_PAIR = (OctreeSubType.SPHERE_OUTSIDE, OctreeSubType.SPHERE_INSIDE)
 BOX_PAIR_DISTANCE_M = 0.2
 SPHERE_PAIR_DISTANCE_M = -0.0071
-_BULLET_PAIRS = {BOX_PAIR: BOX_PAIR_DISTANCE_M, SPHERE_PAIR: SPHERE_PAIR_DISTANCE_M}
+_SPHERE_PAIRS = {BOX_PAIR: BOX_PAIR_DISTANCE_M, SPHERE_PAIR: SPHERE_PAIR_DISTANCE_M}
 _BOX_ONLY_PAIRS = {BOX_PAIR: BOX_PAIR_DISTANCE_M, SPHERE_PAIR: None}
 OCTOMAP_PAIR_DISTANCE_M = {
-    BULLET_DISCRETE_BVH: _BULLET_PAIRS,
-    BULLET_DISCRETE_SIMPLE: _BULLET_PAIRS,
+    BULLET_DISCRETE_BVH: _SPHERE_PAIRS,
+    BULLET_DISCRETE_SIMPLE: _SPHERE_PAIRS,
     FCL_DISCRETE_BVH: _BOX_ONLY_PAIRS,
-    COAL_DISCRETE_BVH: _BOX_ONLY_PAIRS,
-    BULLET_CAST_BVH: _BULLET_PAIRS,
-    BULLET_CAST_SIMPLE: _BULLET_PAIRS,
-    COAL_CAST_BVH: _BOX_ONLY_PAIRS,
+    COAL_DISCRETE_BVH: _SPHERE_PAIRS,
+    BULLET_CAST_BVH: _SPHERE_PAIRS,
+    BULLET_CAST_SIMPLE: _SPHERE_PAIRS,
+    COAL_CAST_BVH: _SPHERE_PAIRS,
 }
 # [m] Where the octrees sit in their links (C/collision_octomap_octomap_unit.hpp:35, 51).
 OCTOMAP_OFFSET_M = 1.1

@@ -586,28 +586,26 @@ link that stays put while another one sweeps past it.
 | Cylinder | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Capsule | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Cone | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| Plane | crashes | crashes | zero margin only | half margin | crashes / crashes | crashes / crashes | activate raises / check raises |
+| Plane | crashes | crashes | zero margin only | yes | crashes / crashes | crashes / crashes | activate raises / yes |
 | Mesh | yes | yes | no depth | yes | yes / yes | yes / yes | sweep raises / yes |
 | ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| PolygonMesh | crashes | crashes | ignored | ignored | crashes / crashes | crashes / crashes | ignored / ignored |
+| PolygonMesh | crashes | crashes | ignored | add raises | crashes / crashes | crashes / crashes | add raises / add raises |
 | CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | CompoundMesh of Mesh | yes | yes | no depth | yes | ignored / yes | ignored / yes | sweep raises / yes |
 | SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | activate raises / yes |
 | Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| Octree, SPHERE_INSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
-| Octree, SPHERE_OUTSIDE | yes | yes | ignored | ignored | yes / yes | yes / yes | ignored / ignored |
+| Octree, SPHERE_INSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
+| Octree, SPHERE_OUTSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
 
 | Cell | What the manager does |
 |---|---|
 | yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
-| half margin | As *yes*, but a separation is reported only up to half the margin. |
 | no depth | Separations are right; a penetration is missed at zero margin and reported with distance 0 at a positive margin. |
 | zero margin only | Right at zero margin. With a margin above zero, `contactTest` crashes the process while a shape penetrates the plane or lies within about half the margin of it. |
-| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL and Coal log `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
-| add raises | `addCollisionObject` raises `RuntimeError` (Bullet's cast managers take convex shapes only). |
+| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL logs `... is not supported ...` when the object is added; Bullet's cast managers log nothing. |
+| add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and Coal refuses geometry it has no shape for, naming the link. |
 | activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane or a signed distance field. A field already on an active link raises at `addCollisionObject` instead. |
-| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Coal sweeps convex shapes, compounds of convex shapes and box octrees only. |
-| check raises | `contactTest` raises `RuntimeError` ("Unsupported geometric shape") when a shape sweeps past the plane. |
+| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Coal sweeps convex shapes, compounds of convex shapes and octrees only. |
 | crashes | The process dies with a segmentation fault. Bullet has no plane shape and no `PolygonMesh` shape: `addCollisionObject` of a link whose one shape is either crashes. |
 
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
