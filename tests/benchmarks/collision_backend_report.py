@@ -8,13 +8,18 @@ runs tests/benchmarks/test_collision_backend_benchmarks.py serially, saves pytes
 JSON to build/collision_backend_benchmarks.json, and replaces the generated block of
 docs/developer/collision-backend-benchmarks.md with the tables. The block is rendered from the
 JSON alone, so the same JSON always gives the same block. `--json PATH` renders an existing run
-without benchmarking again; `--preliminary` marks the run as taken on a loaded machine.
+without benchmarking again; `--compare A B` prints how far two runs' minima and medians differ,
+case by case.
+
+The estimate of each case is the minimum over its rounds: other work on a shared machine can
+only add time to a call, never remove it. The median stands beside it to show the spread.
 """
 
 import argparse
 import importlib.metadata
 import json
 import os
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -29,8 +34,9 @@ BEGIN = "<!-- collision-backend-benchmarks:begin (generated; do not edit) -->"
 END = "<!-- collision-backend-benchmarks:end -->"
 COMMAND = "pixi run python -m tests.benchmarks.collision_backend_report"
 DISTRIBUTION = "tesseract-robotics-nanobind"
-# Seconds to microseconds, for the query tables.
+# Seconds to microseconds, for the query tables, and to milliseconds, for the plan table.
 US_PER_S = 1e6
+MS_PER_S = 1e3
 # Significant digits of a reported time: the spread is rarely tighter than 1 %.
 SIGNIFICANT = 3
 # The order rows appear in; the benchmark file parametrizes the same names.
@@ -71,7 +77,7 @@ def _margins(runs: list[dict]) -> str:
 
 
 def _query_table(runs: list[dict], managers: tuple[str, ...], kind: str) -> list[str]:
-    """Median µs per scene and test type (rows) and manager (columns), Q1–Q3 beside it."""
+    """Minimum µs per scene and test type (rows) and manager (columns), the median beside it."""
     cells = {
         (r["extra_info"]["scene"], r["extra_info"]["test_type"], r["extra_info"]["manager"]): r
         for r in runs
@@ -89,16 +95,13 @@ def _query_table(runs: list[dict], managers: tuple[str, ...], kind: str) -> list
             missing = [m for m, run in zip(managers, row, strict=True) if run is None]
             if missing:
                 raise MissingRunError(f"{scene} {test_type}: no run for {missing}")
-            fastest = min(run["stats"]["median"] for run in row)
+            fastest = min(run["stats"]["min"] for run in row)
             counts = {run["extra_info"]["contacts"] for run in row}
             out = []
             for run in row:
                 stats = run["stats"]
-                text = (
-                    f"{_fmt(stats['median'] * US_PER_S)} "
-                    f"({_fmt(stats['q1'] * US_PER_S)}–{_fmt(stats['q3'] * US_PER_S)})"
-                )
-                if stats["median"] == fastest:
+                text = f"{_fmt(stats['min'] * US_PER_S)} ({_fmt(stats['median'] * US_PER_S)})"
+                if stats["min"] == fastest:
                     text = f"**{text}**"
                 if len(counts) > 1:
                     text += f" [{run['extra_info']['contacts']} contacts]"
@@ -113,25 +116,33 @@ def _plan_table(runs: list[dict]) -> list[str]:
         (r for r in runs if r["extra_info"]["kind"] == "plan"),
         key=lambda r: order[r["extra_info"]["manager"]],
     )
+    fastest = {
+        evaluator: min(
+            r["stats"]["min"] for r in plans if r["extra_info"]["evaluator"] == evaluator
+        )
+        for evaluator in {r["extra_info"]["evaluator"] for r in plans}
+    }
     lines = [
-        "| manager | evaluator | median (s) | Q1–Q3 (s) | rounds |",
+        "| manager | evaluator | minimum (ms) | median (ms) | rounds |",
         "|---|---|---|---|---|",
     ]
     for run in plans:
         stats, info = run["stats"], run["extra_info"]
+        minimum = _fmt(stats["min"] * MS_PER_S)
+        if stats["min"] == fastest[info["evaluator"]]:
+            minimum = f"**{minimum}**"
         lines.append(
-            f"| `{info['manager']}` | `{info['evaluator']}` | {_fmt(stats['median'])} "
-            f"| {_fmt(stats['q1'])}–{_fmt(stats['q3'])} | {stats['rounds']} |"
+            f"| `{info['manager']}` | `{info['evaluator']}` | {minimum} "
+            f"| {_fmt(stats['median'] * MS_PER_S)} | {stats['rounds']} |"
         )
     return lines
 
 
-def render(data: dict, preliminary: bool) -> str:
+def render(data: dict) -> str:
     """The generated block of the docs page, from pytest-benchmark's JSON alone.
 
     Args:
         data: pytest-benchmark's JSON, with the `context` this script adds.
-        preliminary: Mark the run as taken on a machine other work was loading.
 
     Returns:
         The markdown between the begin and end markers, markers included.
@@ -139,13 +150,6 @@ def render(data: dict, preliminary: bool) -> str:
     machine, context = data["machine_info"], data["context"]
     runs = data["benchmarks"]
     lines = [BEGIN, ""]
-    if preliminary:
-        lines += [
-            '!!! warning "Preliminary"',
-            "    Measured while other test suites ran on the same machine. Rerun on a quiet",
-            "    machine before drawing conclusions from small differences.",
-            "",
-        ]
     lines += [
         f"- Date: {data['datetime'][:10]}",
         f"- Platform: {machine['system']} {machine['release']} {machine['machine']}, "
@@ -155,15 +159,16 @@ def render(data: dict, preliminary: bool) -> str:
         f"- Command: `{COMMAND}`",
         f"- Contact margin: {_margins(runs)}",
         "",
-        "Contact queries, median µs per call (Q1–Q3); the fastest manager of each row in bold.",
-        "A query sets the transforms and runs `contactTest`; the transforms-only rows time the",
-        "first part alone.",
+        "Contact queries, minimum µs per call over the rounds (median in brackets); the manager",
+        "with the lowest minimum of each row in bold. A query sets the transforms and runs",
+        "`contactTest`; the transforms-only rows time the first part alone.",
         "",
         *_query_table(runs, DISCRETE_MANAGERS, "discrete"),
         "",
         *_query_table(runs, CONTINUOUS_MANAGERS, "cast"),
         "",
-        "Glass-upright TrajOpt plan, one held `TaskComposer`, one warm-up plan per manager:",
+        "Glass-upright TrajOpt plan, one held `TaskComposer`, one warm-up plan per manager; the",
+        "lowest minimum per evaluator in bold:",
         "",
         *_plan_table(runs),
         "",
@@ -212,15 +217,64 @@ def run_benchmarks(json_path: Path) -> None:
     json_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _case(run: dict) -> tuple[str, ...]:
+    info = run["extra_info"]
+    if info["kind"] == "plan":
+        return ("plan", info["evaluator"], info["manager"])
+    return (info["scene"], info["test_type"], info["manager"])
+
+
+def compare(first: dict, second: dict) -> dict[str, dict[str, float]]:
+    """How far two runs differ, case by case, in their minima and in their medians.
+
+    Args:
+        first: One run's pytest-benchmark JSON.
+        second: Another run's, of the same cases.
+
+    Returns:
+        For `"min"` and `"median"`: the median and the largest |ratio − 1| over the cases, and
+        the case with the largest.
+
+    Raises:
+        MissingRunError: The runs do not hold the same cases.
+    """
+    a = {_case(r): r["stats"] for r in first["benchmarks"]}
+    b = {_case(r): r["stats"] for r in second["benchmarks"]}
+    if a.keys() != b.keys():
+        raise MissingRunError(f"cases in one run only: {sorted(a.keys() ^ b.keys())}")
+    out = {}
+    for statistic in ("min", "median"):
+        deviations = sorted(
+            (abs(b[case][statistic] / a[case][statistic] - 1.0), case) for case in a
+        )
+        worst, worst_case = deviations[-1]
+        out[statistic] = {
+            "median": statistics.median(d for d, _ in deviations),
+            "worst": worst,
+            "worst_case": " ".join(worst_case),
+        }
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", type=Path, help="render this JSON instead of benchmarking")
-    parser.add_argument("--preliminary", action="store_true", help="mark the run preliminary")
+    parser.add_argument(
+        "--compare", type=Path, nargs=2, metavar=("A", "B"), help="compare two runs' JSON"
+    )
     args = parser.parse_args()
+    if args.compare:
+        first, second = (json.loads(p.read_text(encoding="utf-8")) for p in args.compare)
+        for statistic, result in compare(first, second).items():
+            print(
+                f"{statistic}: median |ratio - 1| {result['median']:.1%}, "
+                f"worst {result['worst']:.1%} ({result['worst_case']})"
+            )
+        return
     json_path = args.json or JSON_PATH
     if args.json is None:
         run_benchmarks(json_path)
-    block = render(json.loads(json_path.read_text(encoding="utf-8")), args.preliminary)
+    block = render(json.loads(json_path.read_text(encoding="utf-8")))
     write_page(block)
     print(block)
 
