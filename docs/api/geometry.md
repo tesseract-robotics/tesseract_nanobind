@@ -178,8 +178,9 @@ geometry's local frame. That yields distance and gradient *everywhere* in the vo
 for concave shapes a convex hull cannot represent, which is what trajectory optimization
 consumes. The discrete Bullet, FCL and Coal contact managers support it. Bullet's cast managers
 refuse it (`addCollisionObject` raises), because the field is concave. `CoalCastBVHManager`
-checks a field on a static link against swept shapes, and refuses one on a swept link
-(`setActiveCollisionObjects` raises, naming the link). Coal also refuses a field with a
+checks a field on a static link against swept shapes, collides one on an active link at its one
+pose, and refuses to sweep one (`setCollisionObjectsTransformCast` raises, naming the link). Coal
+also refuses a field with a
 non-uniform scale (`addCollisionObject` raises `ValueError`) and a field paired with a plane, mesh
 or octree (`contactTest` raises `RuntimeError`). The
 [geometry support table](../user-guide/collision.md#collision-geometry) has every type on every

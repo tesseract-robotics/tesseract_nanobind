@@ -238,6 +238,13 @@ A plugin whose factory cannot be found creates nothing: `createDiscreteContactMa
 for example on a plugin config its schema rejects, raises `ContactManagerCreationError` (a
 `RuntimeError`); the message names the manager, the factory class and the original error.
 
+**Active links.** A manager checks a pair only if at least one of its links is active. An empty
+active list, which is what a fresh manager has, makes every link active; once
+`setActiveCollisionObjects` names links, the others are static, and two static links are never
+checked against each other. Every manager keeps this contract (Coal since its `ff666966` pin;
+before, a link added to a fresh Coal manager stayed static). `tests/tesseract_collision/test_active_default.py`
+checks it on each one.
+
 ### Choosing a backend
 
 Activate a manager by name, and every planner, contact check task and `checkTrajectory` caller
@@ -588,13 +595,13 @@ link that stays put while another one sweeps past it.
 | Cylinder | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Capsule | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Cone | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| Plane | yes | yes | yes | yes | sweep raises / yes | sweep raises / yes | activate raises / yes |
+| Plane | yes | yes | yes | yes | sweep raises / yes | sweep raises / yes | sweep raises / yes |
 | Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
 | ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | PolygonMesh | add raises | add raises | ignored | add raises | add raises / add raises | add raises / add raises | add raises / add raises |
 | CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | CompoundMesh of Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
-| SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | activate raises / yes |
+| SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | sweep raises / yes |
 | Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | Octree, SPHERE_INSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
 | Octree, SPHERE_OUTSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
@@ -604,8 +611,7 @@ link that stays put while another one sweeps past it.
 | yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
 | ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL logs `... is not supported ...` when the object is added. |
 | add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and Bullet and Coal refuse geometry they have no shape for, naming the link. |
-| activate raises | `setActiveCollisionObjects` raises `RuntimeError` naming the link: Coal cannot sweep a plane or a signed distance field. A field already on an active link raises at `addCollisionObject` instead. |
-| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Bullet cannot sweep a plane, and Coal sweeps convex shapes, compounds of convex shapes and octrees only. |
+| sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Bullet cannot sweep a plane, and Coal sweeps convex shapes, compounds of convex shapes and octrees only. On Coal such a link can still be active: it collides at its one pose until a sweep is set. |
 
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to
 use. A `Plane(a, b, c, d)` is the infinite two-sided sheet a·x + b·y + c·z = d on every manager: a

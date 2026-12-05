@@ -117,8 +117,6 @@ class Outcome(enum.Enum):
     IGNORED = "ignored"
     # addCollisionObject raises.
     ADD_RAISES = "add raises"
-    # setActiveCollisionObjects raises, naming the link.
-    ACTIVATE_RAISES = "activate raises"
     # setCollisionObjectsTransformCast, which sweeps the link, raises naming the link.
     SWEEP_RAISES = "sweep raises"
 
@@ -246,12 +244,13 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
     GeometryType.CAPSULE: _EVERYWHERE,
     GeometryType.CONE: _EVERYWHERE,
     # A two-sided sheet on every discrete manager (Bullet and FCL since #491, Coal's full margin
-    # since #494); Bullet and Coal check a static plane against swept shapes and refuse to sweep one.
+    # since #494); the cast managers check a static plane against swept shapes, collide an active
+    # one unswept and refuse to sweep one (Coal like Bullet since ff666966).
     GeometryType.PLANE: {
         **_EVERYWHERE,
         BULLET_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
         BULLET_CAST_SIMPLE: Cast(O.SWEEP_RAISES, O.CONTACT),
-        COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
+        COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
     # FCL reports a shape penetrating a mesh since #493.
     GeometryType.MESH: {
@@ -279,12 +278,13 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         BULLET_DISCRETE_BVH: O.CONTACT,
         BULLET_DISCRETE_SIMPLE: O.CONTACT,
         FCL_DISCRETE_BVH: O.CONTACT,
-        # Coal hands a pair with a field to tesseract's implicit SDF solver, as FCL does, and
-        # refuses to sweep one (#496, tesseract_collision_coal#47).
+        # Coal hands a pair with a field to tesseract's implicit SDF solver, as FCL does
+        # (#496, tesseract_collision_coal#47); its cast manager collides a field on an active link
+        # unswept and refuses to sweep one.
         COAL_DISCRETE_BVH: O.CONTACT,
         BULLET_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
         BULLET_CAST_SIMPLE: Cast(O.ADD_RAISES, O.ADD_RAISES),
-        COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
+        COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
     OctreeSubType.BOX: _EVERYWHERE,
     OctreeSubType.SPHERE_INSIDE: _NOT_FCL,
@@ -413,10 +413,6 @@ def _run_cell(make_manager, scene, role, outcome):
             _add(make_manager(), "geometry", scene.make())
         return
     manager = _setup(make_manager, scene)
-    if outcome is Outcome.ACTIVATE_RAISES:
-        with pytest.raises(RuntimeError, match="Link 'geometry'"):
-            _activate(manager, role)
-        return
     _activate(manager, role)
     if outcome is Outcome.SWEEP_RAISES:
         with pytest.raises(RuntimeError, match="Link 'geometry'"):
