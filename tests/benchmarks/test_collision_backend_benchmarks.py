@@ -89,9 +89,10 @@ CONTACT_MARGIN_M = 0.05
 MESH_MARGIN_M = 0.0
 # Untimed queries before each benchmark: the first ones build bounding-volume trees and caches.
 WARMUP_QUERIES = 20
-# Timed plans per manager, after one untimed warm-up plan: a plan takes tens of ms, so 20 cost
-# about a second per manager.
-PLAN_ROUNDS = 20
+# Timed plans per manager, after one untimed warm-up plan. The report takes the minimum, which a
+# loaded machine reaches only if some rounds run undisturbed; a plan takes 10-50 ms, so 50 rounds
+# cost at most 2.5 s per manager.
+PLAN_ROUNDS = 50
 
 # [m] Centre-to-centre spacing of the primitives along x: more than the largest pair of extents
 # (0.28 m half-diagonal of the 0.4 m box, twice) plus the margin, so only stacked pairs touch.

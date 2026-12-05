@@ -328,11 +328,13 @@ A plan depends on the backend through these differences.
 problem on each: every path is free of contact on every backend, FCL's differs from Bullet's by
 at most 1.2e-3 rad and Coal's by 5.3e-8 rad (`DISCRETE` evaluator).
 
-On speed there is one preliminary measurement, taken on a loaded Apple M1 Max with small
-scenes: Coal's managers answered the same queries 1.3 to 3 times faster than Bullet's, and FCL
-was slower except on two overlapping triangle meshes.
+On speed, measured on one Apple M1 Max with small scenes: Coal's managers answer the same
+queries 1.3 to 3.1 times faster than Bullet's BVH managers, and a TrajOpt plan takes 0.37
+(`DISCRETE`) to 0.61 (`CONTINUOUS`) of Bullet's time. FCL is 2.5 to 6.5 times slower than
+Bullet except on two overlapping triangle meshes.
 [Collision backend benchmarks](../developer/collision-backend-benchmarks.md) has the tables,
-what they do not show, and the command that reruns them.
+how far they repeat on a loaded machine, what they do not show, and the command that reruns
+them.
 
 ### Request options
 
