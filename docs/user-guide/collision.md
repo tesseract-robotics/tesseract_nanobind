@@ -31,7 +31,7 @@ Path("scan.vdb").write_bytes(
 A collision check answers one question about the environment: which pairs of links are closer
 than a threshold, and how close are they? Planners ask it thousands of times per plan; you ask
 it directly to validate a state or a trajectory, to measure clearance, or to test a new
-obstacle. The checks run in **contact managers**, collision worlds that Bullet and FCL
+obstacle. The checks run in **contact managers**, collision worlds that Bullet, FCL and Coal
 implement and the environment keeps in sync with its scene.
 
 ## Check one state
@@ -225,8 +225,10 @@ environment's current state.
 | discrete | `BulletDiscreteBVHManager` | yes |
 | discrete | `BulletDiscreteSimpleManager` | |
 | discrete | `FCLDiscreteBVHManager` | |
+| discrete | `CoalDiscreteBVHManager` | |
 | continuous | `BulletCastBVHManager` | yes |
 | continuous | `BulletCastSimpleManager` | |
+| continuous | `CoalCastBVHManager` | |
 
 [Contact managers](../examples/collision.md#contact-managers) builds them from the plugin
 factory and switches between them.
@@ -235,6 +237,75 @@ A plugin whose factory cannot be found creates nothing: `createDiscreteContactMa
 `createContinuousContactManager` return `None`. A factory that is found but whose create throws,
 for example on a plugin config its schema rejects, raises `ContactManagerCreationError` (a
 `RuntimeError`); the message names the manager, the factory class and the original error.
+
+### Choosing a backend
+
+Activate a manager by name, and every planner, contact check task and `checkTrajectory` caller
+that takes its manager from the environment runs on it. The discrete and the continuous manager
+switch independently:
+
+```python
+assert env.setActiveDiscreteContactManager("CoalDiscreteBVHManager")
+assert env.setActiveContinuousContactManager("CoalCastBVHManager")
+assert env.getDiscreteContactManager().getName() == "CoalDiscreteBVHManager"
+
+# A name the plugin config lacks returns False and leaves the active manager as it was.
+assert not env.setActiveDiscreteContactManager("NoSuchContactManager")
+assert env.getDiscreteContactManager().getName() == "CoalDiscreteBVHManager"
+
+# Back to the defaults.
+assert env.setActiveDiscreteContactManager("BulletDiscreteBVHManager")
+assert env.setActiveContinuousContactManager("BulletCastBVHManager")
+```
+
+- **Which manager a check reads:** the `DISCRETE` and `LVS_DISCRETE` evaluators read the active
+  discrete manager, `CONTINUOUS` and `LVS_CONTINUOUS` the active continuous one. FCL has no
+  continuous manager, so with `FCLDiscreteBVHManager` active the continuous evaluators still run
+  on the active continuous manager, Bullet's unless you switch it.
+- **What keeps the choice:** `clone()` does. A replay of the command history does not, unless the
+  switch was a [`SetActive*ContactManagerCommand`](../api/environment.md).
+- **Your own robot:** the managers an environment can activate are the ones its plugin config
+  names. The shipped robots' config names all seven; a robot with its own config lists the
+  backends it wants, and `default:` picks the one that starts active:
+
+```yaml
+contact_manager_plugins:
+  search_libraries:
+    - tesseract_collision_bullet_factories
+    - tesseract_collision_coal_coal_factories
+  discrete_plugins:
+    default: CoalDiscreteBVHManager
+    plugins:
+      BulletDiscreteBVHManager:
+        class: BulletDiscreteBVHManagerFactory
+      CoalDiscreteBVHManager:
+        class: CoalDiscreteBVHManagerFactory
+  continuous_plugins:
+    default: CoalCastBVHManager
+    plugins:
+      BulletCastBVHManager:
+        class: BulletCastBVHManagerFactory
+      CoalCastBVHManager:
+        class: CoalCastBVHManagerFactory
+```
+
+The backends answer the same questions and agree on which pairs are in contact. They differ in:
+
+| | Bullet | FCL | Coal |
+| --- | --- | --- | --- |
+| Continuous manager | yes | no | yes |
+| Object in slot 0 ([the two slots](#which-body-is-which-the-two-slots)) | BVH: added last; Simple: added first | added first | added last |
+| [Narrowphase counters](#counting-narrowphase-tests) | counts | does not count | counts |
+| A 0.1 m gap between two boxes | exact | exact | about 5e-11 m short, and about 4e-11 m apart between two queries of one manager (warm start) |
+
+Because of that last row, do not rely on a pair that sits exactly at the margin: at a 0.1 m gap
+and a 0.1 m margin Bullet and FCL report nothing, and Coal reported the pair. The Coal figures
+are measured on macOS arm64.
+
+A plan depends on the backend only through such distance differences.
+[One plan per backend](../examples/collision.md#one-plan-per-backend) plans the same TrajOpt
+problem on each: every path is free of contact on every backend, FCL's differs from Bullet's by
+at most 1.2e-3 rad and Coal's by 5.3e-8 rad (`DISCRETE` evaluator, macOS arm64).
 
 ### Request options
 

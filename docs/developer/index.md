@@ -194,6 +194,28 @@ The difference is a row of the table, not a skipped test or a file per backend. 
 `LEAF_TESTS` in `test_narrowphase_stats.py` for the counters FCL does not have, and
 `REJECTED_CONFIG` in `test_contact_managers_plugin_factory.py` for the config each factory refuses.
 
+Above the collision level a test takes its manager from an environment, which hands out the
+active one ([#481](https://github.com/tesseract-robotics/tesseract_nanobind/issues/481)).
+`activate_manager(env, name)` makes a manager of the matrix the active one and returns it, and
+`evaluator_cases` pairs each collision evaluator with the managers it reads from the environment:
+`DISCRETE` and `LVS_DISCRETE` with the four discrete managers, `CONTINUOUS` and `LVS_CONTINUOUS`
+with the three continuous ones. A planner test then runs once per pair, as
+`tests/tesseract_motion_planners/test_trajopt_backends.py` does:
+
+```python
+@pytest.mark.parametrize(("evaluator", "manager_name"), evaluator_cases(*EVALUATOR_MANAGERS))
+def test_plan_clears_the_sphere(composer, evaluator, manager_name):
+    robot = _robot()
+    manager = activate_manager(robot.env, manager_name)
+
+    result = composer.plan(robot, _program(robot), pipeline=PIPELINE, profiles=_profiles(evaluator))
+
+    assert_trajectory_valid(robot, result, JointGoal(np.array(END_JOINTS_RAD)), group=GROUP)
+```
+
+That module also holds the control that makes the solves mean something: with TrajOpt's collision
+terms off, the same plan puts `link_7` into the sphere, and every discrete manager reports it.
+
 To add a backend, add its managers to `DISCRETE_MANAGERS` / `CONTINUOUS_MANAGERS` and its factory
 library to `FACTORY_LIBRARIES`. Every shared test then runs on it, and `SLOT_0_OBJECT` and
 `LEAF_TESTS`, which are indexed by discrete manager name, fail with a `KeyError` until they hold
@@ -201,8 +223,10 @@ its value.
 
 A file that names a manager is listed with its reason in `BACKEND_SPECIFIC`
 (`tests/test_contact_manager_backends.py`). That test fails, naming the file, when one names a
-manager without being listed, and when the shipped `contact_manager_plugins.yaml` gains a manager
-the matrix lacks.
+manager without being listed. A second test there fails unless the shipped
+`contact_manager_plugins.yaml` names exactly the managers of the matrix: tesseract's own file
+lists Bullet and FCL, and the support wheel's build adds Coal's
+(`packaging/tesseract-robotics-nanobind-support/contact_manager_config.py`).
 
 Coal warm-starts each pair from a cache, so a distance moves by about 4e-11 m from one query of a
 manager to the next (measured on macOS arm64). Compare two managers only after the same queries.
