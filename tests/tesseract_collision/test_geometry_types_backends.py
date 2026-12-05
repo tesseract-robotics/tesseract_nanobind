@@ -11,11 +11,6 @@ The scene is the same for every type: the geometry at the origin and a probe sph
 its surface (negative: penetrating). A discrete manager checks the two in place; a continuous one
 sweeps one of them along x across the other, which leaves the distance to the swept hull the same
 as at the midpoint.
-
-Cells marked `Outcome.CRASHES` kill the process, as does FCL's plane inside a positive margin.
-`CRASHES_ON` says which call does not return; test_geometry_types_crashes.py runs each one in a
-child interpreter and asserts that it dies there, so a fix upstream fails it until the cell
-changes.
 """
 
 import enum
@@ -108,9 +103,9 @@ OCTREE_SPHERE_INSIDE_RADIUS = OCTREE_NODE / 2
 OCTREE_SPHERE_OUTSIDE_RADIUS = float(np.sqrt(2 * (OCTREE_NODE / 2) ** 2))
 
 
-# What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Coal names the
-# link whose geometry it has no shape for (#492).
-ADD_REFUSALS = "convex shapes|Link 'geometry': Coal cannot build a collision shape"
+# What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Bullet and Coal
+# name the link whose geometry they have no shape for (#491, #492).
+ADD_REFUSALS = "convex shapes|Link 'geometry': (Bullet|Coal) cannot build a collision shape"
 
 
 class Outcome(enum.Enum):
@@ -118,12 +113,6 @@ class Outcome(enum.Enum):
 
     # In collision when overlapping, the separation inside the margin, nothing outside it.
     CONTACT = "yes"
-    # Separations are right; a penetration is missed at zero margin and reported with distance 0
-    # at a positive margin.
-    NO_DEPTH = "no depth"
-    # Right at zero margin; with a positive margin, a penetration or a separation within about
-    # half the margin crashes (CRASHES_ON).
-    ZERO_MARGIN_ONLY = "zero margin only"
     # addCollisionObject returns True and the object is listed, but no contact is ever reported.
     IGNORED = "ignored"
     # addCollisionObject raises.
@@ -132,8 +121,6 @@ class Outcome(enum.Enum):
     ACTIVATE_RAISES = "activate raises"
     # setCollisionObjectsTransformCast, which sweeps the link, raises naming the link.
     SWEEP_RAISES = "sweep raises"
-    # The process dies (SIGSEGV); run in a child process (test_geometry_types_crashes.py).
-    CRASHES = "crashes"
 
 
 class Cast(NamedTuple):
@@ -258,39 +245,34 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
     GeometryType.CYLINDER: _EVERYWHERE,
     GeometryType.CAPSULE: _EVERYWHERE,
     GeometryType.CONE: _EVERYWHERE,
+    # A two-sided sheet on every discrete manager (Bullet and FCL since #491, Coal's full margin
+    # since #494); Bullet and Coal check a static plane against swept shapes and refuse to sweep one.
     GeometryType.PLANE: {
-        BULLET_DISCRETE_BVH: O.CRASHES,
-        BULLET_DISCRETE_SIMPLE: O.CRASHES,
-        FCL_DISCRETE_BVH: O.ZERO_MARGIN_ONLY,
-        # Coal reports a plane's separation up to the full margin, and checks a static plane
-        # against swept shapes, since #494.
-        COAL_DISCRETE_BVH: O.CONTACT,
-        BULLET_CAST_BVH: Cast(O.CRASHES, O.CRASHES),
-        BULLET_CAST_SIMPLE: Cast(O.CRASHES, O.CRASHES),
+        **_EVERYWHERE,
+        BULLET_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
+        BULLET_CAST_SIMPLE: Cast(O.SWEEP_RAISES, O.CONTACT),
         COAL_CAST_BVH: Cast(O.ACTIVATE_RAISES, O.CONTACT),
     },
+    # FCL reports a shape penetrating a mesh since #493.
     GeometryType.MESH: {
         **_EVERYWHERE,
-        FCL_DISCRETE_BVH: O.NO_DEPTH,
         COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
     GeometryType.CONVEX_MESH: _EVERYWHERE,
+    # Bullet (#491) and Coal (#492) refuse geometry they have no shape for, naming the link.
     GeometryType.POLYGON_MESH: {
-        BULLET_DISCRETE_BVH: O.CRASHES,
-        BULLET_DISCRETE_SIMPLE: O.CRASHES,
+        BULLET_DISCRETE_BVH: O.ADD_RAISES,
+        BULLET_DISCRETE_SIMPLE: O.ADD_RAISES,
         FCL_DISCRETE_BVH: O.IGNORED,
-        # Coal refuses geometry it has no shape for, naming the link (#492).
         COAL_DISCRETE_BVH: O.ADD_RAISES,
-        BULLET_CAST_BVH: Cast(O.CRASHES, O.CRASHES),
-        BULLET_CAST_SIMPLE: Cast(O.CRASHES, O.CRASHES),
+        BULLET_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
+        BULLET_CAST_SIMPLE: Cast(O.ADD_RAISES, O.ADD_RAISES),
         COAL_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
     },
     GeometryType.COMPOUND_MESH: _EVERYWHERE,
+    # Bullet's cast managers sweep a compound of meshes since #492.
     Variant.COMPOUND_OF_MESHES: {
         **_EVERYWHERE,
-        FCL_DISCRETE_BVH: O.NO_DEPTH,
-        BULLET_CAST_BVH: Cast(O.IGNORED, O.CONTACT),
-        BULLET_CAST_SIMPLE: Cast(O.IGNORED, O.CONTACT),
         COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
     GeometryType.SIGNED_DISTANCE_FIELD: {
@@ -308,46 +290,6 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
     OctreeSubType.SPHERE_INSIDE: _NOT_FCL,
     OctreeSubType.SPHERE_OUTSIDE: _NOT_FCL,
 }
-
-
-class Crash(NamedTuple):
-    """A crash: the manager call that does not return, and why."""
-
-    call: str
-    how: str
-
-
-# How each crash reproduces: the cells marked CRASHES, and the crash ZERO_MARGIN_ONLY avoids.
-# Keyed by row and a prefix of the manager names it applies to. test_geometry_types_crashes.py
-# runs every one in a child process.
-ADD = "addCollisionObject"
-CHECK = "contactTest"
-CRASHES_ON = {
-    (GeometryType.PLANE, "Bullet"): Crash(
-        ADD,
-        "a link whose one shape is a Plane at the identity pose: Bullet has no plane shape, "
-        "createShapePrimitive returns null and CollisionObjectWrapper dereferences it "
-        "(tesseract bullet_utils.cpp:462-472, 510-512)",
-    ),
-    (GeometryType.POLYGON_MESH, "Bullet"): Crash(
-        ADD, "the same null dereference for a PolygonMesh"
-    ),
-    (GeometryType.PLANE, FCL_DISCRETE_BVH): Crash(
-        CHECK,
-        "a margin above zero while a shape penetrates the Plane or lies within about half the "
-        "margin of it",
-    ),
-}
-
-
-def crash_for(row: Row, manager_name: str) -> Crash:
-    """The one `CRASHES_ON` entry for `manager_name`'s cell in `row`."""
-    (crash,) = [
-        crash
-        for (crash_row, prefix), crash in CRASHES_ON.items()
-        if crash_row == row and manager_name.startswith(prefix)
-    ]
-    return crash
 
 
 def _cell(row, manager_name, role):
@@ -448,22 +390,6 @@ def _check_contact(manager, scene, role):
     assert _apart(manager, scene, role) == []
 
 
-def _check_no_depth(manager, scene, role):
-    assert _overlap(manager, scene, role, 0.0) == [], "a penetration at zero margin is missed"
-    overlap = _overlap(manager, scene, role, MARGIN)
-    assert len(overlap) == 1 and abs(overlap[0]) <= scene.tol, overlap
-    near = _near(manager, scene, role, MARGIN)
-    assert len(near) == 1 and abs(near[0] - NEAR_GAP) <= scene.tol, near
-    assert _apart(manager, scene, role) == []
-
-
-def _check_zero_margin_only(manager, scene, role):
-    overlap = _overlap(manager, scene, role, 0.0)
-    assert len(overlap) == 1 and abs(overlap[0] - OVERLAP_GAP) <= scene.tol, overlap
-    _place(manager, scene, role, APART_GAP)
-    assert _distances(manager, 0.0) == []
-
-
 def _check_ignored(manager, scene, role):
     assert manager.hasCollisionObject("geometry")
     assert _overlap(manager, scene, role, MARGIN) == []
@@ -477,8 +403,6 @@ def _check_ignored(manager, scene, role):
 
 _CHECKS = {
     Outcome.CONTACT: _check_contact,
-    Outcome.NO_DEPTH: _check_no_depth,
-    Outcome.ZERO_MARGIN_ONLY: _check_zero_margin_only,
     Outcome.IGNORED: _check_ignored,
 }
 
@@ -509,9 +433,7 @@ def _row_id(row):
 def test_geometry_type_on_every_manager(make_manager, manager_name, row):
     """The geometry's outcome on this manager is the one `SUPPORT` holds, in every role."""
     for role in _roles(manager_name):
-        outcome = _cell(row, manager_name, role)
-        if outcome is not Outcome.CRASHES:  # test_geometry_types_crashes.py runs those
-            _run_cell(make_manager, SCENES[row], role, outcome)
+        _run_cell(make_manager, SCENES[row], role, _cell(row, manager_name, role))
 
 
 def test_every_geometry_type_has_a_row():
@@ -526,17 +448,6 @@ def test_every_geometry_type_has_a_row():
         assert set(row) == set(MANAGERS)
         for name, cell in row.items():
             assert isinstance(cell, Cast) == (name in CONTINUOUS_MANAGERS)
-
-
-def test_every_crash_is_described():
-    """Each crashing cell has exactly one `CRASHES_ON` entry, and each entry a crashing cell."""
-    used = set()
-    for row, cells in SUPPORT.items():
-        for name, cell in cells.items():
-            outcomes = cell if isinstance(cell, Cast) else (cell,)
-            if {Outcome.CRASHES, Outcome.ZERO_MARGIN_ONLY} & set(outcomes):
-                used.add(crash_for(row, name))
-    assert used == set(CRASHES_ON.values())
 
 
 def test_scene_geometry_has_its_rows_type():
