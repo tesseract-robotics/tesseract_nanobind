@@ -250,16 +250,19 @@ def lvs_rebuild(locator: GeneralResourceLocator) -> dict[str, Any]:
         # utils.cpp:236-243: sub-states every `lvs` of joint-space distance
         count = math.ceil(np.linalg.norm(end - start) / lvs) + 1
         substates = np.linspace(start, end, count)
-        last_index = count - 1
-        segment_dt = 1.0 / last_index
+        # count sub-states give count - 1 casts; utils.cpp:259-260 passes the last cast's index,
+        # so a contact the checker types Time1 on that cast stays Time1
+        cast_count = count - 1
+        last_cast = cast_count - 1
+        segment_dt = 1.0 / cast_count
 
-        for substep in range(last_index):
+        for substep in range(cast_count):
             state0 = state_solver.getState(IIWA_JOINTS, substates[substep]).link_transforms
             state1 = state_solver.getState(IIWA_JOINTS, substates[substep + 1]).link_transforms
             segment = checkTrajectorySegment(manager, state0, state1, config.contact_request)
             if not segment.empty():
                 step_results.addInterpolatedCollisionResults(
-                    segment, substep, last_index, active_links, segment_dt, False, None
+                    segment, substep, last_cast, active_links, segment_dt, False, None
                 )
         steps_equal.append(step_results == step_contacts[step])
         # --8<-- [end:lvs_rebuild]
