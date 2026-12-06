@@ -54,10 +54,10 @@
     version: e2df2bb1552848e7660d992cdc6102f70ff8c1dc
 - git:
     local-name: coal
-    # devel + coal-library/coal#822 (GEOM_CUSTOM) + distance_upper_bound, traversal counters and the
-    # leaf BV test. Branch nanobind-pin/06e72602 on the fork.
+    # devel f27e220a + coal-library/coal#822 (GEOM_CUSTOM) + #919 (traversal counters). Branch
+    # nanobind-pin/d83b611e on the fork.
     uri: https://github.com/jf---/coal.git
-    version: 06e72602e25f267afd4cf5af651f79843a08e370
+    version: d83b611e3e4c3fb7f299d69eb0a91deffebc7b0e
 - git:
     local-name: tesseract_collision_coal
     # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts, the
@@ -65,7 +65,8 @@
     # sweep, signed distance fields (tesseract-robotics/tesseract_collision_coal#47, ported), sphere
     # octrees and the refusal of geometry with no Coal shape (#492), and planes up to the full
     # margin and against swept shapes (#494), links active until an active list is set, and
-    # planes and fields active but unswept, and a large relative turn split into parts. Branch
-    # nanobind-pin/5889a25e on the fork.
+    # planes and fields active but unswept, a large relative turn split into parts, and coal's
+    # merged traversal counters read through coal/traversal_stats.h. Branch nanobind-pin/512b0ca0
+    # on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: 5889a25e07f1456630d553375cd41a9f0d4c74c8
+    version: 512b0ca032e81dd3b81f721978c49fc58e3c62c2
