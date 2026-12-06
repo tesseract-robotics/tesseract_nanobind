@@ -11,10 +11,13 @@
     local-name: tesseract
     # master e5c79c0c + tesseract-robotics/tesseract#1408, #1421 and #1430, + narrowphase
     # counters, the plugin search path override and factory error propagation, + the collision
-    # fixes of tesseract_nanobind#491, #493 and #492 (Bullet's part) and Bullet's one-element
-    # pools. Branch nanobind-pin/fb087a9d on the fork keeps it reachable for `vcs import`.
+    # fixes of tesseract_nanobind#491, #492 and #493, FCL's per-leaf octree contacts, Bullet's
+    # one-element pools and its active list applied to links added after it, FCL's octree leaf
+    # names at every margin (tesseract#1356), the #1371 cast tests, and Bullet's cast contact time
+    # across the support segment (tesseract-robotics/tesseract#1434). Branch
+    # nanobind-pin/2e9775bb on the fork keeps it reachable for `vcs import`.
     uri: https://github.com/jf---/tesseract.git
-    version: fb087a9d232b17b122f4ec8bce490ca3e3f0e0af
+    version: 2e9775bbc5cce0b81925c5b3b63dcc6b0d7cc0ba
 - git:
     local-name: tesseract_planning
     # master a6483823 + tesseract-robotics/tesseract_planning#789, #792, #794, + the OMPL #362 work
@@ -62,6 +65,7 @@
     # sweep, signed distance fields (tesseract-robotics/tesseract_collision_coal#47, ported), sphere
     # octrees and the refusal of geometry with no Coal shape (#492), and planes up to the full
     # margin and against swept shapes (#494), links active until an active list is set, and
-    # planes and fields active but unswept. Branch nanobind-pin/ff666966 on the fork.
+    # planes and fields active but unswept, and a large relative turn split into parts. Branch
+    # nanobind-pin/5889a25e on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: ff66696636110d8d8cfd0163002ab3eeff0ef70c
+    version: 5889a25e07f1456630d553375cd41a9f0d4c74c8

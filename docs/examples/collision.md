@@ -49,14 +49,15 @@ The example itself: a unit box inside the 2 m hull, then moved to x = 1.6, a
 
 | backend | inside: pair | inside: distance | x = 1.6, margin 0.1 | x = 1.6, margin 0.25 |
 |---|---|---|---|---|
-| `BulletDiscreteBVHManager` | box_link / second_box_link | −1.2663 | no contact | 0.1000 |
-| `BulletDiscreteSimpleManager` | box_link / second_box_link | −1.2663 | no contact | 0.1000 |
+| `BulletDiscreteBVHManager` | box_link / second_box_link | −1.3000 | no contact | 0.1000 |
+| `BulletDiscreteSimpleManager` | box_link / second_box_link | −1.3000 | no contact | 0.1000 |
 | `CoalDiscreteBVHManager` | box_link / second_box_link | −1.3000 | box_link / second_box_link | 0.1000 |
 | `FCLDiscreteBVHManager` | box_link / second_box_link | −1.3000 | no contact | 0.1000 |
 
-The backends agree on which pair collides, not on how deep: the analytic
-penetration is 1.3 m, which FCL and Coal report. Upstream's own box-box unit test
-avoids `box_2m.ply` for Bullet for this reason (`collision_box_box_unit.hpp:58`).
+The backends agree on which pair collides and how deep: the analytic penetration
+is 1.3 m, which every backend reports. Bullet reported 1.2663 m until its EPA patch,
+which the wheels' Bullet carries since tesseract `2e9775bb`; upstream's own box-box
+unit test avoids `box_2m.ply` for Bullet for that reason (`collision_box_box_unit.hpp:58`).
 `BulletDiscreteSimpleManager` also reports `link_ids` in the other order, so
 the example compares the `ContactResultMap` keys, which are always ordered.
 
@@ -266,8 +267,8 @@ overload; both report the pair:
 --8<-- "src/tesseract_robotics/examples/trajectory_collision_example.py:segment"
 ```
 
-The penetration depth depends on the backend. FCL, fetched by name from the
-boxbot's plugin configuration, reports the analytic 0.1 m:
+Every backend reports the analytic 0.1 m. FCL is fetched by name from the boxbot's
+plugin configuration:
 
 ```python title="trajectory_collision_example.py"
 --8<-- "src/tesseract_robotics/examples/trajectory_collision_example.py:state_fcl"
@@ -275,13 +276,14 @@ boxbot's plugin configuration, reports the analytic 0.1 m:
 
 | manager | distance |
 |---|---|
-| `BulletDiscreteBVHManager` (default discrete) | −0.0577 |
-| `BulletCastBVHManager` (default continuous) | −0.0577 |
+| `BulletDiscreteBVHManager` (default discrete) | −0.1000 |
+| `BulletCastBVHManager` (default continuous) | −0.1000 |
 | `FCLDiscreteBVHManager` | −0.1000 |
 
-Bullet's −0.0577 m is 0.1 / √3, along a corner direction. The boxes' y and z
-faces are coplanar, and Bullet's penetration solver does not find the x-axis
-minimum. Upstream's boxbot test asserts only that the pair is in contact.
+The boxes' y and z faces are coplanar. Bullet's penetration solver stopped short on
+such faces and reported −0.0577 m (0.1 / √3, along a corner direction) until its EPA
+patch, which the wheels' Bullet carries since tesseract `2e9775bb`. Upstream's
+boxbot test asserts only that the pair is in contact.
 Disabling `boxbot_link` through `ContactManagerConfig.modify_object_enabled`
 clears every check.
 

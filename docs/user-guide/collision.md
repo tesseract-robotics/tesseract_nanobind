@@ -579,12 +579,12 @@ collision a cost and when a constraint.
 
 ## Collision geometry
 
-The primitives (`Sphere`, `Box`, `Cylinder`, `Capsule`, `Cone`), `Mesh`, `ConvexMesh`, a
-`CompoundMesh` and a box `Octree` work on every discrete contact manager. The other types work
-only on some, and a manager that cannot handle one does not always say so: it may accept the
-object and never report a contact with it, or raise. Check the table before you put a `Plane`,
-`SignedDistanceField`, sphere `Octree` or concave mesh in a scene you check with a cast manager, or
-with a manager other than the default (`BulletDiscreteBVHManager` / `BulletCastBVHManager`).
+Every geometry type except a bare `PolygonMesh` works on every discrete contact manager: the
+primitives (`Sphere`, `Box`, `Cylinder`, `Capsule`, `Cone`), `Plane`, `Mesh`, `ConvexMesh`,
+`CompoundMesh`, `SignedDistanceField` and `Octree` of every sub-shape type. A manager that cannot
+handle a geometry raises; none accepts one and then never reports a contact with it. Check the
+table before you give a cast manager a `SignedDistanceField` (Bullet's refuse one), or a `Plane`
+or concave mesh on a link it sweeps.
 
 A cast manager's cell reads *swept / static*: the geometry on the link that moves, then on a
 link that stays put while another one sweeps past it.
@@ -599,19 +599,18 @@ link that stays put while another one sweeps past it.
 | Plane | yes | yes | yes | yes | sweep raises / yes | sweep raises / yes | sweep raises / yes |
 | Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
 | ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| PolygonMesh | add raises | add raises | ignored | add raises | add raises / add raises | add raises / add raises | add raises / add raises |
+| PolygonMesh | add raises | add raises | add raises | add raises | add raises / add raises | add raises / add raises | add raises / add raises |
 | CompoundMesh of ConvexMesh | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 | CompoundMesh of Mesh | yes | yes | yes | yes | yes / yes | yes / yes | sweep raises / yes |
 | SignedDistanceField | yes | yes | yes | yes | add raises / add raises | add raises / add raises | sweep raises / yes |
 | Octree, BOX | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
-| Octree, SPHERE_INSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
-| Octree, SPHERE_OUTSIDE | yes | yes | ignored | yes | yes / yes | yes / yes | yes / yes |
+| Octree, SPHERE_INSIDE | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
+| Octree, SPHERE_OUTSIDE | yes | yes | yes | yes | yes / yes | yes / yes | yes / yes |
 
 | Cell | What the manager does |
 |---|---|
 | yes | Reports the contact: the penetration depth when the shapes overlap, the separation when it is inside the margin, nothing beyond it. |
-| ignored | `addCollisionObject` returns `True` and the link is listed, but no contact with it is ever reported. FCL logs `... is not supported ...` when the object is added. |
-| add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and Bullet and Coal refuse geometry they have no shape for, naming the link. |
+| add raises | `addCollisionObject` raises `RuntimeError`: Bullet's cast managers take convex shapes only, and every manager refuses geometry it has no shape for, naming the link. |
 | sweep raises | `setCollisionObjectsTransformCast` on the link raises `RuntimeError` naming it: Bullet cannot sweep a plane, and Coal sweeps convex shapes, compounds of convex shapes and octrees only. On Coal such a link can still be active: it collides at its one pose until a sweep is set. |
 
 A *PolygonMesh* here is the base class built directly; `Mesh` and `ConvexMesh` are the types to

@@ -91,7 +91,9 @@ objects = [("box", [Box(0.1, 0.1, 0.1)], [Isometry3d.Identity()])]
     | trajopt | `963baf7d` | #628, #629 |
 
     tesseract also carries commits not yet proposed upstream: the collision fixes of
-    tesseract_nanobind #491, #493 and #492 (Bullet's part), and Bullet's one-element pools.
+    tesseract_nanobind #491, #492 and #493, FCL's per-leaf octree contacts, Bullet's one-element
+    pools and its active list applied to links added after it. Bullet itself is built with an
+    EPA patch (a vcpkg overlay port).
     `tesseract_robotics.build_identity.UPSTREAM_SOURCES` lists the exact commits. A PR that
     merges upstream drops out of the table; the final 0.36.0.x builds from the upstream tag.
     #792 makes `isValidState` bindable (#333); #629 and #794 use tesseract's

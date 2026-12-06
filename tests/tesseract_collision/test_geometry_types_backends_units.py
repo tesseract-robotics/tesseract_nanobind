@@ -6,9 +6,9 @@ Ports of the tesseract collision test suite at the pinned commits (dependencies.
 `tesseract` c2c50332 (T below: tesseract/collision/test_suite/include/tesseract/collision/
 test_suite) and `tesseract_collision_coal` b8b96d21 (C below: the same path in that repository),
 with their shapes, poses and bounds. Upstream runs a scene only on the managers its .cpp names;
-here every scene runs on every manager of its kind, and where the managers differ the expected
-value is a per-manager table. What a manager does with each type in general is the table in
-test_geometry_types_backends.py.
+here every scene runs on every manager of its kind, and every manager gives upstream's expected
+value (since the tesseract and Coal fixes of #491-#494). What a manager does with each type in
+general is the table in test_geometry_types_backends.py.
 """
 
 import numpy as np
@@ -34,16 +34,6 @@ from tesseract_robotics.geometry import (
     createMeshFromPath,
 )
 
-from ..contact_manager_backends import (
-    BULLET_CAST_BVH,
-    BULLET_CAST_SIMPLE,
-    BULLET_DISCRETE_BVH,
-    BULLET_DISCRETE_SIMPLE,
-    COAL_CAST_BVH,
-    COAL_DISCRETE_BVH,
-    FCL_DISCRETE_BVH,
-)
-
 MESHES = get_tesseract_support_path() / "meshes"
 # [m] Upstream's EXPECT_NEAR bound on distances, witness points and normals (T/
 # collision_box_cylinder_unit.hpp:160-180).
@@ -60,48 +50,23 @@ SDF_NORMAL_TOL = 0.05
 # Bound on the norm of a reported normal (collision_signed_distance_field_unit.cpp:122).
 UNIT_NORM_TOL = 1e-3
 
-# T/collision_octomap_sphere_unit.hpp:91-137 with the tolerances of tesseract/collision/test/
-# collision_octomap_sphere_unit.cpp:13-46 and the Coal plugin's (C/../../test/
-# collision_octomap_sphere_unit.cpp:50-59): (sphere, convex hull of the sphere mesh), in metres.
-# FCL's CLOSEST returns the first contact its octree traversal finds, not the deepest; upstream
-# bounds it at 0.16 ("There appears to be an issue in fcl for octomap::OcTree").
-OCTOMAP_SPHERE_TOL_M = {
-    BULLET_DISCRETE_BVH: (0.001, 0.02),
-    BULLET_DISCRETE_SIMPLE: (0.001, 0.02),
-    FCL_DISCRETE_BVH: (0.16, 0.16),
-    COAL_DISCRETE_BVH: (0.001, 0.02),
-}
+# [m] T/collision_octomap_sphere_unit.hpp:91-137's bound on the CLOSEST distance, for the sphere
+# and for the convex hull of the sphere mesh: tesseract/collision/test/
+# collision_octomap_sphere_unit.cpp's for every manager, FCL's included since its per-leaf octree
+# contacts (the tesseract pin of #492's FCL part; before, upstream bounded FCL at 0.16).
+OCTOMAP_SPHERE_TOL_M = 0.001
+OCTOMAP_HULL_TOL_M = 0.02
 # Contacts of T/collision_octomap_mesh_unit.hpp:75-139 (the 2 m octree cube against the 4 m plane
-# mesh through its middle, ALL). Upstream expects 2712 and does not run FCL (its test is commented
-# out: "There is an issue with fcl octomap collision type"). FCL reported one contact until its
-# overlapping-mesh fix (#493) sent the pair through FCL's collision query, which reports 1936 (the
-# same on Linux, macOS and Windows); its per-leaf octree contacts come with the next tesseract pin.
-OCTOMAP_MESH_CONTACTS = {
-    BULLET_DISCRETE_BVH: 2712,
-    BULLET_DISCRETE_SIMPLE: 2712,
-    FCL_DISCRETE_BVH: 1936,
-    COAL_DISCRETE_BVH: 2712,
-}
+# mesh through its middle, ALL), on every manager; tesseract's unit runs FCL on it again since its
+# per-leaf octree contacts (FCL reported 1 contact, then 1936 with #493's fix).
+OCTOMAP_MESH_CONTACTS = 2712
 # C/collision_octomap_octomap_unit.hpp: two box_2m octrees 2.2 m apart. Expected distance per
 # sub-shape pair (C/../../test/collision_octomap_octomap_unit.cpp:16-18): the cubes' faces are
-# 0.2 m apart; the sphere nodes (radius 0.5 and sqrt(0.5)), which Bullet and Coal (#492) build,
-# overlap by 0.0071 m. None: FCL ignores sphere nodes and reports nothing
-# (test_geometry_types_backends.SUPPORT).
+# 0.2 m apart; the sphere nodes (radius 0.5 and sqrt(0.5)), which every manager builds (#492),
+# overlap by 0.0071 m.
 BOX_PAIR = (OctreeSubType.BOX, OctreeSubType.BOX)
 SPHERE_PAIR = (OctreeSubType.SPHERE_OUTSIDE, OctreeSubType.SPHERE_INSIDE)
-BOX_PAIR_DISTANCE_M = 0.2
-SPHERE_PAIR_DISTANCE_M = -0.0071
-_SPHERE_PAIRS = {BOX_PAIR: BOX_PAIR_DISTANCE_M, SPHERE_PAIR: SPHERE_PAIR_DISTANCE_M}
-_BOX_ONLY_PAIRS = {BOX_PAIR: BOX_PAIR_DISTANCE_M, SPHERE_PAIR: None}
-OCTOMAP_PAIR_DISTANCE_M = {
-    BULLET_DISCRETE_BVH: _SPHERE_PAIRS,
-    BULLET_DISCRETE_SIMPLE: _SPHERE_PAIRS,
-    FCL_DISCRETE_BVH: _BOX_ONLY_PAIRS,
-    COAL_DISCRETE_BVH: _SPHERE_PAIRS,
-    BULLET_CAST_BVH: _SPHERE_PAIRS,
-    BULLET_CAST_SIMPLE: _SPHERE_PAIRS,
-    COAL_CAST_BVH: _SPHERE_PAIRS,
-}
+OCTOMAP_PAIR_DISTANCE_M = {BOX_PAIR: 0.2, SPHERE_PAIR: -0.0071}
 # [m] Where the octrees sit in their links (C/collision_octomap_octomap_unit.hpp:35, 51).
 OCTOMAP_OFFSET_M = 1.1
 # [m] The cast octree's sweep along y (C/collision_octomap_octomap_unit.hpp:139-142).
@@ -200,10 +165,10 @@ def test_box_convex_hull(discrete_manager):
 
 
 @pytest.mark.parametrize("hull", [False, True], ids=["sphere", "convex_hull"])
-def test_octomap_sphere(discrete_manager, discrete_manager_name, hull):
+def test_octomap_sphere(discrete_manager, hull):
     """T/collision_octomap_sphere_unit.hpp:24-152: the monkey octree and a 0.25 m sphere at z=1."""
     checker = discrete_manager
-    tol = OCTOMAP_SPHERE_TOL_M[discrete_manager_name][hull]
+    tol = OCTOMAP_HULL_TOL_M if hull else OCTOMAP_SPHERE_TOL_M
     _add(checker, "octomap_link", _octree("blender_monkey.bt"))
     _add(checker, "sphere_link", _sphere_hull() if hull else Sphere(0.25))
     checker.setActiveCollisionObjects(["octomap_link", "sphere_link"])
@@ -220,7 +185,7 @@ def test_octomap_sphere(discrete_manager, discrete_manager_name, hull):
             assert contacts[0].distance < 0.1
 
 
-def test_octomap_mesh(discrete_manager, discrete_manager_name):
+def test_octomap_mesh(discrete_manager):
     """T/collision_octomap_mesh_unit.hpp:24-139: the box_2m octree cut by the plane_4m mesh."""
     checker = discrete_manager
     _add(checker, "octomap_link", _octree("box_2m.bt"))
@@ -231,7 +196,7 @@ def test_octomap_mesh(discrete_manager, discrete_manager_name):
     checker.setCollisionMarginPair("octomap_link", "plane_link", 0.1)
     checker.setCollisionObjectsTransform({"octomap_link": _pose(), "plane_link": _pose()})
     contacts = _contacts(checker, ContactTestType.ALL)
-    assert len(contacts) == OCTOMAP_MESH_CONTACTS[discrete_manager_name]
+    assert len(contacts) == OCTOMAP_MESH_CONTACTS
 
 
 def _octomap_pair(checker, sub_types):
@@ -243,19 +208,16 @@ def _octomap_pair(checker, sub_types):
 def _check_pair(checker, expected):
     for test_type in TEST_TYPES:
         contacts = _contacts(checker, test_type)
-        if expected is None:
-            assert contacts == []
-            continue
         assert contacts
         for contact in contacts:
             assert abs(contact.distance - expected) <= POINT_TOL_M
 
 
 @pytest.mark.parametrize("sub_types", [BOX_PAIR, SPHERE_PAIR], ids=["box", "sphere"])
-def test_octomap_octomap_discrete(make_discrete_manager, discrete_manager_name, sub_types):
+def test_octomap_octomap_discrete(make_discrete_manager, sub_types):
     """C/collision_octomap_octomap_unit.hpp:78-111, 174-191, and on the manager's clone."""
     checker = make_discrete_manager()
-    expected = OCTOMAP_PAIR_DISTANCE_M[discrete_manager_name][sub_types]
+    expected = OCTOMAP_PAIR_DISTANCE_M[sub_types]
     _octomap_pair(checker, sub_types)
     checker.setActiveCollisionObjects(["octomap1_link", "octomap2_link"])
     checker.setCollisionObjectsTransform({"octomap1_link": _pose(), "octomap2_link": _pose()})
@@ -264,10 +226,10 @@ def test_octomap_octomap_discrete(make_discrete_manager, discrete_manager_name, 
 
 
 @pytest.mark.parametrize("sub_types", [BOX_PAIR, SPHERE_PAIR], ids=["box", "sphere"])
-def test_octomap_octomap_cast(make_continuous_manager, continuous_manager_name, sub_types):
+def test_octomap_octomap_cast(make_continuous_manager, sub_types):
     """C/collision_octomap_octomap_unit.hpp:113-172: octomap1 swept across octomap2 along y."""
     checker = make_continuous_manager()
-    expected = OCTOMAP_PAIR_DISTANCE_M[continuous_manager_name][sub_types]
+    expected = OCTOMAP_PAIR_DISTANCE_M[sub_types]
     _octomap_pair(checker, sub_types)
     # Upstream sets the active links and poses again on the clone before checking it.
     for target in (checker, checker.clone()):
