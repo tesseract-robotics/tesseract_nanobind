@@ -25,31 +25,7 @@ from tesseract_robotics.collision import (
 from tesseract_robotics.common import Isometry3d, LinkId
 from tesseract_robotics.geometry import Box
 
-from ..contact_manager_backends import (
-    BULLET_CAST_BVH,
-    BULLET_CAST_SIMPLE,
-    BULLET_DISCRETE_BVH,
-    BULLET_DISCRETE_SIMPLE,
-    COAL_CAST_BVH,
-    COAL_DISCRETE_BVH,
-    FCL_DISCRETE_BVH,
-    ContactManager,
-)
-
-# Per manager: whether two links added AFTER an active list naming neither of them are checked.
-# The contract says no (both are static). Bullet's managers check them: Bullet keeps the list but
-# adds a new link as active without filtering it against the list, which it does only on a later
-# setActiveCollisionObjects (measured on the 7473cee5 tesseract pin, macOS arm64). Set after the
-# adds, the list makes both links static on every manager.
-CHECKED_WHEN_LIST_PRECEDES_ADDS = {
-    BULLET_DISCRETE_BVH: True,
-    BULLET_DISCRETE_SIMPLE: True,
-    FCL_DISCRETE_BVH: False,
-    COAL_DISCRETE_BVH: False,
-    BULLET_CAST_BVH: True,
-    BULLET_CAST_SIMPLE: True,
-    COAL_CAST_BVH: False,
-}
+from ..contact_manager_backends import ContactManager
 
 # m: edge of both boxes
 BOX_EDGE = 1.0
@@ -123,23 +99,22 @@ def test_an_active_list_naming_a_link_or_none_checks_the_pair(
     assert _overlapping_pair_reported(manager)
 
 
+@pytest.mark.parametrize(
+    "before_add", [False, True], ids=["set after the adds", "set before the adds"]
+)
 def test_an_active_list_naming_neither_link_checks_nothing(
-    make_manager: Callable[[], ContactManager],
+    make_manager: Callable[[], ContactManager], before_add: bool
 ) -> None:
-    """Control: two static links are never checked, so the first test's pair can go unreported."""
-    manager = make_manager()
-    _add_one_at_a_time(manager)
-    manager.setActiveCollisionObjects([LinkId(ABSENT)])
-    assert not _overlapping_pair_reported(manager)
+    """Control: two static links are never checked, so the first test's pair can go unreported.
 
-
-def test_an_active_list_set_before_the_adds(
-    make_manager: Callable[[], ContactManager], manager_name: str
-) -> None:
-    """A list naming neither link, set before they are added: `CHECKED_WHEN_LIST_PRECEDES_ADDS`."""
+    Set before the adds, the list applies to the links added after it; Bullet's managers added
+    them active until tesseract's fix of the pin after `fb087a9d`.
+    """
     manager = make_manager()
-    manager.setActiveCollisionObjects([LinkId(ABSENT)])
+    if before_add:
+        manager.setActiveCollisionObjects([LinkId(ABSENT)])
     _add_one_at_a_time(manager)
+    if not before_add:
+        manager.setActiveCollisionObjects([LinkId(ABSENT)])
     assert [str(link) for link in manager.getActiveCollisionObjects()] == [ABSENT]
-    checked = _overlapping_pair_reported(manager)
-    assert checked == CHECKED_WHEN_LIST_PRECEDES_ADDS[manager_name]
+    assert not _overlapping_pair_reported(manager)

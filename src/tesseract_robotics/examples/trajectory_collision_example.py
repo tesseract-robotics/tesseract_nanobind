@@ -29,10 +29,11 @@ C++ Reference:
 **Key Concepts**
 **Penetration depth of the boxbot boxes**:
     The two unit boxes overlap by 0.1 m along x with their y and z faces
-    coplanar. FCL reports the analytic -0.1 m. Bullet, the default discrete and
-    the only continuous backend, reports -0.0577 m (0.1 / sqrt(3)) along a
-    corner direction. Upstream's boxbot test asserts only that the pair is in
-    contact, so the example asserts the depth on FCL and the pair on Bullet.
+    coplanar. FCL and Bullet report the analytic -0.1 m. Bullet reported
+    -0.0577 m (0.1 / sqrt(3)) along a corner direction until its EPA patch (the
+    wheels' Bullet carries it since tesseract `2e9775bb`). Upstream's boxbot test
+    asserts only that the pair is in contact, so the example asserts the depth on
+    FCL and the pair on Bullet.
 
 **Reusing a ContactResultMap**:
     `clear()` keeps every key, with an empty vector, and `==` compares keys.
@@ -382,7 +383,7 @@ def main() -> None:
             f"distance {state[kind]['distance']:.4f}; "
             f"boxbot_link disabled -> {state[kind]['pairs_with_boxbot_disabled']}"
         )
-    print(f"Analytic penetration {-PENETRATION:.1f} m (FCL); Bullet's depth is backend-defined")
+    print(f"Analytic penetration {-PENETRATION:.1f} m")
     print(f"checkTrajectorySegment: {state['segment_pairs']}")
     lvs = result["lvs"]
     print(

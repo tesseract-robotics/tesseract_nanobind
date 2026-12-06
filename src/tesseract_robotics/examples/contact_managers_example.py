@@ -52,9 +52,10 @@ C++ Reference:
     value on one platform, not a guarantee.
 
 **What the backends agree on**:
-    They agree on the colliding pair set. Penetration depth is backend-defined:
-    FCL and Coal report the analytic 1.3 m, Bullet 1.266 m on this hull (upstream's own
-    unit test avoids `box_2m.ply` for Bullet, `collision_box_box_unit.hpp:58`).
+    They agree on the colliding pair set and on the depth: every backend reports the
+    analytic 1.3 m on this hull. Bullet reported 1.266 m until its EPA patch (the wheels'
+    Bullet carries it since tesseract `2e9775bb`); upstream's own unit test avoids
+    `box_2m.ply` for Bullet for that reason (`collision_box_box_unit.hpp:58`).
     Bullet's simple manager also reports `link_ids` in the other order, so pairs
     are compared as `ContactResultMap` keys: `LinkIdPair` is unordered, and
     `orderedNameView()` gives its names sorted.

@@ -7,8 +7,8 @@ link, yet one cast of the segment reports a contact on some managers:
 - The descent: tool0 drops 0.2 m with the stick 0.1 m below it. Bullet's cast managers report
   stick-to-wrist contacts; Coal's does not.
 - The wrist flip: joint_4 turns half a turn and joint_5 changes sign while tool0 moves 0.2 m
-  along y, with the stick 0.03 m below it. Coal's cast manager reports a stick-to-link_4 contact;
-  Bullet's do not.
+  along y, with the stick 0.03 m below it. No cast manager reports a contact; Coal's did until
+  its relative turn was split (below).
 
 Why, from the sources (read, not instrumented):
 
@@ -21,7 +21,9 @@ Why, from the sources (read, not instrumented):
   `CoalCastBVHManager`; coal_utils.h, `kDefaultRelativeCast`). The descent moves the stick and the
   wrist nearly rigidly together, so their relative sweep is short. The header states the
   relative hull reads "too near where the held shape lies in the space the hull fills between
-  the swept shape's two orientations": the flip turns the stick half a turn relative to link_4.
+  the swept shape's two orientations". The flip turns the stick by joint_5's 1.6 rad relative to
+  link_4; a relative turn that large is split into parts along its screw motion
+  (`pairSweepParts`, coal_utils.cpp), so the hull's chord no longer reads it too near.
 
 The descent reaches planning: a Descartes edge check of type `CONTINUOUS` casts each edge once,
 so on Bullet's cast managers every edge from the start state is rejected and no plan exists,
@@ -170,9 +172,11 @@ CAST_REPORTS_WRIST_CONTACT = {
         # Each hull is near its link: neither link sweeps far through space on its own.
         BULLET_CAST_BVH: False,
         BULLET_CAST_SIMPLE: False,
-        # The stick turns half a turn relative to link_4, and the relative hull fills the space
-        # between its two orientations. Measured on macOS arm64: link_4 -0.026 m.
-        COAL_CAST_BVH: True,
+        # The stick turns relative to link_4 by joint_5's 1.6 rad. One hull of that turn reads its
+        # chord, which cuts toward link_4; the turn is split into parts whose hulls each bend from
+        # the arc by at most 7.6% of the stick's bound radius. Measured on macOS arm64: link_4
+        # 0.034 m at a 0.1 m margin (dense discrete: 0.035 m); before the split, -0.026 m.
+        COAL_CAST_BVH: False,
     },
 }
 

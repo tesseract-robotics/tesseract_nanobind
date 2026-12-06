@@ -43,17 +43,11 @@ BACKEND_SPECIFIC = {
     "tesseract_collision/test_contact_managers_plugin_factory.py": (
         "the config each backend's factories reject"
     ),
-    "tesseract_collision/test_active_default.py": (
-        "the managers that check a link added after an active list that does not name it"
-    ),
     "tesseract_collision/test_contact_result_arrays.py": (
         "the object each discrete manager reports in slot 0"
     ),
     "tesseract_collision/test_geometry_types_backends.py": (
         "what each manager does with each geometry type (#486)"
-    ),
-    "tesseract_collision/test_geometry_types_backends_units.py": (
-        "each manager's octree tolerances, contact counts and sub-shape types (#486)"
     ),
     "tesseract_collision/test_narrowphase_stats.py": "the backends that count narrowphase tests",
     "tesseract_environment/test_sdf_cast_backends.py": (

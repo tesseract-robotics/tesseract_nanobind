@@ -44,6 +44,10 @@ BOX_BOX_GAP_EXACT_AT_MARGIN = {
     # off by about 5e-11 m; which side of 0.1 it lands on is not guaranteed across platforms
     "CoalDiscreteBVHManager": False,
 }
+# [m] Analytic depth of the unit box at (0.2, 0.1) inside the 2 m hull: the shortest way out is
+# along x, 1.0 + 0.5 - 0.2. Every manager reports it since Bullet's EPA patch (tesseract 2e9775bb);
+# Bullet reported 1.2663 before.
+HULL_PENETRATION_M = 1.3
 
 # === Viewer Examples ===
 
@@ -312,14 +316,15 @@ def test_contact_managers_example():
         "BulletCastSimpleManager",
     )
 
-    # box_box_example on every discrete manager: the pair set agrees, depths need not
+    # box_box_example on every discrete manager: the pair set and the analytic depth agree
     assert result["hull_vertex_count"] == 8
     assert list(result["box_box"]) == result["discrete_plugins"]
     assert ex.BOX_GAP > ex.MARGIN
     for name, box_box in result["box_box"].items():
         assert box_box["manager_name"] == name
         assert box_box["penetrating_pairs"] == [("box_link", "second_box_link")], name
-        assert box_box["penetration_distance"] < 0.0, name
+        depth = box_box["penetration_distance"]
+        assert abs(depth - -HULL_PENETRATION_M) <= ex.BOX_BOX_TOL, (name, depth)
         gap = box_box["gap_distance_at_margin_0_25"]
         assert abs(gap - ex.BOX_GAP) <= ex.BOX_BOX_TOL, name
         if BOX_BOX_GAP_EXACT_AT_MARGIN[name]:
@@ -442,10 +447,9 @@ def test_trajectory_collision_example():
     state = result["state"]
     for kind in ["discrete", "continuous", "fcl"]:
         assert state[kind]["pairs"] == [("boxbot_link", "test_box_link")], kind
-        assert state[kind]["distance"] < 0.0, kind
+        # the analytic depth on every manager, Bullet's since its EPA patch (it read -0.0577)
+        assert abs(state[kind]["distance"] - (-ex.PENETRATION)) <= ex.BOX_BOX_TOL, kind
         assert state[kind]["pairs_with_boxbot_disabled"] == [], kind
-    # the analytic depth on FCL; Bullet's is backend-defined on face-aligned boxes
-    assert abs(state["fcl"]["distance"] - (-ex.PENETRATION)) <= ex.BOX_BOX_TOL
     assert state["segment_pairs"] == [("boxbot_link", "test_box_link")]
 
     # checkTrajectory LVS_CONTINUOUS rebuilt from checkTrajectorySegment + addInterpolatedCollisionResults

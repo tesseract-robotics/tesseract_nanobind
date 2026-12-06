@@ -103,9 +103,9 @@ OCTREE_SPHERE_INSIDE_RADIUS = OCTREE_NODE / 2
 OCTREE_SPHERE_OUTSIDE_RADIUS = float(np.sqrt(2 * (OCTREE_NODE / 2) ** 2))
 
 
-# What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Bullet and Coal
-# name the link whose geometry they have no shape for (#491, #492).
-ADD_REFUSALS = "convex shapes|Link 'geometry': (Bullet|Coal) cannot build a collision shape"
+# What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Bullet, Coal and
+# FCL name the link whose geometry they have no shape for (#491, #492).
+ADD_REFUSALS = "convex shapes|Link 'geometry': (Bullet|Coal|FCL) cannot build a collision shape"
 
 
 class Outcome(enum.Enum):
@@ -113,8 +113,6 @@ class Outcome(enum.Enum):
 
     # In collision when overlapping, the separation inside the margin, nothing outside it.
     CONTACT = "yes"
-    # addCollisionObject returns True and the object is listed, but no contact is ever reported.
-    IGNORED = "ignored"
     # addCollisionObject raises.
     ADD_RAISES = "add raises"
     # setCollisionObjectsTransformCast, which sweeps the link, raises naming the link.
@@ -233,8 +231,6 @@ _EVERYWHERE = {
     BULLET_CAST_SIMPLE: Cast(O.CONTACT, O.CONTACT),
     COAL_CAST_BVH: Cast(O.CONTACT, O.CONTACT),
 }
-# Coal builds a sphere octree's leaves as spheres since #492; FCL still ignores them.
-_NOT_FCL = {**_EVERYWHERE, FCL_DISCRETE_BVH: O.IGNORED}
 # One row per geometry type (an octree per sub-shape type), one cell per manager. Measured on
 # macOS arm64; the outcomes, not the last bits of a distance, are what every platform must match.
 SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
@@ -258,11 +254,12 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
     GeometryType.CONVEX_MESH: _EVERYWHERE,
-    # Bullet (#491) and Coal (#492) refuse geometry they have no shape for, naming the link.
+    # Every manager refuses geometry it has no shape for, naming the link (Bullet #491, Coal and
+    # FCL #492).
     GeometryType.POLYGON_MESH: {
         BULLET_DISCRETE_BVH: O.ADD_RAISES,
         BULLET_DISCRETE_SIMPLE: O.ADD_RAISES,
-        FCL_DISCRETE_BVH: O.IGNORED,
+        FCL_DISCRETE_BVH: O.ADD_RAISES,
         COAL_DISCRETE_BVH: O.ADD_RAISES,
         BULLET_CAST_BVH: Cast(O.ADD_RAISES, O.ADD_RAISES),
         BULLET_CAST_SIMPLE: Cast(O.ADD_RAISES, O.ADD_RAISES),
@@ -286,9 +283,10 @@ SUPPORT: dict[Row, dict[str, Outcome | Cast]] = {
         BULLET_CAST_SIMPLE: Cast(O.ADD_RAISES, O.ADD_RAISES),
         COAL_CAST_BVH: Cast(O.SWEEP_RAISES, O.CONTACT),
     },
+    # Bullet, Coal and FCL build each occupied leaf of a sphere octree as a sphere (#492).
     OctreeSubType.BOX: _EVERYWHERE,
-    OctreeSubType.SPHERE_INSIDE: _NOT_FCL,
-    OctreeSubType.SPHERE_OUTSIDE: _NOT_FCL,
+    OctreeSubType.SPHERE_INSIDE: _EVERYWHERE,
+    OctreeSubType.SPHERE_OUTSIDE: _EVERYWHERE,
 }
 
 
@@ -390,23 +388,6 @@ def _check_contact(manager, scene, role):
     assert _apart(manager, scene, role) == []
 
 
-def _check_ignored(manager, scene, role):
-    assert manager.hasCollisionObject("geometry")
-    assert _overlap(manager, scene, role, MARGIN) == []
-    # Control: a box as deep as the geometry, in its place, is reported at the same pose.
-    manager.removeCollisionObject("geometry")
-    edge = 2 * max(scene.extent, PROBE_RADIUS)
-    assert _add(manager, "geometry", Box(edge, edge, edge))
-    _activate(manager, role)
-    assert _overlap(manager, scene, role, MARGIN), "the probe reaches a box in the geometry's place"
-
-
-_CHECKS = {
-    Outcome.CONTACT: _check_contact,
-    Outcome.IGNORED: _check_ignored,
-}
-
-
 def _run_cell(make_manager, scene, role, outcome):
     if outcome is Outcome.ADD_RAISES:
         with pytest.raises(RuntimeError, match=ADD_REFUSALS):
@@ -418,7 +399,8 @@ def _run_cell(make_manager, scene, role, outcome):
         with pytest.raises(RuntimeError, match="Link 'geometry'"):
             _place(manager, scene, role, OVERLAP_GAP)
         return
-    _CHECKS[outcome](manager, scene, role)
+    assert outcome is Outcome.CONTACT
+    _check_contact(manager, scene, role)
 
 
 def _row_id(row):
