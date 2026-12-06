@@ -32,11 +32,6 @@ env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 1G
   CCACHE_BASEDIR: ${{ github.workspace }}
-  # Every git fetch from github.com authenticates with the job's read-only token, as in
-  # wheels.yml: anonymous clones of public repos were refused mid-job on the runners.
-  GIT_CONFIG_COUNT: 1
-  GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
-  GIT_CONFIG_VALUE_0: https://github.com/
 
 defaults:
   run:
