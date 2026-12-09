@@ -91,10 +91,12 @@ A restored install is reused only when `git diff` between its producer run and `
 `NATIVE_INPUTS` prefix (`scripts/wheel_cache.py`); editing any of them cold-rebuilds every platform
 once. The discovery's `gh` calls go through `scripts/gh_cli.py`, deliberately outside those
 prefixes: a failed request whose stderr names an HTTP 5xx or 429, a secondary rate limit or a
-dropped connection is retried `GH_ATTEMPTS` times in all, waiting `GH_RETRY_BASE_DELAY_S` (15 s)
-then doubling. Any other failure, or one still failing after the last attempt, raises
-`GhCommandError` (`GhRetriesExhaustedError`) carrying gh's stderr: an API failure is an error, never
-a cache miss.
+dropped connection is retried `GH_ATTEMPTS` times in all, waiting `GH_RETRY_BASE_DELAY_S` (60 s)
+then doubling. The primary rate limit ("API rate limit exceeded", sent as 403 or 429) is never
+retried: it resets on the hour. Any other failure, or one still failing after the last attempt,
+raises `GhCommandError` (`GhRetriesExhaustedError`) carrying gh's stderr: an API failure is an
+error, never a cache miss. `gh` runs without a timeout, so a hung call is bounded only by the
+job's `timeout-minutes`.
 
 ## Changing the stack
 

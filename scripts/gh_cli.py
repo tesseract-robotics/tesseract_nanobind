@@ -12,26 +12,38 @@ from collections.abc import Callable
 
 # Total gh invocations per call, first try included.
 GH_ATTEMPTS = 4
-# Seconds before the first retry; each later retry waits twice as long (15 + 30 + 60 = 105 s at
-# most). GitHub asks clients that hit a secondary rate limit to wait at least a minute.
-GH_RETRY_BASE_DELAY_S = 15.0
+# Seconds before the first retry; each later retry waits twice as long (60 + 120 + 240 = 420 s at
+# most). 60 s because GitHub asks clients that hit a secondary rate limit to wait at least a
+# minute; 420 s fits well inside the wheel build jobs' 180 min timeout.
+GH_RETRY_BASE_DELAY_S = 60.0
 
 # gh exits 1 for any failed request; other codes (4: no usable token, 2: cancelled, negative:
 # killed by a signal) are never transient.
 _GH_REQUEST_FAILED = 1
 
 # stderr of a request GitHub may answer on the next try: a server error (`gh api` prints
-# "(HTTP 502)", `gh run download` "HTTP 502:"), throttling, or a dropped connection. The
-# primary rate limit ("API rate limit exceeded") resets on the hour, past the retry budget.
+# "(HTTP 502)", `gh run download` "HTTP 502:"), a secondary rate limit or HTTP 429, or a
+# dropped or timed-out connection (Go's net/http errors, a bare `: EOF` ending a line among
+# them). `_PRIMARY_RATE_LIMIT` overrides a match.
 _TRANSIENT_STDERR = re.compile(
     r"HTTP (?:5\d\d|429)\b"
     r"|secondary rate limit"
     r"|connection reset by peer"
+    r"|connection refused"
+    r"|http2: client connection lost"
+    r"|stream error"
     r"|TLS handshake timeout"
     r"|i/o timeout"
-    r"|unexpected EOF",
-    re.IGNORECASE,
+    r"|Client\.Timeout exceeded"
+    r"|context deadline exceeded"
+    r"|unexpected EOF"
+    r"|: EOF$",
+    re.IGNORECASE | re.MULTILINE,
 )
+
+# The primary rate limit, sent as HTTP 403 or 429 ("API rate limit exceeded for ..."), resets on
+# the hour, past the retry budget: never transient, whatever status it came with.
+_PRIMARY_RATE_LIMIT = re.compile(r"API rate limit exceeded", re.IGNORECASE)
 
 
 class GhCommandError(RuntimeError):
@@ -62,10 +74,14 @@ def is_transient(returncode: int, stderr: str) -> bool:
         stderr: gh's standard error.
 
     Returns:
-        True for a failed request whose stderr names a server error, throttling or a dropped
-        connection.
+        True for a failed request whose stderr names a server error, a secondary rate limit
+        or a dropped connection; False for the primary rate limit.
     """
-    return returncode == _GH_REQUEST_FAILED and _TRANSIENT_STDERR.search(stderr) is not None
+    return (
+        returncode == _GH_REQUEST_FAILED
+        and _TRANSIENT_STDERR.search(stderr) is not None
+        and _PRIMARY_RATE_LIMIT.search(stderr) is None
+    )
 
 
 def run_gh(*args: str, sleep: Callable[[float], None] | None = None) -> str:

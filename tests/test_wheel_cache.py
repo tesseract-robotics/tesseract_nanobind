@@ -73,4 +73,4 @@ def test_github_json_retries_a_transient_api_failure(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(wheel_cache.gh_cli.subprocess, "run", fake_run)
     monkeypatch.setattr(wheel_cache.gh_cli.time, "sleep", sleeps.append)
     assert wheel_cache.github_json("repos/org/project/actions/runs/1/jobs") == {"jobs": []}
-    assert sleeps == [15.0]
+    assert sleeps == [60.0]
