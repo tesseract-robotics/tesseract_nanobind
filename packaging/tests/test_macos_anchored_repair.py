@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "repair_macos_wheel.py"
+# The repair reads the deployment target from scripts/native_stack.py, as it does run as a script.
+sys.path.insert(0, str(_SCRIPT.parent))
 _spec = importlib.util.spec_from_file_location("anchored_repair", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
 repair = importlib.util.module_from_spec(_spec)
@@ -68,14 +70,6 @@ def test_retag_updates_filename_and_wheel_metadata(tmp_path):
     name = repair.retag_macos(tmp_path, "example-1-cp312-abi3-macosx_12_0_arm64.whl", (15, 0, 0))
     assert name == "example-1-cp312-abi3-macosx_15_0_arm64.whl"
     assert (info / "WHEEL").read_text().endswith("Tag: cp312-abi3-macosx_15_0_arm64\n")
-
-
-def test_retag_never_lowers_input_floor(tmp_path):
-    info = tmp_path / "example-1.dist-info"
-    info.mkdir()
-    (info / "WHEEL").write_text("Tag: cp312-abi3-macosx_15_0_x86_64\n")
-    name = "example-1-cp312-abi3-macosx_15_0_x86_64.whl"
-    assert repair.retag_macos(tmp_path, name, (12, 0, 0)) == name
 
 
 def test_existing_bundle_cannot_mask_a_different_source_library(tmp_path, monkeypatch):

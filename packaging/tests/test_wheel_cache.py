@@ -84,6 +84,7 @@ def prepare_discovery(tmp_path, monkeypatch):
         "image": "2026",
         "compiler": "gcc-13",
         "homebrew": "",
+        "libomp": "",
     }
     monkeypatch.setattr(cache, "build_environment", lambda *_: environment)
     monkeypatch.setattr(cache, "producer_revision", lambda *_: "actual-merge-revision")
