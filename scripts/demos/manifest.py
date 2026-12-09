@@ -73,13 +73,16 @@ class Entry:
     floor_size_m: float | None
     # Nothing moves: the player opens on the scene, with no timeline.
     static: bool = False
+    # The heading on `page` that the examples gallery's card links to, as its URL fragment.
+    anchor: str | None = None
 
     @classmethod
     def build(cls, raw: dict[str, Any]) -> Entry:
         """Validate a manifest `example` table.
 
         Raises:
-            ManifestEntryError: published without a camera, or excluded without a reason.
+            ManifestEntryError: published without a camera or an anchor, or excluded without a
+                reason.
         """
         module = raw.get("module")
         if not module:
@@ -93,6 +96,8 @@ class Entry:
         reason = raw.get("reason")
         if status is Status.PUBLISHED and camera is None:
             raise ManifestEntryError(f"{module}: a published entry needs a reviewed camera")
+        if status is Status.PUBLISHED and not raw.get("anchor"):
+            raise ManifestEntryError(f"{module}: a published entry needs its gallery card's anchor")
         if status is Status.PUBLISHED and reason:
             raise ManifestEntryError(f"{module}: published, yet has a reason to leave it out")
         if status is Status.EXCLUDED and not reason:
@@ -107,6 +112,7 @@ class Entry:
             camera,
             raw.get("floor_size_m"),
             raw.get("static", False),
+            raw.get("anchor"),
         )
 
 

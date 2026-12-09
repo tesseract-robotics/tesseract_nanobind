@@ -1,15 +1,19 @@
-"""Generate the player snippets the docs pages include. `pixi run -e docs demo-players`.
+"""Generate the player snippets and gallery cards the docs include.
 
-Every entry gets a file, empty until published, so a page can include one before a person
-has reviewed it. Standard library only, like `manifest.py`.
+Run it with `pixi run -e docs demo-players`. Every entry gets a file of each, empty until published, so a page can include one before a
+person has reviewed it. A snippet names a recording or poster only when it is there to serve,
+so no page links a demo file that was not fetched (#446). Standard library only, like
+`manifest.py`.
 """
 
 from __future__ import annotations
 
 import argparse
 import html
+import posixpath
 import re
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,8 +22,14 @@ from lock import DemoLock, read_lock
 from manifest import Entry, Status, load_manifest, player_query
 
 REPO = Path(__file__).resolve().parents[2]
+PYPROJECT = REPO / "pyproject.toml"
 DEMOS_DIR = REPO / "docs/demos"
 PLAYERS_DIR = DEMOS_DIR / "players"
+CARDS_DIR = DEMOS_DIR / "cards"
+# The examples gallery, under docs/, which includes the cards; their links resolve from here.
+GALLERY_DIR = "examples"
+SOURCE_URL = "https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples"
+_EXAMPLE_ENTRY_POINT = re.compile(r"^tesseract_robotics\.examples\.(\w+):main$")
 HERO_MODULE = "car_seat_example"
 HERO_SNIPPET = "hero.html"
 # From a page's URL, /<section>/<page>/, to the site root. For `data-src`, which only the
@@ -34,6 +44,10 @@ BYTES_PER_MB = 1e6
 # The label shows one decimal [MB]: below this it would say 0.0.
 SMALLEST_SHOWN_MB = 0.1
 _INCLUDE = re.compile(r'^--8<-- "docs/demos/players/(\w+)\.html"$', re.MULTILINE)
+
+
+class MissingConsoleScriptError(LookupError):
+    """A published entry's example has no console script for its gallery card to name."""
 
 
 def size_text(size_bytes: int) -> str:
@@ -63,6 +77,10 @@ def _player(
 
 def _always_present(_: str) -> bool:
     return True
+
+
+def _has_poster(entry: Entry, lock: DemoLock, present: Callable[[str], bool]) -> bool:
+    return entry.module in lock.posters and present(f"posters/{entry.module}.png")
 
 
 def snippets(
@@ -96,7 +114,7 @@ def snippets(
         return preview and entry.camera is not None and recorded(entry)
 
     def poster(entry: Entry) -> bool:
-        return entry.module in lock.posters and present(f"posters/{entry.module}.png")
+        return _has_poster(entry, lock, present)
 
     for e in entries:
         if e.status is Status.PUBLISHED and not plays(e):
@@ -117,25 +135,89 @@ def snippets(
     return files
 
 
+def console_scripts(pyproject: Path = PYPROJECT) -> dict[str, str]:
+    """Each example module's console script, from `[project.scripts]`."""
+    scripts = tomllib.loads(pyproject.read_text("utf-8"))["project"]["scripts"]
+    found = {}
+    for script, entry_point in scripts.items():
+        match = _EXAMPLE_ENTRY_POINT.match(entry_point)
+        if match is not None:
+            found[match[1]] = script
+    return found
+
+
+def _card(entry: Entry, script: str, with_poster: bool) -> str:
+    assert entry.anchor is not None  # Entry.build: a published entry has one.
+    link = f"{posixpath.relpath(entry.page, GALLERY_DIR)}#{entry.anchor}"
+    poster = f"{PAGE_SOURCE_TO_DOCS}demos/posters/{entry.module}.png"
+    body = (
+        f"**[{entry.title}]({link})** · [source]({SOURCE_URL}/{entry.module}.py)\n\n"
+        f"    {entry.blurb}\n\n"
+        f"    `{script}`\n"
+    )
+    if not with_poster:
+        return f"-   {body}"
+    return f"-   [![{entry.title} demo, opening frame]({poster})]({link})\n\n    {body}"
+
+
+def cards(
+    entries: list[Entry],
+    lock: DemoLock,
+    scripts: dict[str, str],
+    *,
+    present: Callable[[str], bool] = _always_present,
+) -> dict[str, str]:
+    """Every gallery card's file name and content: a grid-card list item per published entry.
+
+    A card shows its poster only when the lock lists it and it is present; without one the card
+    is its text, and a warning (#446). It does not need the recording: it links to the page.
+
+    Args:
+        entries: The manifest.
+        lock: What is recorded.
+        scripts: Each example module's console script, from `console_scripts`.
+        present: Whether a file under `docs/demos/` is there to serve, as for `snippets`.
+
+    Raises:
+        MissingConsoleScriptError: a published entry's example has no console script.
+    """
+    files = {}
+    for entry in entries:
+        if entry.status is not Status.PUBLISHED:
+            files[f"{entry.module}.md"] = ""
+            continue
+        if entry.module not in scripts:
+            raise MissingConsoleScriptError(f"{entry.module}: no console script in pyproject.toml")
+        with_poster = _has_poster(entry, lock, present)
+        if not with_poster:
+            warn(f"posters/{entry.module}.png: missing; the {entry.module} card has no poster")
+        files[f"{entry.module}.md"] = _card(entry, scripts[entry.module], with_poster)
+    return files
+
+
 def included_modules(page_text: str) -> list[str]:
     """The player snippets a page includes, by module."""
     return _INCLUDE.findall(page_text)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write the snippets."""
+    """Write the snippets and the cards."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true", help="include unreviewed recordings")
     args = parser.parse_args(argv)
-    PLAYERS_DIR.mkdir(parents=True, exist_ok=True)
-    on_disk = snippets(
-        load_manifest(),
-        read_lock(),
-        preview=args.preview,
-        present=lambda path: (DEMOS_DIR / path).is_file(),
-    )
-    for name, text in on_disk.items():
-        (PLAYERS_DIR / name).write_text(text, "utf-8")
+    entries, lock = load_manifest(), read_lock()
+
+    def on_disk(path: str) -> bool:
+        return (DEMOS_DIR / path).is_file()
+
+    written = {
+        PLAYERS_DIR: snippets(entries, lock, preview=args.preview, present=on_disk),
+        CARDS_DIR: cards(entries, lock, console_scripts(), present=on_disk),
+    }
+    for directory, files in written.items():
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (directory / name).write_text(text, "utf-8")
     return 0
 
 

@@ -1,5 +1,6 @@
 """Player snippets: players only for what a person reviewed, and each on its example's page."""
 
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -14,7 +15,15 @@ import players  # noqa: E402
 
 CAMERA = manifest.Camera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0), 0.6)
 SHOWN = manifest.Entry(
-    "shown", "examples/p.md", "Shown", "It plays.", manifest.Status.PUBLISHED, None, CAMERA, None
+    "shown",
+    "examples/p.md",
+    "Shown",
+    "It plays.",
+    manifest.Status.PUBLISHED,
+    None,
+    CAMERA,
+    None,
+    anchor="it-plays",
 )
 IN_REVIEW = manifest.Entry(
     "in_review", "examples/p.md", "In review", "B.", manifest.Status.EXCLUDED, "Wait.", CAMERA, None
@@ -114,6 +123,64 @@ def test_a_poster_that_was_not_fetched_is_left_out():
     ]
     assert "data-src=" in text
     assert "<img" not in text
+
+
+SCRIPTS = {"shown": "tesseract_shown", "in_review": "tesseract_in_review"}
+SHOWN_CARD = (
+    "-   [![Shown demo, opening frame](../demos/posters/shown.png)](p.md#it-plays)\n"
+    "\n"
+    "    **[Shown](p.md#it-plays)** · [source](https://github.com/tesseract-robotics/"
+    "tesseract_nanobind/blob/main/src/tesseract_robotics/examples/shown.py)\n"
+    "\n"
+    "    It plays.\n"
+    "\n"
+    "    `tesseract_shown`\n"
+)
+
+
+def test_a_gallery_card_shows_its_poster_linked_to_its_section():
+    assert players.cards([SHOWN], LOCK, SCRIPTS)["shown.md"] == SHOWN_CARD
+
+
+def test_a_card_links_a_page_outside_the_gallery_from_the_gallery():
+    elsewhere = dataclasses.replace(SHOWN, page="user-guide/v.md", anchor="x")
+    assert "](../user-guide/v.md#x)" in players.cards([elsewhere], LOCK, SCRIPTS)["shown.md"]
+
+
+def test_a_card_whose_poster_is_not_locked_references_no_poster(capsys):
+    no_poster = lock.DemoLock.build("1.1.1", "client", LOCK.recordings, {})
+    text = players.cards([SHOWN], no_poster, SCRIPTS)["shown.md"]
+    assert "posters/" not in text
+    assert text == SHOWN_CARD.split("\n", 2)[2].replace("    **[Shown]", "-   **[Shown]", 1)
+    assert "posters/shown.png" in capsys.readouterr().out
+
+
+def test_a_card_whose_poster_was_not_fetched_references_no_poster():
+    text = players.cards(
+        [SHOWN], LOCK, SCRIPTS, present=lambda path: not path.startswith("posters/")
+    )["shown.md"]
+    assert "posters/" not in text
+    assert text.startswith("-   **[Shown](p.md#it-plays)**")
+
+
+def test_a_card_does_not_need_the_recording():
+    text = players.cards([SHOWN], LOCK, SCRIPTS, present=lambda path: path.startswith("posters/"))
+    assert text["shown.md"] == SHOWN_CARD
+
+
+def test_an_unpublished_entry_has_an_empty_card():
+    assert players.cards([IN_REVIEW], LOCK, SCRIPTS)["in_review.md"] == ""
+
+
+def test_a_published_entry_without_a_console_script_fails():
+    with pytest.raises(players.MissingConsoleScriptError, match="shown"):
+        players.cards([SHOWN], LOCK, {})
+
+
+def test_every_example_module_has_its_console_script():
+    scripts = players.console_scripts()
+    assert scripts["car_seat_example"] == "tesseract_car_seat_example"
+    assert scripts["tesseract_material_mesh_viewer"] == "tesseract_material_mesh_viewer"
 
 
 def _page_text(page: str) -> str:

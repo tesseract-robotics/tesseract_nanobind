@@ -20,61 +20,19 @@ Cartesian toolpaths, orientation constraints, attach-and-place and multi-step pr
 
 <div class="grid cards" markdown>
 
--   [![Car seat demo, opening frame](../demos/posters/car_seat_example.png)](planning.md#multi-step-with-task-composer-car-seat)
+--8<-- "docs/demos/cards/car_seat_example.md"
 
-    **[Car seat](planning.md#multi-step-with-task-composer-car-seat)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/car_seat_example.py)
+--8<-- "docs/demos/cards/pick_and_place_example.md"
 
-    Picks a seat off a conveyor and places it through a car's door opening, on a rail-mounted robot.
+--8<-- "docs/demos/cards/raster_example.md"
 
-    `tesseract_car_seat_example`
+--8<-- "docs/demos/cards/puzzle_piece_auxillary_axes_example.md"
 
--   [![Pick and place demo, opening frame](../demos/posters/pick_and_place_example.png)](planning.md#pick-and-place)
+--8<-- "docs/demos/cards/chain_example.md"
 
-    **[Pick and place](planning.md#pick-and-place)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/pick_and_place_example.py)
+--8<-- "docs/demos/cards/glass_upright_example.md"
 
-    Picks a box, attaches it to the tool and places it on a shelf.
-
-    `tesseract_pick_and_place_example`
-
--   [![Raster demo, opening frame](../demos/posters/raster_example.png)](planning.md#raster-pattern)
-
-    **[Raster](planning.md#raster-pattern)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/raster_example.py)
-
-    An industrial raster pattern, as used for welding or milling.
-
-    `tesseract_raster_example`
-
--   [![Puzzle piece demo, opening frame](../demos/posters/puzzle_piece_auxillary_axes_example.png)](planning.md#9-dof-with-external-axis-puzzle-piece)
-
-    **[Puzzle piece](planning.md#9-dof-with-external-axis-puzzle-piece)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/puzzle_piece_auxillary_axes_example.py)
-
-    A 9-DOF Cartesian toolpath: a robot and two auxiliary axes grind a part's edge.
-
-    `tesseract_puzzle_piece_auxillary_axes_example`
-
--   [![Chained raster demo, opening frame](../demos/posters/chain_example.png)](planning.md#descartes-trajopt-chaining)
-
-    **[Chained raster](planning.md#descartes-trajopt-chaining)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/chain_example.py)
-
-    A raster planned with Descartes and refined with TrajOpt.
-
-    `tesseract_chain_example`
-
--   [![Glass upright demo, opening frame](../demos/posters/glass_upright_example.png)](planning.md#glass-upright-orientation-constraint)
-
-    **[Glass upright](planning.md#glass-upright-orientation-constraint)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/glass_upright_example.py)
-
-    Moves a tool while an orientation constraint keeps it upright.
-
-    `tesseract_glass_upright_example`
-
--   [![Basic Cartesian demo, opening frame](../demos/posters/basic_cartesian_example.png)](planning.md#basic-cartesian)
-
-    **[Basic Cartesian](planning.md#basic-cartesian)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/basic_cartesian_example.py)
-
-    A Cartesian path planned with TrajOpt.
-
-    `tesseract_basic_cartesian_example`
+--8<-- "docs/demos/cards/basic_cartesian_example.md"
 
 </div>
 
@@ -84,21 +42,9 @@ OMPL alone, and OMPL followed by TrajOpt.
 
 <div class="grid cards" markdown>
 
--   [![Freespace OMPL demo, opening frame](../demos/posters/freespace_ompl_example.png)](ompl.md#freespace-ompl)
+--8<-- "docs/demos/cards/freespace_ompl_example.md"
 
-    **[Freespace OMPL](ompl.md#freespace-ompl)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/freespace_ompl_example.py)
-
-    Freespace motion around an obstacle, planned with OMPL.
-
-    `tesseract_freespace_ompl_example`
-
--   [![Freespace hybrid demo, opening frame](../demos/posters/freespace_hybrid_example.png)](ompl.md#hybrid-planning-ompl-trajopt)
-
-    **[Freespace hybrid](ompl.md#hybrid-planning-ompl-trajopt)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/freespace_hybrid_example.py)
-
-    OMPL finds a path around an obstacle; TrajOpt smooths it.
-
-    `tesseract_freespace_hybrid_example`
+--8<-- "docs/demos/cards/freespace_hybrid_example.md"
 
 </div>
 
@@ -108,29 +54,11 @@ Replanning while the world changes.
 
 <div class="grid cards" markdown>
 
--   [![Online planning demo, opening frame](../demos/posters/online_planning_example.png)](online-planning.md#overview)
+--8<-- "docs/demos/cards/online_planning_example.md"
 
-    **[Online planning](online-planning.md#overview)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/online_planning_example.py)
+--8<-- "docs/demos/cards/online_planning_sqp_example.md"
 
-    Replans the gantry's run while a person walks up to the arm and back.
-
-    `tesseract_online_planning_example`
-
--   [![Online planning, SQP demo, opening frame](../demos/posters/online_planning_sqp_example.png)](online-planning.md#low-level-sqp-example)
-
-    **[Online planning, SQP](online-planning.md#low-level-sqp-example)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/online_planning_sqp_example.py)
-
-    Replanning through the low-level SQP API, one warm-started solve per tick.
-
-    `tesseract_online_planning_sqp_example`
-
--   [![Python constraints demo, opening frame](../demos/posters/python_constraints_example.png)](python-constraints.md#what-you-are-watching)
-
-    **[Python constraints](python-constraints.md#what-you-are-watching)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/python_constraints_example.py)
-
-    Seven rules written in Python, switched on one after another in a live loop: one solve per frame, a gauge per rule, the solve time against the frame.
-
-    `tesseract_python_constraints_example`
+--8<-- "docs/demos/cards/python_constraints_example.md"
 
 </div>
 
@@ -140,69 +68,21 @@ Point clouds, signed distance fields, workcells, scene graphs and geometry.
 
 <div class="grid cards" markdown>
 
--   [![Point cloud collision demo, opening frame](../demos/posters/pointcloud_octree_collision_example.png)](basic.md#point-cloud-octree-example)
+--8<-- "docs/demos/cards/pointcloud_octree_collision_example.md"
 
-    **[Point cloud collision](basic.md#point-cloud-octree-example)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/pointcloud_octree_collision_example.py)
+--8<-- "docs/demos/cards/sdf_collision_example.md"
 
-    Plans around an obstacle known only as a point cloud, through an octree.
+--8<-- "docs/demos/cards/twc_workcell_positioner_viewer.md"
 
-    `tesseract_pointcloud_octree_collision_example`
+--8<-- "docs/demos/cards/abb_irb2400_viewer.md"
 
--   [![SDF collision demo, opening frame](../demos/posters/sdf_collision_example.png)](collision.md#signed-distance-field)
+--8<-- "docs/demos/cards/scene_graph_example.md"
 
-    **[SDF collision](collision.md#signed-distance-field)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/sdf_collision_example.py)
+--8<-- "docs/demos/cards/geometry_showcase_example.md"
 
-    A probe swept through a signed distance field.
+--8<-- "docs/demos/cards/shapes_viewer.md"
 
-    `tesseract_sdf_collision_example`
-
--   [![TWC workcell demo, opening frame](../demos/posters/twc_workcell_positioner_viewer.png)](../user-guide/viewer.md#industrial-workcells)
-
-    **[TWC workcell](../user-guide/viewer.md#industrial-workcells)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/twc_workcell_positioner_viewer.py)
-
-    An industrial workcell: a robot on a 12 m rail, beside a positioner.
-
-    `tesseract_twc_workcell_positioner_viewer`
-
--   [![ABB IRB2400 demo, opening frame](../demos/posters/abb_irb2400_viewer.png)](planning.md#visualization)
-
-    **[ABB IRB2400](planning.md#visualization)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/abb_irb2400_viewer.py)
-
-    Plans a move on the ABB IRB2400 and draws its TCP path.
-
-    `tesseract_abb_irb2400_viewer`
-
--   [![Scene graph demo, opening frame](../demos/posters/scene_graph_example.png)](basic.md#scene-graph-example)
-
-    **[Scene graph](basic.md#scene-graph-example)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/scene_graph_example.py)
-
-    A robot built from a scene graph.
-
-    `tesseract_scene_graph_example`
-
--   [![Geometry showcase demo, opening frame](../demos/posters/geometry_showcase_example.png)](basic.md#geometry-showcase)
-
-    **[Geometry showcase](basic.md#geometry-showcase)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/geometry_showcase_example.py)
-
-    Every geometry type the environment holds: box, sphere, cylinder, mesh and more.
-
-    `tesseract_geometry_showcase_example`
-
--   [![Shapes demo, opening frame](../demos/posters/shapes_viewer.png)](geometry.md#shapes)
-
-    **[Shapes](geometry.md#shapes)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/shapes_viewer.py)
-
-    Primitive shapes in the viewer.
-
-    `tesseract_shapes_viewer`
-
--   [![Material mesh demo, opening frame](../demos/posters/tesseract_material_mesh_viewer.png)](geometry.md#material-mesh)
-
-    **[Material mesh](geometry.md#material-mesh)** · [source](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/tesseract_material_mesh_viewer.py)
-
-    A mesh with materials and textures.
-
-    `tesseract_material_mesh_viewer`
+--8<-- "docs/demos/cards/tesseract_material_mesh_viewer.md"
 
 </div>
 
