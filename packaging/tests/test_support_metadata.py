@@ -20,6 +20,5 @@ def test_support_extra_matches_resolved_binding_version(monkeypatch, version):
         config["project"], config["tool"]["scikit-build"]["metadata"]
     )
     assert metadata["version"] == version
-    assert metadata["optional-dependencies"] == {
-        "support": [f"tesseract-robotics-nanobind-support=={version}"]
-    }
+    assert f"tesseract-robotics-nanobind-support=={version}" in metadata["dependencies"]
+    assert "support" not in metadata.get("optional-dependencies", {})
