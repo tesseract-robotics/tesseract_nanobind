@@ -1,6 +1,8 @@
 """The demo manifest covers every viewer example, and its entries obey their rules."""
 
+import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,7 @@ PUBLISHED = {
     "blurb": "B",
     "status": "published",
     "camera": CAMERA,
+    "anchor": "a",
 }
 EXCLUDED = {
     "module": "m",
@@ -51,6 +54,55 @@ def test_every_entry_names_a_docs_page_that_exists():
         assert (REPO / "docs" / entry.page).is_file(), entry.module
 
 
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^\s{0,4}#{1,6}\s+(?P<text>.+?)\s*#*\s*$")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _slugify(text: str) -> str:
+    """`markdown.extensions.toc.slugify`, the rule `mkdocs.yml`'s `toc` uses (no `slugify` set).
+
+    Copied: `markdown` is a docs-env dependency, not a test one. The heading's inline markup is
+    stripped first, as toc does after rendering: code-span backticks and link targets.
+    """
+    text = _LINK.sub(r"\1", text).replace("`", "")
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^\w\s-]", "", text).strip().lower()
+    return re.sub(r"[-\s]+", "-", text)
+
+
+def _heading_slugs(page_text: str) -> set[str]:
+    slugs, in_fence = set(), False
+    for line in page_text.splitlines():
+        if _FENCE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and (heading := _HEADING.match(line)):
+            slugs.add(_slugify(heading["text"]))
+    return slugs
+
+
+@pytest.mark.parametrize(
+    ("heading", "slug"),
+    [
+        ("Descartes + TrajOpt chaining", "descartes-trajopt-chaining"),
+        ("Point cloud → octree example", "point-cloud-octree-example"),
+        ("9-DOF with external axis (puzzle piece)", "9-dof-with-external-axis-puzzle-piece"),
+    ],
+)
+def test_the_slug_rule_matches_toc(heading, slug):
+    assert _slugify(heading) == slug
+
+
+def test_every_published_anchor_is_a_heading_on_its_page():
+    wrong = [
+        f"{entry.module}: #{entry.anchor} on {entry.page}"
+        for entry in manifest.load_manifest()
+        if entry.status is manifest.Status.PUBLISHED
+        and entry.anchor not in _heading_slugs((REPO / "docs" / entry.page).read_text("utf-8"))
+    ]
+    assert wrong == []
+
+
 def test_a_new_viewer_example_is_noticed(tmp_path):
     (tmp_path / "new_viewer.py").write_text("with TesseractViewer() as viewer:\n    pass\n")
     (tmp_path / "not_a_viewer.py").write_text("print('no')\n")
@@ -66,6 +118,12 @@ def test_the_hero_keeps_its_chosen_camera():
 def test_a_published_entry_needs_a_camera():
     raw = {key: value for key, value in PUBLISHED.items() if key != "camera"}
     with pytest.raises(manifest.ManifestEntryError, match="camera"):
+        manifest.Entry.build(raw)
+
+
+def test_a_published_entry_needs_the_anchor_its_gallery_card_links_to():
+    raw = {key: value for key, value in PUBLISHED.items() if key != "anchor"}
+    with pytest.raises(manifest.ManifestEntryError, match="anchor"):
         manifest.Entry.build(raw)
 
 
