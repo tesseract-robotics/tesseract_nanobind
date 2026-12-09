@@ -91,6 +91,14 @@ code carries it explicitly instead: the emitters' `FramedPose` pairs a pose with
   and raises when used later.
 - An object whose code lives in a plugin library keeps the object that owns that library alive
   (`keep_alive<0, 1>` on `clone()`, the contact-manager and kinematics getters): gh-72.
+- A C++ `shared_ptr` converted from a Python object owns a Python reference (nanobind's
+  `py_deleter`) that the cyclic GC cannot see. A type that stores such pointers to objects that
+  can be Python subclasses (whose methods reach their module's globals) reports them with
+  `nb::type_slots` `tp_traverse` / `tp_clear`, or a cycle through it is never collected and
+  nanobind reports it as leaked at exit. Report a reference only when the object owns its
+  control block alone (the GC would otherwise clear an object another C++ owner still uses), and
+  never read a member another thread may write without the GIL. `TrajOptQPProblem` and
+  `TrustRegionSQPSolver` do this (`src/bindings/trajopt_sqp.cpp`): gh-456.
 - Paths are `str | os.PathLike` where the argument can only be a path; where a `str` could also
   be content (URDF text, YAML text), the path overload takes `os.PathLike` only (`StrictPath`).
 - Binary archives are `bytes`.
