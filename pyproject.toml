@@ -367,6 +367,22 @@ numpy = "*"
 scipy = "*"
 llvm-openmp = "*"
 
+# packaging/tests: the wheel workflow's own scripts (wheel_cache, repair_macos_wheel,
+# check_wheel_sources, the support metadata), no bindings and no C++ stack. The default solve
+# group pins these at the versions the dev env runs them with.
+[tool.pixi.feature.packaging-test.dependencies]
+python = "*"
+pytest = "*"
+pytest-timeout = "*"  # pyproject sets `timeout`; --strict-config refuses it without the plugin
+pyyaml = "*"
+scikit-build-core = "*"
+setuptools-scm = "*"
+git = "*"  # test_wheel_sources reads the submodule gitlinks
+
+[tool.pixi.feature.packaging-test.tasks]
+# --noconftest: tests/conftest.py imports the extension modules, the root one reads .env.
+test-packaging = { cmd = "python -m pytest --noconftest -p no:cacheprovider packaging/tests", description = "Tests of the wheel workflow's scripts; no bindings needed" }
+
 # Docs: the build reads the committed .pyi stubs through PYTHONPATH=src, exactly like the
 # Docs workflow, so this env carries no C++ stack.
 [tool.pixi.feature.docs.dependencies]
@@ -451,3 +467,4 @@ wheel-openmp = { features = ["wheel-test", "wheel-py312", "wheel-openmp"], no-de
 # Own solve group: libclang 22 must not move libcxx/llvm-openmp in the env CI builds wheels from.
 audit = { features = ["audit"], solve-group = "audit" }
 docs = { features = ["docs"], no-default-feature = true, solve-group = "docs" }
+packaging-test = { features = ["packaging-test"], no-default-feature = true, solve-group = "default" }

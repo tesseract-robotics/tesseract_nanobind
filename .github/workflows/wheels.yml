@@ -53,6 +53,27 @@ env:
   NB_BUILD_REQS: scikit-build-core>=0.11 nanobind==2.12.0 setuptools-scm>=10.1.1 wheel
 
 jobs:
+  # packaging/tests: the scripts this workflow runs (wheel_cache, repair_macos_wheel,
+  # check_wheel_sources) and the support package's metadata. Outside the suite's testpaths and
+  # free of the bindings, so no build job runs them; they start with the builds and take seconds.
+  # One Linux leg: the scripts' platform cases are unit tests with the tools mocked.
+  packaging-tests:
+    runs-on: ubuntu-24.04
+    # A cold pixi env install takes under a minute; a hung job otherwise holds a runner for 6 h.
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v6
+    - uses: prefix-dev/setup-pixi@v0.8.0
+      with:
+        pixi-version: v0.70.1
+        # Explicit, as in the build jobs: setup-pixi's manifest auto-detection fails on this pyproject.toml.
+        manifest-path: pyproject.toml
+        environments: packaging-test
+        locked: true
+        cache: true
+    - name: packaging/tests
+      run: pixi run --frozen -e packaging-test test-packaging
+
   build-ubuntu:
     name: native-linux-${{ matrix.config.arch }}
     timeout-minutes: 180
@@ -798,7 +819,7 @@ jobs:
     # PyPI trusted publishing: the PyPI project must list this workflow (wheels.yml) and the
     # `pypi` environment as a trusted publisher
     # every build job, its gates and its per-Python tests must pass
-    needs: [build-ubuntu, build-win, build-macos, test-artifacts, test-wheel-openmp]
+    needs: [packaging-tests, build-ubuntu, build-win, build-macos, test-artifacts, test-wheel-openmp]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     environment: pypi
