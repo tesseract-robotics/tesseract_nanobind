@@ -434,6 +434,7 @@ def colcon_command(stack: Stack) -> tuple[list[str], dict[str, str]]:
         "-DTESSERACT_ENABLE_EXAMPLES=OFF",
         "-DTESSERACT_PLUGIN_FACTORY_CALLBACKS=ON",
         "-DTESSERACT_BUILD_TRAJOPT_IFOPT=ON",
+        "-DTESSERACT_BUILD_TOPPRA=ON",
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         *(f"-D{variable}={PLUGIN_PATH_PLACEHOLDER}" for variable in PLUGIN_PATH_VARIABLES),
     ]

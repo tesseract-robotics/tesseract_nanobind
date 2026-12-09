@@ -382,6 +382,316 @@ class RuckigTrajectorySmoothingCompositeProfile(tesseract_robotics.command_langu
 class RuckigTrajectorySmoothing(TimeParameterization):
     def __init__(self, name: str = 'RuckigTrajectorySmoothing') -> None: ...
 
+class ToppraCompositeProfile(tesseract_robotics.command_language.Profile):
+    def __init__(self) -> None: ...
+
+    @property
+    def override_limits(self) -> bool:
+        """
+        Use `velocity_limits` / `acceleration_limits` instead of the joint group's.
+        """
+
+    @override_limits.setter
+    def override_limits(self, arg: bool, /) -> None: ...
+
+    @property
+    def velocity_limits(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 2), order='F')]:
+        """
+        Per-joint (lower, upper) velocity limits [m/s or rad/s], used when `override_limits`.
+        """
+
+    @velocity_limits.setter
+    def velocity_limits(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None, 2), order='F')] | Sequence[Sequence[float]], /) -> None: ...
+
+    @property
+    def acceleration_limits(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 2), order='F')]:
+        """
+        Per-joint (lower, upper) acceleration limits [m/s² or rad/s²], used when `override_limits`.
+        """
+
+    @acceleration_limits.setter
+    def acceleration_limits(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None, 2), order='F')] | Sequence[Sequence[float]], /) -> None: ...
+
+    @property
+    def max_velocity_scaling_factor(self) -> float:
+        """Fraction of the velocity limits to plan with, in (0, 1]."""
+
+    @max_velocity_scaling_factor.setter
+    def max_velocity_scaling_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def max_acceleration_scaling_factor(self) -> float:
+        """Fraction of the acceleration limits to plan with, in (0, 1]."""
+
+    @max_acceleration_scaling_factor.setter
+    def max_acceleration_scaling_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def max_translational_velocity(self) -> float:
+        """Tool speed limit [m/s]; not enforced unless positive."""
+
+    @max_translational_velocity.setter
+    def max_translational_velocity(self, arg: float, /) -> None: ...
+
+    @property
+    def max_rotational_velocity(self) -> float:
+        """Tool angular speed limit [rad/s]; not enforced unless positive."""
+
+    @max_rotational_velocity.setter
+    def max_rotational_velocity(self, arg: float, /) -> None: ...
+
+    @property
+    def max_translational_acceleration(self) -> float:
+        """Tool acceleration limit [m/s²]; not enforced unless positive."""
+
+    @max_translational_acceleration.setter
+    def max_translational_acceleration(self, arg: float, /) -> None: ...
+
+    @property
+    def max_rotational_acceleration(self) -> float:
+        """
+        Tool angular acceleration limit [rad/s²]; not enforced unless positive.
+        """
+
+    @max_rotational_acceleration.setter
+    def max_rotational_acceleration(self, arg: float, /) -> None: ...
+
+    @property
+    def cartesian_acceleration_polygon_sides(self) -> int:
+        """
+        Sides of the polygon approximating the tool acceleration limit from inside, a multiple of four; a mixed acceleration loses at most 1 - cos(pi / sides) of the limit.
+        """
+
+    @cartesian_acceleration_polygon_sides.setter
+    def cartesian_acceleration_polygon_sides(self, arg: int, /) -> None: ...
+
+    @property
+    def limit_torque(self) -> bool:
+        """
+        Limit the joint torques, from the rigid-body dynamics of the environment's scene graph (Pinocchio).
+        """
+
+    @limit_torque.setter
+    def limit_torque(self, arg: bool, /) -> None: ...
+
+    @property
+    def torque_limits(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Per-joint torque [Nm] or force [N] limits; empty: the effort limits of the scene graph.
+        """
+
+    @torque_limits.setter
+    def torque_limits(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], /) -> None: ...
+
+    @property
+    def max_torque_scaling_factor(self) -> float:
+        """Fraction of the torque limits to plan with, in (0, 1]."""
+
+    @max_torque_scaling_factor.setter
+    def max_torque_scaling_factor(self, arg: float, /) -> None: ...
+
+    @property
+    def coulomb_friction(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Per-joint Coulomb friction, in the units of the torque limits; empty: none.
+        """
+
+    @coulomb_friction.setter
+    def coulomb_friction(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], /) -> None: ...
+
+    @property
+    def viscous_friction(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Per-joint viscous friction, torque per joint velocity; empty: none."""
+
+    @viscous_friction.setter
+    def viscous_friction(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], /) -> None: ...
+
+    @property
+    def payload_mass(self) -> float:
+        """
+        Mass of a payload carried by the tool frame [kg]; none unless positive.
+        """
+
+    @payload_mass.setter
+    def payload_mass(self, arg: float, /) -> None: ...
+
+    @property
+    def payload_center_of_mass(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')]:
+        """Centre of mass of the payload in the tool frame [m]."""
+
+    @payload_center_of_mass.setter
+    def payload_center_of_mass(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], /) -> None: ...
+
+    @property
+    def payload_inertia(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3, 3), order='F')]:
+        """
+        Rotational inertia of the payload about its centre of mass, in the tool frame [kg m²].
+        """
+
+    @payload_inertia.setter
+    def payload_inertia(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(3, 3), order='F')] | Sequence[Sequence[float]], /) -> None: ...
+
+    @property
+    def max_path_deviation(self) -> float:
+        """
+        Largest joint difference [rad] the interpolating spline may stray from the straight segments between waypoints; beyond it the parameterization fails.
+        """
+
+    @max_path_deviation.setter
+    def max_path_deviation(self, arg: float, /) -> None: ...
+
+    @property
+    def max_grid_step(self) -> float:
+        """
+        Largest step [rad of joint-space path length] between the grid points where the limits are enforced.
+        """
+
+    @max_grid_step.setter
+    def max_grid_step(self, arg: float, /) -> None: ...
+
+    @property
+    def min_angle_change(self) -> float:
+        """
+        At least one joint must change by more than this [rad] for a waypoint to be kept.
+        """
+
+    @min_angle_change.setter
+    def min_angle_change(self, arg: float, /) -> None: ...
+
+    @property
+    def limit_tolerance(self) -> float:
+        """
+        How far any limit may be used beyond 1 along the motion, checked also between grid points.
+        """
+
+    @limit_tolerance.setter
+    def limit_tolerance(self, arg: float, /) -> None: ...
+
+    @property
+    def verification_samples(self) -> int:
+        """
+        Evenly spaced positions between neighbouring grid points at which the limits are checked.
+        """
+
+    @verification_samples.setter
+    def verification_samples(self, arg: int, /) -> None: ...
+
+    @property
+    def max_tightening_rounds(self) -> int:
+        """How often the limits may be tightened and the problem solved again."""
+
+    @max_tightening_rounds.setter
+    def max_tightening_rounds(self, arg: int, /) -> None: ...
+
+    @property
+    def allow_best_effort(self) -> bool:
+        """
+        Return the trajectory even if a limit is still exceeded after the last round; the excess is logged and reported.
+        """
+
+    @allow_best_effort.setter
+    def allow_best_effort(self, arg: bool, /) -> None: ...
+
+    @staticmethod
+    def createKey() -> int:
+        """The key every profile of this class carries in a ProfileDictionary."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __ne__(self, other: object, /) -> bool: ...
+
+    __hash__: None = None
+
+class ToppraMoveProfile(tesseract_robotics.command_language.Profile):
+    """
+    Tool limits for the stretch of path leading to one move's waypoint, overriding the composite profile's. Not positive: the composite profile's limit; infinity lifts it for this move.
+    """
+
+    def __init__(self) -> None: ...
+
+    @property
+    def max_translational_velocity(self) -> float:
+        """Tool speed limit [m/s]."""
+
+    @max_translational_velocity.setter
+    def max_translational_velocity(self, arg: float, /) -> None: ...
+
+    @property
+    def max_rotational_velocity(self) -> float:
+        """Tool angular speed limit [rad/s]."""
+
+    @max_rotational_velocity.setter
+    def max_rotational_velocity(self, arg: float, /) -> None: ...
+
+    @property
+    def max_translational_acceleration(self) -> float:
+        """Tool acceleration limit [m/s²]."""
+
+    @max_translational_acceleration.setter
+    def max_translational_acceleration(self, arg: float, /) -> None: ...
+
+    @property
+    def max_rotational_acceleration(self) -> float:
+        """Tool angular acceleration limit [rad/s²]."""
+
+    @max_rotational_acceleration.setter
+    def max_rotational_acceleration(self, arg: float, /) -> None: ...
+
+    @staticmethod
+    def createKey() -> int:
+        """The key every profile of this class carries in a ProfileDictionary."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __ne__(self, other: object, /) -> bool: ...
+
+    __hash__: None = None
+
+class ToppraParameterizationReport:
+    def __init__(self) -> None: ...
+
+    @property
+    def success(self) -> bool:
+        """True if velocity, acceleration and time were written to the waypoints."""
+
+    @success.setter
+    def success(self, arg: bool, /) -> None: ...
+
+    @property
+    def worst_limit_ratio(self) -> float:
+        """
+        Largest use of any limit along the motion, also between grid points; 1 means a limit is exactly reached.
+        """
+
+    @worst_limit_ratio.setter
+    def worst_limit_ratio(self, arg: float, /) -> None: ...
+
+    @property
+    def worst_limit(self) -> str:
+        """The limit that is used most."""
+
+    @worst_limit.setter
+    def worst_limit(self, arg: str, /) -> None: ...
+
+    @property
+    def tightening_rounds(self) -> int:
+        """How often the limits were tightened and the problem solved again."""
+
+    @tightening_rounds.setter
+    def tightening_rounds(self, arg: int, /) -> None: ...
+
+class ToppraParameterization(TimeParameterization):
+    """
+    Time-optimal path parameterization by reachability analysis (TOPP-RA): joint velocity, acceleration and torque limits and tool speed and acceleration limits, verified between grid points. Preserves the path.
+    """
+
+    def __init__(self, name: str = 'TOPPRA') -> None: ...
+
+    def computeWithReport(self, composite_instruction: tesseract_robotics.command_language.CompositeInstruction, env: tesseract_robotics.environment.Environment, profiles: tesseract_robotics.command_language.ProfileDictionary) -> ToppraParameterizationReport:
+        """
+        As compute, and reports how far the limits are used along the resulting motion.
+        """
+
 class ScalingsLengthError(ValueError):
     """rescaleTimings got a scalings list that is not len(program) long."""
 

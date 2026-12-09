@@ -20,4 +20,6 @@ packages = [
   "fcl", "ompl", "taskflow",
   "bullet3[multithreading,double-precision,rtti]",
   "ccd[double-precision]", "gperftools",
+  # The toppra backend of the time parameterization (overlay ports, vcpkg has neither)
+  "toppra", "pinocchio",
 ]

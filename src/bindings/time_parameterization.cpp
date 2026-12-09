@@ -18,6 +18,8 @@
 #include <tesseract/time_parameterization/kdl/constant_tcp_speed_parameterization_profiles.h>
 #include <tesseract/time_parameterization/ruckig/ruckig_trajectory_smoothing.h>
 #include <tesseract/time_parameterization/ruckig/ruckig_trajectory_smoothing_profiles.h>
+#include <tesseract/time_parameterization/toppra/toppra_parameterization.h>
+#include <tesseract/time_parameterization/toppra/toppra_parameterization_profiles.h>
 #include <tesseract/time_parameterization/utils.h>
 
 // tesseract_command_language
@@ -224,6 +226,67 @@ NB_MODULE(time_parameterization, m) {
     // ========== RuckigTrajectorySmoothing ==========
     nb::class_<tp::RuckigTrajectorySmoothing, tp::TimeParameterization>(m, "RuckigTrajectorySmoothing")
         .def(nb::init<std::string>(), "name"_a = "RuckigTrajectorySmoothing");
+
+    // ========== ToppraCompositeProfile ==========
+    auto toppra_composite_profile = nb::class_<tp::ToppraCompositeProfile, tc::Profile>(m, "ToppraCompositeProfile")
+        .def(nb::init<>())
+        .def_rw("override_limits", &tp::ToppraCompositeProfile::override_limits, "Use `velocity_limits` / `acceleration_limits` instead of the joint group's.")
+        .def_rw("velocity_limits", &tp::ToppraCompositeProfile::velocity_limits, "Per-joint (lower, upper) velocity limits [m/s or rad/s], used when `override_limits`.")
+        .def_rw("acceleration_limits", &tp::ToppraCompositeProfile::acceleration_limits, "Per-joint (lower, upper) acceleration limits [m/s² or rad/s²], used when `override_limits`.")
+        .def_rw("max_velocity_scaling_factor", &tp::ToppraCompositeProfile::max_velocity_scaling_factor, "Fraction of the velocity limits to plan with, in (0, 1].")
+        .def_rw("max_acceleration_scaling_factor", &tp::ToppraCompositeProfile::max_acceleration_scaling_factor, "Fraction of the acceleration limits to plan with, in (0, 1].")
+        .def_rw("max_translational_velocity", &tp::ToppraCompositeProfile::max_translational_velocity, "Tool speed limit [m/s]; not enforced unless positive.")
+        .def_rw("max_rotational_velocity", &tp::ToppraCompositeProfile::max_rotational_velocity, "Tool angular speed limit [rad/s]; not enforced unless positive.")
+        .def_rw("max_translational_acceleration", &tp::ToppraCompositeProfile::max_translational_acceleration, "Tool acceleration limit [m/s²]; not enforced unless positive.")
+        .def_rw("max_rotational_acceleration", &tp::ToppraCompositeProfile::max_rotational_acceleration, "Tool angular acceleration limit [rad/s²]; not enforced unless positive.")
+        .def_rw("cartesian_acceleration_polygon_sides", &tp::ToppraCompositeProfile::cartesian_acceleration_polygon_sides, "Sides of the polygon approximating the tool acceleration limit from inside, a multiple of four; a mixed acceleration loses at most 1 - cos(pi / sides) of the limit.")
+        .def_rw("limit_torque", &tp::ToppraCompositeProfile::limit_torque, "Limit the joint torques, from the rigid-body dynamics of the environment's scene graph (Pinocchio).")
+        .def_rw("torque_limits", &tp::ToppraCompositeProfile::torque_limits, "Per-joint torque [Nm] or force [N] limits; empty: the effort limits of the scene graph.")
+        .def_rw("max_torque_scaling_factor", &tp::ToppraCompositeProfile::max_torque_scaling_factor, "Fraction of the torque limits to plan with, in (0, 1].")
+        .def_rw("coulomb_friction", &tp::ToppraCompositeProfile::coulomb_friction, "Per-joint Coulomb friction, in the units of the torque limits; empty: none.")
+        .def_rw("viscous_friction", &tp::ToppraCompositeProfile::viscous_friction, "Per-joint viscous friction, torque per joint velocity; empty: none.")
+        .def_rw("payload_mass", &tp::ToppraCompositeProfile::payload_mass, "Mass of a payload carried by the tool frame [kg]; none unless positive.")
+        .def_rw("payload_center_of_mass", &tp::ToppraCompositeProfile::payload_center_of_mass, "Centre of mass of the payload in the tool frame [m].")
+        .def_rw("payload_inertia", &tp::ToppraCompositeProfile::payload_inertia, "Rotational inertia of the payload about its centre of mass, in the tool frame [kg m²].")
+        .def_rw("max_path_deviation", &tp::ToppraCompositeProfile::max_path_deviation, "Largest joint difference [rad] the interpolating spline may stray from the straight segments between waypoints; beyond it the parameterization fails.")
+        .def_rw("max_grid_step", &tp::ToppraCompositeProfile::max_grid_step, "Largest step [rad of joint-space path length] between the grid points where the limits are enforced.")
+        .def_rw("min_angle_change", &tp::ToppraCompositeProfile::min_angle_change, "At least one joint must change by more than this [rad] for a waypoint to be kept.")
+        .def_rw("limit_tolerance", &tp::ToppraCompositeProfile::limit_tolerance, "How far any limit may be used beyond 1 along the motion, checked also between grid points.")
+        .def_rw("verification_samples", &tp::ToppraCompositeProfile::verification_samples, "Evenly spaced positions between neighbouring grid points at which the limits are checked.")
+        .def_rw("max_tightening_rounds", &tp::ToppraCompositeProfile::max_tightening_rounds, "How often the limits may be tightened and the problem solved again.")
+        .def_rw("allow_best_effort", &tp::ToppraCompositeProfile::allow_best_effort, "Return the trajectory even if a limit is still exceeded after the last round; the excess is logged and reported.")
+        .def_static("createKey", &tc::Profile::createKey<tp::ToppraCompositeProfile>, "The key every profile of this class carries in a ProfileDictionary.");
+    bind_value_equality(toppra_composite_profile);
+
+    // ========== ToppraMoveProfile ==========
+    auto toppra_move_profile = nb::class_<tp::ToppraMoveProfile, tc::Profile>(m, "ToppraMoveProfile",
+        "Tool limits for the stretch of path leading to one move's waypoint, overriding the composite profile's. "
+        "Not positive: the composite profile's limit; infinity lifts it for this move.")
+        .def(nb::init<>())
+        .def_rw("max_translational_velocity", &tp::ToppraMoveProfile::max_translational_velocity, "Tool speed limit [m/s].")
+        .def_rw("max_rotational_velocity", &tp::ToppraMoveProfile::max_rotational_velocity, "Tool angular speed limit [rad/s].")
+        .def_rw("max_translational_acceleration", &tp::ToppraMoveProfile::max_translational_acceleration, "Tool acceleration limit [m/s²].")
+        .def_rw("max_rotational_acceleration", &tp::ToppraMoveProfile::max_rotational_acceleration, "Tool angular acceleration limit [rad/s²].")
+        .def_static("createKey", &tc::Profile::createKey<tp::ToppraMoveProfile>, "The key every profile of this class carries in a ProfileDictionary.");
+    bind_value_equality(toppra_move_profile);
+
+    // ========== ToppraParameterizationReport ==========
+    nb::class_<tp::ToppraParameterizationReport>(m, "ToppraParameterizationReport")
+        .def(nb::init<>())
+        .def_rw("success", &tp::ToppraParameterizationReport::success, "True if velocity, acceleration and time were written to the waypoints.")
+        .def_rw("worst_limit_ratio", &tp::ToppraParameterizationReport::worst_limit_ratio, "Largest use of any limit along the motion, also between grid points; 1 means a limit is exactly reached.")
+        .def_rw("worst_limit", &tp::ToppraParameterizationReport::worst_limit, "The limit that is used most.")
+        .def_rw("tightening_rounds", &tp::ToppraParameterizationReport::tightening_rounds, "How often the limits were tightened and the problem solved again.");
+
+    // ========== ToppraParameterization ==========
+    nb::class_<tp::ToppraParameterization, tp::TimeParameterization>(m, "ToppraParameterization",
+        "Time-optimal path parameterization by reachability analysis (TOPP-RA): joint velocity, acceleration and "
+        "torque limits and tool speed and acceleration limits, verified between grid points. Preserves the path.")
+        .def(nb::init<std::string>(), "name"_a = "TOPPRA")
+        // GIL released as for compute: it scales with trajectory length and only reads env.
+        .def("computeWithReport", &tp::ToppraParameterization::computeWithReport,
+             "composite_instruction"_a, "env"_a, "profiles"_a, nb::call_guard<nb::gil_scoped_release>(),
+             "As compute, and reports how far the limits are used along the resulting motion.");
 
     // ========== Utilities ==========
     nb::exception<ScalingsLengthError>(m, "ScalingsLengthError", PyExc_ValueError)

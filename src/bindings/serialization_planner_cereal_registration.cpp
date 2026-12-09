@@ -19,4 +19,5 @@
 #include <tesseract/time_parameterization/isp/cereal_serialization.h>
 #include <tesseract/time_parameterization/kdl/cereal_serialization.h>
 #include <tesseract/time_parameterization/ruckig/cereal_serialization.h>
+#include <tesseract/time_parameterization/toppra/cereal_serialization.h>
 #include <tesseract/time_parameterization/totg/cereal_serialization.h>

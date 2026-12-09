@@ -40,6 +40,10 @@ from tesseract_robotics.time_parameterization import (
     TimeOptimalTrajectoryGeneration,
     TimeOptimalTrajectoryGenerationCompositeProfile,
     TimeParameterization,
+    ToppraCompositeProfile,
+    ToppraMoveProfile,
+    ToppraParameterization,
+    ToppraParameterizationReport,
     rescaleTimings,
 )
 
@@ -538,6 +542,8 @@ PROFILE_FIELD_CHANGES = [
     (IterativeSplineParameterizationMoveProfile, "max_velocity_scaling_factor", 0.5),
     (ConstantTCPSpeedParameterizationCompositeProfile, "max_translational_velocity", 0.5),
     (RuckigTrajectorySmoothingCompositeProfile, "duration_extension_fraction", 1.5),
+    (ToppraCompositeProfile, "max_translational_velocity", 0.5),
+    (ToppraMoveProfile, "max_translational_velocity", 0.5),
 ]
 
 
@@ -594,3 +600,70 @@ def test_totg_acceleration_on_accelerating_phase_between_collinear_waypoints(abb
     assert traj.getAcceleration(3)[0] == pytest.approx(-a_max, rel=TOTG_ACCEL_REL_TOL)
     # Accelerating side: reads exactly 0.0 today.
     assert traj.getAcceleration(1)[0] == pytest.approx(a_max, rel=TOTG_ACCEL_REL_TOL)
+
+
+# ---------------------------------------------------------------------------
+# TOPP-RA (tesseract_planning#830, #844)
+# ---------------------------------------------------------------------------
+
+
+def _toppra(env, profile, num=100):
+    """TOPP-RA on a dense IRB2400 sweep: the backend needs waypoints close enough for its spline."""
+    program = _abb_program(num=num, span=1.0)
+    profiles = ProfileDictionary()
+    profiles.addProfile("TOPPRA", "DEFAULT", profile)
+    report = ToppraParameterization().computeWithReport(program, env, profiles)
+    return program, report
+
+
+def test_toppra_name_and_report_type():
+    assert ToppraParameterization().getName() == "TOPPRA"
+    assert isinstance(ToppraParameterizationReport(), ToppraParameterizationReport)
+
+
+def test_toppra_keeps_the_limits(abb_env):
+    program, report = _toppra(abb_env, ToppraCompositeProfile())
+    assert report.success
+    assert report.worst_limit_ratio <= 1.0 + ToppraCompositeProfile().limit_tolerance
+    assert report.worst_limit in ("joint velocity", "joint acceleration")
+    times = _times(program)
+    assert times[0] == 0.0
+    assert np.all(np.diff(times) > 0.0)
+
+
+def test_toppra_tool_speed_slows_the_motion(abb_env):
+    free, _ = _toppra(abb_env, ToppraCompositeProfile())
+    profile = ToppraCompositeProfile()
+    profile.max_translational_velocity = 0.1
+    limited, report = _toppra(abb_env, profile)
+    assert report.success
+    assert _times(limited)[-1] > _times(free)[-1]
+
+
+def test_toppra_torque_fields_round_trip():
+    profile = ToppraCompositeProfile()
+    profile.limit_torque = True
+    profile.torque_limits = np.full(6, 100.0)
+    profile.payload_center_of_mass = np.array([0.0, 0.0, 0.1])
+    profile.payload_inertia = np.diag([0.1, 0.2, 0.3])
+    np.testing.assert_array_equal(profile.torque_limits, np.full(6, 100.0))
+    np.testing.assert_array_equal(profile.payload_center_of_mass, [0.0, 0.0, 0.1])
+    np.testing.assert_array_equal(profile.payload_inertia, np.diag([0.1, 0.2, 0.3]))
+
+
+def test_toppra_torque_limits_apply(abb_env):
+    """A 10 kg payload: generous limits plan as without, limits it cannot hold against gravity fail."""
+    generous = ToppraCompositeProfile()
+    generous.limit_torque = True
+    generous.torque_limits = np.full(6, 1e6)
+    generous.payload_mass = 10.0
+    _, report = _toppra(abb_env, generous)
+    assert report.success
+    assert report.worst_limit != "joint torque"
+
+    weak = ToppraCompositeProfile()
+    weak.limit_torque = True
+    weak.torque_limits = np.full(6, 1e-3)
+    weak.payload_mass = 10.0
+    _, report = _toppra(abb_env, weak)
+    assert not report.success
