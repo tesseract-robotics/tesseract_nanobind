@@ -1,11 +1,14 @@
 """Artifact reuse must respect source changes and producer trust boundaries."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+# The cache imports scripts/gh_cli.py, as it does run as a script.
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def load_cache_module():

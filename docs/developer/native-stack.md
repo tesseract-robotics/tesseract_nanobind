@@ -87,6 +87,15 @@ published between `vcpkg` and `colcon`, and Windows verifies the OMPL RNG state 
 is unchanged: when it restores one, the steps are skipped. `scripts/native_stack.toml` is the one
 place the vcpkg revision and package list are declared.
 
+A restored install is reused only when `git diff` between its producer run and `HEAD` touches no
+`NATIVE_INPUTS` prefix (`scripts/wheel_cache.py`); editing any of them cold-rebuilds every platform
+once. The discovery's `gh` calls go through `scripts/gh_cli.py`, deliberately outside those
+prefixes: a failed request whose stderr names an HTTP 5xx or 429, a secondary rate limit or a
+dropped connection is retried `GH_ATTEMPTS` times in all, waiting `GH_RETRY_BASE_DELAY_S` (15 s)
+then doubling. Any other failure, or one still failing after the last attempt, raises
+`GhCommandError` (`GhRetriesExhaustedError`) carrying gh's stderr: an API failure is an error, never
+a cache miss.
+
 ## Changing the stack
 
 - A different upstream commit: edit `dependencies.rosinstall`.

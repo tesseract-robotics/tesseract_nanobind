@@ -2,12 +2,15 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 _SCRIPT = Path(__file__).parent.parent / "scripts" / "wheel_cache.py"
+# The cache imports scripts/gh_cli.py, as it does run as a script.
+sys.path.insert(0, str(_SCRIPT.parent))
 _spec = importlib.util.spec_from_file_location("wheel_cache", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
 wheel_cache = importlib.util.module_from_spec(_spec)
@@ -51,3 +54,23 @@ def test_native_artifact_name_carries_the_libomp(tmp_path: Path) -> None:
     }
     name = wheel_cache.native_artifact_name(environment)
     assert name.endswith("gcc-16.1.0-llvm-openmp-23.1.5-hdb3d66b_0")
+
+
+def test_retry_policy_is_not_a_native_input() -> None:
+    # Retuning how API calls are retried must not cold-rebuild every platform's stack.
+    assert not wheel_cache.native_inputs_changed(["scripts/gh_cli.py"])
+    assert wheel_cache.native_inputs_changed(["scripts/wheel_cache.py"])
+
+
+def test_github_json_retries_a_transient_api_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [(1, "gh: Server Error (HTTP 502)\n", ""), (0, "", '{"jobs": []}\n')]
+
+    def fake_run(args, **kwargs) -> subprocess.CompletedProcess[str]:
+        returncode, stderr, stdout = outcomes.pop(0)
+        return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(wheel_cache.gh_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(wheel_cache.gh_cli.time, "sleep", sleeps.append)
+    assert wheel_cache.github_json("repos/org/project/actions/runs/1/jobs") == {"jobs": []}
+    assert sleeps == [15.0]
