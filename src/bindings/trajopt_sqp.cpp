@@ -9,6 +9,8 @@
 #include "tesseract_nb.h"
 #include "osqp_settings_bindings.h"
 
+#include <unordered_set>
+
 // OsqpEigen - must be included BEFORE trajopt_sqp headers to complete forward declaration
 #include <OsqpEigen/Solver.hpp>
 
@@ -192,6 +194,149 @@ private:
 
     tsqp::QPProblem* problem_;
 };
+
+// ========== Cyclic GC support (gh-456) ==========
+// nanobind's shared_ptr caster gives each C++ shared_ptr it builds from a Python object a new
+// control block whose py_deleter owns one reference to that object (nanobind stl/shared_ptr.h).
+// A TrajOptQPProblem keeps such shared_ptrs to its sets; a TrustRegionSQPSolver to its QP solver,
+// problem and callbacks. A Python subclass instance (a ConstraintSet or an SQPCallback) reaches
+// its module's globals through its class's methods, and those globals hold the problem or
+// solver: a cycle with one edge in C++, which the cyclic GC cannot see. Such a cycle was never
+// collected; at exit nanobind reported all of it as leaked. The two types report those
+// references (tp_traverse) and release them (tp_clear).
+//
+// A reference is reported only when its control block belongs to the reporting object alone.
+// A block that C++ also shares elsewhere (a callback a TrajOptIfoptSolverProfile still lists)
+// is not reported: the GC could otherwise judge the Python object unreachable and clear it
+// while that other owner still uses it. Not reporting costs at most a cycle left uncollected.
+
+namespace {
+using PyOwner = nb::detail::py_deleter;
+
+// The deleter holding a Python reference in ptr's control block; null if C++ owns ptr outright
+template <class T>
+const PyOwner* python_owner(const std::shared_ptr<T>& ptr) {
+    return std::get_deleter<PyOwner>(ptr);
+}
+
+// A TrajOptQPProblem that keeps its own copy of every set it holds through a Python reference.
+// TrajOptQPProblem keeps the sets in its private Implementation and stores a set only once
+// linkWithVariables and its row-bounds check have passed (trajopt_qp_problem.cpp, trajopt
+// 98b85d5), so a copy taken after the base call returns is of a set the base holds. The copy
+// keeps the control block, and with it the deleter traverse reads, alive for as long as this
+// object, whatever trajopt does with its own. A set reaches these overrides only as an argument
+// converted from Python, a block no other C++ object keeps, and no binding hands a set's
+// shared_ptr back out. The variables are not kept: every linked set shares their block, and a
+// NodesVariables is not a GC-tracked type.
+class TrajOptQPProblemBinding final : public tsqp::TrajOptQPProblem {
+public:
+    explicit TrajOptQPProblemBinding(std::shared_ptr<trajopt_ifopt::Variables> variables)
+        : tsqp::TrajOptQPProblem(std::move(variables)) {}
+
+    void addConstraintSet(std::shared_ptr<trajopt_ifopt::ConstraintSet> constraint_set) override {
+        tsqp::TrajOptQPProblem::addConstraintSet(constraint_set);
+        keep(std::move(constraint_set));
+    }
+    void addCostSet(std::shared_ptr<trajopt_ifopt::ConstraintSet> constraint_set,
+                    tsqp::CostPenaltyType penalty_type) override {
+        tsqp::TrajOptQPProblem::addCostSet(constraint_set, penalty_type);
+        keep(std::move(constraint_set));
+    }
+
+    // One entry per control block holding a Python reference, so each is reported once
+    const std::vector<std::shared_ptr<trajopt_ifopt::ConstraintSet>>& pythonOwnedSets() const { return sets_; }
+
+private:
+    // A block added twice (possible from C++ only) holds one Python reference: kept once
+    void keep(std::shared_ptr<trajopt_ifopt::ConstraintSet> set) {
+        const PyOwner* owner = python_owner(set);
+        if (owner == nullptr)
+            return;
+        for (const auto& kept : sets_)
+            if (python_owner(kept) == owner)
+                return;
+        sets_.push_back(std::move(set));
+    }
+
+    std::vector<std::shared_ptr<trajopt_ifopt::ConstraintSet>> sets_;
+};
+
+// TrustRegionSQPSolver keeps its callbacks protected
+struct TrustRegionSQPSolverAccess : tsqp::TrustRegionSQPSolver {
+    static const std::vector<std::shared_ptr<tsqp::SQPCallback>>& callbacks(const tsqp::TrustRegionSQPSolver& s) {
+        return s.*(&TrustRegionSQPSolverAccess::callbacks_);
+    }
+};
+
+// The solvers inside solve(), which releases the GIL and then assigns qp_problem (init()). The
+// GC must not read qp_problem meanwhile. Read and written with the GIL held; never freed, as a
+// solve may still be running on a C++ thread at shutdown.
+std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>& solvers_in_solve() {
+    static auto* solvers = new std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>;
+    return *solvers;
+}
+
+int trajopt_qp_problem_traverse(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));  // heap type
+    if (!nb::inst_ready(self))
+        return 0;
+    for (const auto& set : nb::inst_ptr<TrajOptQPProblemBinding>(self)->pythonOwnedSets())
+        Py_VISIT(python_owner(set)->o);
+    return 0;
+}
+
+// The Python object whose reference ptr's control block holds, if that block is ptr's alone.
+// Not racy: the GC reads this with the GIL held, and the only code that runs on the solver
+// without the GIL is solve(), which never copies qp_solver or a callback (it calls them through
+// -> and iterates callbacks_ by reference, trust_region_sqp_solver.cpp, trajopt 98b85d5), and
+// whose qp_problem traverse does not read (solvers_in_solve). So meanwhile a count can only
+// fall, and a stale count above 1 leaves the reference unreported: the object is kept, never
+// cleared early.
+template <class T>
+PyObject* exclusive_python_owner(const std::shared_ptr<T>& ptr) {
+    const PyOwner* owner = python_owner(ptr);
+    return owner != nullptr && ptr.use_count() == 1 ? owner->o : nullptr;
+}
+
+// The solver's Python references, read live: qp_solver and qp_problem are public and
+// reassignable. Also bound for solvers C++ built (TrajOptIfoptSolverProfile.create), whose
+// callbacks share their blocks with the profile's list: the use count leaves those out.
+int trust_region_sqp_solver_traverse(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));  // heap type
+    if (!nb::inst_ready(self))
+        return 0;
+    const auto& solver = *nb::inst_ptr<tsqp::TrustRegionSQPSolver>(self);
+    Py_VISIT(exclusive_python_owner(solver.qp_solver));
+    if (solvers_in_solve().count(&solver) == 0)
+        Py_VISIT(exclusive_python_owner(solver.qp_problem));
+    for (const auto& callback : TrustRegionSQPSolverAccess::callbacks(solver))
+        Py_VISIT(exclusive_python_owner(callback));
+    return 0;
+}
+
+// Destroys the C++ object, which drops its Python references; the instance stays, uninitialized
+// (nanobind raises on any further use), until its last reference goes. The problem's sets are
+// held inside trajopt's Implementation and cannot be released one by one. The GC clears an
+// object only when every reference to it was reported by another unreachable object: a C++
+// holder that did not report its reference (a solver mid-solve, a shared block) keeps it alive.
+int clear_by_destructing(PyObject* self) {
+    if (nb::inst_ready(self))
+        nb::inst_destruct(self);
+    return 0;
+}
+
+PyType_Slot trajopt_qp_problem_slots[] = {
+    { Py_tp_traverse, (void*)trajopt_qp_problem_traverse },
+    { Py_tp_clear, (void*)clear_by_destructing },
+    { 0, nullptr },
+};
+
+PyType_Slot trust_region_sqp_solver_slots[] = {
+    { Py_tp_traverse, (void*)trust_region_sqp_solver_traverse },
+    { Py_tp_clear, (void*)clear_by_destructing },
+    { 0, nullptr },
+};
+}  // namespace
 
 // Trampoline for SQPCallback (allow Python subclasses)
 class PySQPCallback : public tsqp::SQPCallback {
@@ -580,14 +725,16 @@ NB_MODULE(trajopt_sqp, m) {
     // (trajopt_ifopt_motion_planner.cpp): costs and constraints go straight in. Its exact merit
     // weights each cost row by its coefficient, as its convex model does, and counts
     // every cost term once; it keeps one merit coefficient per constraint set.
-    nb::class_<tsqp::TrajOptQPProblem, tsqp::QPProblem>(
+    // Bound as TrajOptQPProblemBinding, which records the Python references for the GC (gh-456)
+    nb::class_<TrajOptQPProblemBinding, tsqp::QPProblem>(
         m, "TrajOptQPProblem",
         "QP problem over trajopt_ifopt variables: the problem tesseract_planning's\n"
-        "TrajOpt-Ifopt planner builds. Costs and constraints are added directly.")
+        "TrajOpt-Ifopt planner builds. Costs and constraints are added directly.",
+        nb::type_slots(trajopt_qp_problem_slots))
         .def(nb::init<std::shared_ptr<trajopt_ifopt::Variables>>(), "variables"_a,
              "Construct over the optimization variables (e.g. createNodesVariables(...))")
-        .def("addConstraintSet", &tsqp::TrajOptQPProblem::addConstraintSet, "constraint_set"_a)
-        .def("addCostSet", &tsqp::TrajOptQPProblem::addCostSet,
+        .def("addConstraintSet", &TrajOptQPProblemBinding::addConstraintSet, "constraint_set"_a)
+        .def("addCostSet", &TrajOptQPProblemBinding::addCostSet,
              "constraint_set"_a, "penalty_type"_a)
         .def("setup", &tsqp::TrajOptQPProblem::setup)
         .def("convexify", &tsqp::TrajOptQPProblem::convexify)
@@ -682,13 +829,25 @@ NB_MODULE(trajopt_sqp, m) {
         "  - init(qp_prob): Initialize solver with problem\n"
         "  - stepSQPSolver(): Run ONE SQP iteration (for real-time control)\n"
         "  - getResults(): Get current optimization results\n"
-        "  - setBoxSize(): Control trust region size")
+        "  - setBoxSize(): Control trust region size",
+        nb::type_slots(trust_region_sqp_solver_slots))
         .def(nb::init<std::shared_ptr<tsqp::QPSolver>>(), "qp_solver"_a,
              "Construct with a QP solver (e.g., OSQPEigenSolver)")
         .def("init", &tsqp::TrustRegionSQPSolver::init, "qp_prob"_a,
              "Initialize the solver with a QP problem for incremental solving")
-        .def("solve", &tsqp::TrustRegionSQPSolver::solve, "qp_prob"_a,
-             "Run complete SQP optimization", nb::call_guard<nb::gil_scoped_release>())
+        .def("solve",
+             [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {
+                 auto& in_solve = solvers_in_solve();
+                 in_solve.insert(&self);
+                 struct Leave {  // after the GIL is back; also when solve raises
+                     std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>& in_solve;
+                     const tsqp::TrustRegionSQPSolver* solver;
+                     ~Leave() { in_solve.erase(in_solve.find(solver)); }
+                 } leave{ in_solve, &self };
+                 nb::gil_scoped_release release;
+                 self.solve(qp_prob);
+             },
+             "qp_prob"_a, "Run complete SQP optimization")
         .def("stepSQPSolver", &tsqp::TrustRegionSQPSolver::stepSQPSolver,
              "Run a SINGLE SQP convexification step.\n\n"
              "Used for online planning, where the caller updates the problem between steps.\n\n"

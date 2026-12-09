@@ -4,8 +4,8 @@
 def child_stderr(stderr: str) -> str:
     """The child's stderr from its first traceback on, or all of it when there is none.
 
-    Every child prints nanobind's leak report (about 1.4 kB) at exit, after any traceback, so a
-    tail such as `stderr[-500:]` shows only the report.
+    A child may print nanobind's leak report (about 1.4 kB) at exit, after any traceback, so a
+    tail such as `stderr[-500:]` may show only the report.
 
     Args:
         stderr: The child's captured stderr.
