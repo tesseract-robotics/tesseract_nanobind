@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import gh_cli
+
+# Path prefixes that can change the installed C++ stack. gh_cli is deliberately not one.
 NATIVE_INPUTS = (
     "dependencies.rosinstall",
     ".github/workflows/wheels.yml",
@@ -117,7 +120,7 @@ def native_artifact_name(environment: dict[str, str]) -> str:
 
 
 def github_json(endpoint: str) -> dict:
-    return json.loads(command("gh", "api", endpoint))
+    return json.loads(gh_cli.run_gh("api", endpoint))
 
 
 def platform_succeeded(repository: str, run: dict, platform: str) -> bool:
@@ -145,8 +148,7 @@ def unchanged_native_inputs(root: Path, revision: str) -> bool:
 def producer_revision(repository: str, run_id: int, name: str, work: Path) -> str:
     """Read the actual checkout revision, including GitHub's PR merge commit."""
     target = work / str(run_id)
-    command(
-        "gh",
+    gh_cli.run_gh(
         "run",
         "download",
         str(run_id),
