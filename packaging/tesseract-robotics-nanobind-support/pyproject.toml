@@ -47,4 +47,8 @@ packages = ["tesseract_robotics_support"]
 [tool.setuptools_scm]
 root = "../.."
 tag.regex = "^(?P<version>\\d+\\.\\d+\\.\\d+\\.\\d+(?:rc\\d+)?)$"
+# Only four-part tags, as in the bindings' pyproject.toml.
+scm.git.describe_command = [
+    "git", "describe", "--dirty", "--tags", "--long", "--abbrev=40", "--match", "*[0-9].*[0-9].*[0-9].*[0-9]*",
+]
 local_scheme = "no-local-version"
