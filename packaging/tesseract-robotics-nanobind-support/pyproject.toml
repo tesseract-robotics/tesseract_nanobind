@@ -12,7 +12,7 @@
 # tesseract's own config does not name (contact_manager_config.py; pyyaml reads and writes it).
 
 [build-system]
-requires = ["setuptools>=77", "setuptools-scm>=8", "pyyaml"]
+requires = ["setuptools>=77", "setuptools-scm>=10.1.1", "pyyaml"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -46,5 +46,5 @@ packages = ["tesseract_robotics_support"]
 # (a tag build pins both with SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<NAME>).
 [tool.setuptools_scm]
 root = "../.."
-tag_regex = "^(?P<version>\\d+\\.\\d+\\.\\d+\\.\\d+(?:rc\\d+)?)$"
+tag.regex = "^(?P<version>\\d+\\.\\d+\\.\\d+\\.\\d+(?:rc\\d+)?)$"
 local_scheme = "no-local-version"
