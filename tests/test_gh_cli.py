@@ -29,7 +29,7 @@ NOT_FOUND = "gh: Not Found (HTTP 404)\n"
 # The retry contract, spelled out rather than read back from the module, so a policy that
 # stops retrying cannot pass by also changing what the tests expect.
 ATTEMPTS = 4
-BACKOFF_S = [15.0, 30.0, 60.0]
+BACKOFF_S = [60.0, 120.0, 240.0]
 
 
 class FakeGh:
@@ -125,6 +125,25 @@ def test_primary_rate_limit_is_not_retried(sleeps, monkeypatch):
         (1, 'Get "https://api.github.com/": net/http: TLS handshake timeout', True),
         (1, 'Get "https://api.github.com/": dial tcp 140.82.112.6:443: i/o timeout', True),
         (1, 'Get "https://api.github.com/": unexpected EOF', True),
+        (1, 'Post "https://api.github.com/graphql": EOF', True),
+        (1, 'Get "https://api.github.com/": EOF\nexit status 1', True),
+        (
+            1,
+            'Get "https://api.github.com/": dial tcp 140.82.112.6:443: connect: connection refused',
+            True,
+        ),
+        (1, 'Get "https://api.github.com/": http2: client connection lost', True),
+        (1, 'Get "https://api.github.com/": stream error: stream ID 3; INTERNAL_ERROR', True),
+        (
+            1,
+            'Get "https://api.github.com/": net/http: request canceled'
+            " (Client.Timeout exceeded while awaiting headers)",
+            True,
+        ),
+        (1, 'Get "https://api.github.com/": context deadline exceeded', True),
+        (1, "gh: invalid key: EOFMARK", False),
+        (1, "gh: API rate limit exceeded for installation ID 1. (HTTP 403)", False),
+        (1, "gh: API rate limit exceeded for installation ID 1. (HTTP 429)", False),
         (1, NOT_FOUND, False),
         (1, "gh: Bad credentials (HTTP 401)", False),
         (4, "gh: Server Error (HTTP 502)", False),
