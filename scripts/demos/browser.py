@@ -7,8 +7,10 @@ import functools
 import http.server
 import io
 import json
+import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,7 +26,10 @@ from websockets.sync.client import connect
 from websockets.sync.connection import Connection
 
 REPO = Path(__file__).resolve().parents[2]
-CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+# Where Chrome installs on macOS, which keeps it off PATH.
+MAC_CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+# Chrome and Chromium executables on Linux, in order of preference.
+CHROME_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 CHROME_START_TIMEOUT_S = 15.0
 START_POLL_S = 0.25
 # How long one wait for a browser event blocks before looking at the clock again [s].
@@ -44,6 +49,26 @@ def scratch_dir() -> Path:
 
 class BrowserError(RuntimeError):
     """Chrome is missing, did not start, or refused a command."""
+
+
+def find_chrome() -> Path:
+    """Chrome at its macOS install path, or else the first of `CHROME_NAMES` on PATH.
+
+    Raises:
+        BrowserError: neither is there.
+    """
+    if MAC_CHROME.exists():
+        return MAC_CHROME
+    for name in CHROME_NAMES:
+        if found := shutil.which(name):
+            return Path(found)
+    raise BrowserError(f"Chrome not found at {MAC_CHROME} or on PATH as any of {CHROME_NAMES}")
+
+
+def chrome_gpu_flags() -> list[str]:
+    """The GPU flags: Metal on macOS; elsewhere Chrome picks its own ANGLE backend."""
+    gpu = ["--enable-gpu", "--ignore-gpu-blocklist"]
+    return ["--use-angle=metal", *gpu] if sys.platform == "darwin" else gpu
 
 
 class StaticServer(http.server.ThreadingHTTPServer):
@@ -122,8 +147,7 @@ class Browser:
     """A static file server over `root` and headless Chrome, for as long as the context lasts."""
 
     def __init__(self, root: Path) -> None:
-        if not CHROME.exists():
-            raise BrowserError(f"Chrome not found at {CHROME}")
+        self._chrome_path = find_chrome()
         self._root = root
 
     def __enter__(self) -> Browser:
@@ -133,12 +157,10 @@ class Browser:
         self._profile = tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="chrome-")
         self._chrome = subprocess.Popen(
             [
-                str(CHROME),
+                str(self._chrome_path),
                 "--headless=new",
                 "--no-first-run",
-                "--use-angle=metal",
-                "--enable-gpu",
-                "--ignore-gpu-blocklist",
+                *chrome_gpu_flags(),
                 f"--remote-debugging-port={self._cdp_port}",
                 f"--user-data-dir={self._profile.name}",
                 "about:blank",
