@@ -394,6 +394,8 @@ for var in vars_list:
 
 | What | How |
 |---|---|
+| Values | `f(q)` returns one value per row of `lower` / `upper`: shape `(n_rows,)`, before range rows are split. Any other shape raises `ValueShapeError`. |
+| Jacobian shape | `jacobian(q)` returns `(n_rows, n_dof)`, `n_dof` the waypoint's joint count. Any other shape, a transposed `(n_dof, n_rows)` included, raises `JacobianShapeError`. |
 | Jacobian | by default a forward difference over that waypoint's joints (`calcForwardNumJac`, `n_dof + 1` calls to `f`), placed in the waypoint's columns. Override `jacobian(q)` where an analytic one is cheap. |
 | Range rows | a row with `lower < upper`, both finite, is split into two one-sided rows, as `SPLIT_TO_TWO_INEQUALITIES` does, because `TrajOptQPProblem` takes no range row. |
 | Weight | `coeff` is the merit coefficient, one value or one per row. |

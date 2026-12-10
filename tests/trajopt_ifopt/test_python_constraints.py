@@ -23,9 +23,11 @@ from tesseract_robotics.trajopt_ifopt.python_constraints import (
     ElbowUp,
     HoldAxis,
     InvertedBoundsError,
+    JacobianShapeError,
     PointsDown,
     PyConstraint,
     StayDexterous,
+    ValueShapeError,
     WatchTheTool,
     WorldHold,
 )
@@ -156,6 +158,75 @@ def test_mismatched_bounds_raise(manip):
     ):
         PyConstraint("bad", var, [0.0, 2.0], [1.0, 1.0])
     assert issubclass(BoundsShapeError, ValueError) and issubclass(InvertedBoundsError, ValueError)
+
+
+class _TwoRows(PyConstraint):
+    """Two rows on the first two joints; `values` / `jac` override what `f` / `jacobian` return."""
+
+    def __init__(self, var, values=None, jac=None):
+        super().__init__("two_rows", var, [-np.inf, -np.inf], [1.0, 1.0])
+        self._values, self._jac = values, jac
+
+    def f(self, q):
+        return q[:2] if self._values is None else self._values(q)
+
+    def jacobian(self, q):
+        return super().jacobian(q) if self._jac is None else self._jac(q)
+
+
+def _two_rows(manip, **kwargs):
+    nodes = _nodes(manip, [Q])
+    c = _TwoRows(nodes.getNodes()[0].getVar("joints"), **kwargs)
+    c.linkWithVariables(nodes)
+    return c
+
+
+def _jac(q):
+    return np.eye(2, len(q))
+
+
+def test_the_default_jacobian_has_the_contract_shape(manip):
+    c = _two_rows(manip)
+    np.testing.assert_allclose(c.getValues(), Q[:2])
+    np.testing.assert_allclose(c.getJacobian().toarray(), np.eye(2, 6), atol=JAC_ATOL)
+
+
+@pytest.mark.parametrize(
+    ("values", "shape"),
+    [
+        (lambda q: q[:3], r"\(3,\)"),  # one too many
+        (lambda q: q[:1], r"\(1,\)"),  # one too few
+        (lambda q: q[:2].reshape(2, 1), r"\(2, 1\)"),  # a column, not a row of values
+    ],
+    ids=["too_many", "too_few", "column"],
+)
+def test_values_of_the_wrong_shape_raise(manip, values, shape):
+    c = _two_rows(manip, values=values)
+    with pytest.raises(
+        ValueShapeError, match=rf"two_rows: f\(q\) must return shape \(2,\), got {shape}"
+    ):
+        c.getValues()
+    assert issubclass(ValueShapeError, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("jac", "shape"),
+    [
+        (lambda q: _jac(q).T, r"\(6, 2\)"),  # transposed
+        (lambda q: _jac(q)[:, :5], r"\(2, 5\)"),  # a column short
+        (lambda q: _jac(q)[:1], r"\(1, 6\)"),  # a row short
+        (lambda q: _jac(q)[None], r"\(1, 2, 6\)"),  # an extra axis
+    ],
+    ids=["transposed", "columns", "rows", "3d"],
+)
+def test_a_jacobian_of_the_wrong_shape_raises(manip, jac, shape):
+    c = _two_rows(manip, jac=jac)
+    with pytest.raises(
+        JacobianShapeError,
+        match=rf"two_rows: jacobian\(q\) must return shape \(2, 6\), got {shape}",
+    ):
+        c.getJacobian()
+    assert issubclass(JacobianShapeError, ValueError)
 
 
 def test_clearance_margin_must_exceed_d_max(manip, robot):
