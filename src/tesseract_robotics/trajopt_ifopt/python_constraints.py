@@ -62,6 +62,14 @@ class InvertedBoundsError(ValueError):
     """A row's lower bound is above its upper bound."""
 
 
+class ValueShapeError(ValueError):
+    """`f(q)` does not return one value per row of `lower` / `upper`."""
+
+
+class JacobianShapeError(ValueError):
+    """`jacobian(q)` does not return shape (rows of `lower` / `upper`, joints of the waypoint)."""
+
+
 class ClearanceMarginError(ValueError):
     """`Clearance`'s `d_max` is not below its contact margin, so the upper bound is never seen."""
 
@@ -133,16 +141,24 @@ class PyConstraint(ConstraintSet):
             self._row_map
         ]
         self._bounds = bounds
+        # rows of f before range rows are split; the solver sees _rows
+        self._n_values = lows.size
         self._rows = len(row_map)
 
     # -- what a subclass writes ------------------------------------------------------------
 
     def f(self, q: np.ndarray) -> npt.ArrayLike:
-        """The rule's values at joint values `q` (one waypoint)."""
+        """The rule's values at joint values `q` (one waypoint), one per row of `lower` / `upper`.
+
+        `getValues` raises `ValueShapeError` unless the result has shape (rows,).
+        """
         raise NotImplementedError
 
     def jacobian(self, q: np.ndarray) -> np.ndarray:
-        """d f / d q, shape (rows, n_dof). Default: forward difference over `q`."""
+        """d f / d q, shape (rows, n_dof). Default: forward difference over `q`.
+
+        `getJacobian` raises `JacobianShapeError` for any other shape, a transposed one included.
+        """
         return calcForwardNumJac(
             lambda x: np.asarray(self.f(x), dtype=float), q, self.epsilon
         ).toarray()
@@ -151,7 +167,12 @@ class PyConstraint(ConstraintSet):
 
     @override
     def getValues(self) -> np.ndarray:
-        return np.asarray(self.f(np.asarray(self.var.value())), dtype=float).ravel()[self._row_map]
+        values = np.asarray(self.f(np.asarray(self.var.value())), dtype=float)
+        if values.shape != (self._n_values,):
+            raise ValueShapeError(
+                f"{self.getName()}: f(q) must return shape ({self._n_values},), got {values.shape}"
+            )
+        return values[self._row_map]
 
     @override
     def getBounds(self) -> list[Bounds]:
@@ -160,10 +181,16 @@ class PyConstraint(ConstraintSet):
     @override
     def getJacobian(self) -> scipy.sparse.csr_matrix:
         n_vars = self.getVariables().getRows()
-        block = np.asarray(self.jacobian(np.asarray(self.var.value())), dtype=float)
-        block = block.reshape(-1, block.shape[-1])[self._row_map]
+        q = np.asarray(self.var.value())
+        n_dof = q.size
+        block = np.asarray(self.jacobian(q), dtype=float)
+        if block.shape != (self._n_values, n_dof):
+            raise JacobianShapeError(
+                f"{self.getName()}: jacobian(q) must return shape ({self._n_values}, {n_dof}),"
+                f" got {block.shape}"
+            )
+        block = block[self._row_map]
         # a dense block in this waypoint's columns, built straight in CSR form
-        n_dof = block.shape[1]
         indices = np.tile(np.arange(self.var.getIndex(), self.var.getIndex() + n_dof), self._rows)
         indptr = np.arange(0, self._rows * n_dof + 1, n_dof)
         return scipy.sparse.csr_matrix((block.ravel(), indices, indptr), shape=(self._rows, n_vars))
