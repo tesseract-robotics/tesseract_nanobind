@@ -6,6 +6,7 @@ from .chain_example import run as chain_example
 from .collision_backends_example import run as collision_backends_example
 from .contact_managers_example import run as contact_managers_example
 from .convex_decomposition_example import run as convex_decomposition_example
+from .diff_drive_mobile_manipulator_example import run as diff_drive_mobile_manipulator_example
 from .environment_commands_example import run as environment_commands_example
 from .environment_state_example import run as environment_state_example
 from .freespace_clearance_objective_example import run as freespace_clearance_objective_example

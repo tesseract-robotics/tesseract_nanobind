@@ -69,6 +69,26 @@ def test_the_python_constraints_scene_plays_one_phase_per_act_in_one_environment
     assert {f"caption_{index}" for index in range(len(example.ACTS))} <= link_names
 
 
+@pytest.mark.planning
+def test_the_diff_drive_scene_plays_the_timed_drive_and_draws_its_paths():
+    example = importlib.import_module(
+        "tesseract_robotics.examples.diff_drive_mobile_manipulator_example"
+    )
+
+    scene = SCENES["diff_drive_mobile_manipulator_example"](None)
+
+    (phase,) = scene.phases
+    assert phase.env is scene.env
+    assert isinstance(phase.trajectory, Trajectory)
+    # Waypoints a fixed time step apart, as planned: the recording plays the plan's own clock.
+    assert len(phase.trajectory.times_s) == example.N_WAYPOINTS
+    assert phase.trajectory.duration_s == pytest.approx(
+        (example.N_WAYPOINTS - 1) * example.time_step()
+    )
+    # One decoration draws the base's and the tool's paths.
+    assert len(scene.decorations) == 1
+
+
 @pytest.fixture(scope="module")
 def composer():
     """One composer for the planned scenes: each from_config() reloads the plugins."""

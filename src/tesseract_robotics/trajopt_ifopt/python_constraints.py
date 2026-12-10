@@ -12,6 +12,12 @@ the one to use in production: `CartAxisConeConstraint` for `PointsDown` and
 `CartAxisAlignConstraint` for `HoldAxis` at zero tolerance. They stay here as the worked
 examples of a rule with an analytic Jacobian, and the tests check them against the C++ ones.
 
+`PyTrajectoryConstraint` is the same idea over a whole trajectory: `f(Q)` sees every
+waypoint's joint values at once, stacked as rows of `Q`, so one rule can couple neighbouring
+waypoints. The differential-drive rules are built on it: `DiffDriveNoSlip` keeps a wheeled
+base from sliding sideways between waypoints, `DiffDriveWheelSpeed` and
+`DiffDriveAcceleration` bound its wheel speeds and its accelerations at a fixed time step.
+
 Example:
     ```python
     from tesseract_robotics.trajopt_ifopt.python_constraints import PointsDown
@@ -78,6 +84,50 @@ class ConstraintOptions(TypedDict, total=False):
     coeff: float | Sequence[float]
 
 
+class BaseJointNotFoundError(KeyError):
+    """A differential-drive rule's base joint is not among the waypoints' joints."""
+
+
+class WaypointCountError(ValueError):
+    """A trajectory rule needs more waypoints than it was given."""
+
+
+def _one_sided_rows(lower: npt.ArrayLike, upper: npt.ArrayLike) -> tuple[np.ndarray, list[Bounds]]:
+    """Map each row of `lower <= f <= upper` to the one-sided rows `TrajOptQPProblem` takes.
+
+    A row bounded on both sides with lower < upper (a range) becomes a lower-bound row and an
+    upper-bound row on the same value, as trajopt's `RangeBoundHandling.SPLIT_TO_TWO_INEQUALITIES`
+    does. Equalities and one-sided rows stay as they are.
+
+    Returns:
+        The value row behind each output row, and each output row's bounds.
+
+    Raises:
+        BoundsShapeError: `lower` and `upper` have different numbers of rows.
+        InvertedBoundsError: a row's lower bound is above its upper bound.
+    """
+    lows = np.asarray(lower, dtype=float).ravel()
+    highs = np.asarray(upper, dtype=float).ravel()
+    if lows.shape != highs.shape:
+        raise BoundsShapeError(f"lower has {lows.size} rows, upper {highs.size}")
+    inverted = np.flatnonzero(lows > highs)
+    if inverted.size:
+        row = int(inverted[0])
+        raise InvertedBoundsError(
+            f"row {row}: lower bound {lows[row]} is above upper bound {highs[row]}"
+        )
+    row_map: list[int] = []
+    bounds: list[Bounds] = []
+    for i, (lo, hi) in enumerate(zip(lows, highs)):
+        if np.isfinite(lo) and np.isfinite(hi) and lo < hi:
+            row_map += [i, i]
+            bounds += [Bounds(lo, np.inf), Bounds(-np.inf, hi)]
+        else:
+            row_map.append(i)
+            bounds.append(Bounds(lo, hi))
+    return np.asarray(row_map, dtype=np.intp), bounds
+
+
 class PyConstraint(ConstraintSet):
     """A constraint `lower <= f(q) <= upper` on one waypoint's joint values `q`.
 
@@ -105,31 +155,13 @@ class PyConstraint(ConstraintSet):
         epsilon: float = DEFAULT_EPSILON,
         coeff: float | Sequence[float] = 1.0,
     ) -> None:
-        lows = np.asarray(lower, dtype=float).ravel()
-        highs = np.asarray(upper, dtype=float).ravel()
-        if lows.shape != highs.shape:
-            raise BoundsShapeError(f"lower has {lows.size} rows, upper {highs.size}")
-        inverted = np.flatnonzero(lows > highs)
-        if inverted.size:
-            row = int(inverted[0])
-            raise InvertedBoundsError(
-                f"row {row}: lower bound {lows[row]} is above upper bound {highs[row]}"
-            )
-        # one-sided rows: a range [lo, hi] becomes [lo, inf] and [-inf, hi] on the same value
-        row_map: list[int] = []
-        bounds: list[Bounds] = []
-        for i, (lo, hi) in enumerate(zip(lows, highs)):
-            if np.isfinite(lo) and np.isfinite(hi) and lo < hi:
-                row_map += [i, i]
-                bounds += [Bounds(lo, np.inf), Bounds(-np.inf, hi)]
-            else:
-                row_map.append(i)
-                bounds.append(Bounds(lo, hi))
+        row_map, bounds = _one_sided_rows(lower, upper)
         super().__init__(name, len(row_map))
         self.var = var
         self.epsilon = epsilon
-        self._row_map: np.ndarray = np.asarray(row_map, dtype=np.intp)
-        self._coeff: np.ndarray = np.broadcast_to(np.asarray(coeff, dtype=float), lows.shape)[
+        self._row_map: np.ndarray = row_map
+        n_values = np.asarray(lower, dtype=float).size
+        self._coeff: np.ndarray = np.broadcast_to(np.asarray(coeff, dtype=float), (n_values,))[
             self._row_map
         ]
         self._bounds = bounds
@@ -432,3 +464,337 @@ class WorldHold(PyConstraint):
         if not self.analytic:
             return super().jacobian(q)
         return self._base().rotation @ self.manip.calcJacobian(q, self.tcp)[0:3]
+
+
+class StencilShapeError(ValueError):
+    """A trajectory rule's stencil is not (value rows, waypoints * joints)."""
+
+
+class VarSizeMismatchError(ValueError):
+    """A trajectory rule's waypoints do not all hold the same number of joints."""
+
+
+class PyTrajectoryConstraint(ConstraintSet):
+    """A constraint `lower <= f(Q) <= upper` over a whole trajectory.
+
+    `Q` stacks the waypoints' joint values, one row per `Var` of `vars`, so a rule can couple
+    neighbouring waypoints (a speed, a no-slip condition) where `PyConstraint` sees only one.
+    `jacobian(Q)` is dense over `Q`, shape (rows, n_waypoints * n_dof); only the entries in
+    `stencil` reach the problem, zeros included, so the QP keeps one sparsity pattern and the
+    solver updates it in place. Ranges are split into one-sided rows as `PyConstraint` does.
+
+    Args:
+        name: name of the constraint set (shown in the solver's output)
+        vars: the waypoints' `Var`s in trajectory order, each over the same joints
+        lower: lower bound per row; `-np.inf` for none
+        upper: upper bound per row; `np.inf` for none
+        stencil: which entries of `jacobian(Q)` can be non-zero, shape
+            (rows, n_waypoints * n_dof); `None` for all of them
+        epsilon: forward-difference step of the default Jacobian
+        coeff: merit coefficient per row (scalar or one per row)
+
+    Raises:
+        VarSizeMismatchError: the `Var`s hold different numbers of joints.
+        StencilShapeError: `stencil` has the wrong shape.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        vars: Sequence[Var],
+        lower: npt.ArrayLike,
+        upper: npt.ArrayLike,
+        stencil: npt.ArrayLike | None = None,
+        epsilon: float = DEFAULT_EPSILON,
+        coeff: float | Sequence[float] = 1.0,
+    ) -> None:
+        row_map, bounds = _one_sided_rows(lower, upper)
+        super().__init__(name, len(row_map))
+        self.vars = list(vars)
+        sizes = {var.size() for var in self.vars}
+        if len(sizes) > 1:
+            raise VarSizeMismatchError(f"waypoints hold {sorted(sizes)} joints; expected one size")
+        n_values = np.asarray(lower, dtype=float).size
+        width = sum(var.size() for var in self.vars)
+        mask = (
+            np.ones((n_values, width), dtype=bool)
+            if stencil is None
+            else np.asarray(stencil, dtype=bool)
+        )
+        if mask.shape != (n_values, width):
+            raise StencilShapeError(f"stencil is {mask.shape}, expected {(n_values, width)}")
+        self.epsilon = epsilon
+        self._row_map: np.ndarray = row_map
+        self._n_values = n_values
+        self._coeff: np.ndarray = np.broadcast_to(np.asarray(coeff, dtype=float), (n_values,))[
+            row_map
+        ]
+        self._bounds = bounds
+        self._rows = len(row_map)
+        # (output row, column of Q) of every entry the problem sees
+        self._entry_rows, self._entry_cols = np.nonzero(mask[row_map])
+
+    # -- what a subclass writes ------------------------------------------------------------
+
+    def f(self, Q: np.ndarray) -> npt.ArrayLike:
+        """The rule's values over the trajectory `Q` (one row per waypoint)."""
+        raise NotImplementedError
+
+    def jacobian(self, Q: np.ndarray) -> np.ndarray:
+        """d f / d Q, shape (rows, n_waypoints * n_dof). Default: forward difference."""
+        shape = Q.shape
+        return calcForwardNumJac(
+            lambda x: np.asarray(self.f(x.reshape(shape)), dtype=float).ravel(),
+            Q.ravel(),
+            self.epsilon,
+        ).toarray()
+
+    # -- the ConstraintSet interface -------------------------------------------------------
+
+    def trajectory(self) -> np.ndarray:
+        """The waypoints' current joint values, one row per waypoint."""
+        return np.vstack([np.asarray(var.value()) for var in self.vars])
+
+    @override
+    def getValues(self) -> np.ndarray:
+        return np.asarray(self.f(self.trajectory()), dtype=float).ravel()[self._row_map]
+
+    @override
+    def getBounds(self) -> list[Bounds]:
+        return self._bounds
+
+    @override
+    def getJacobian(self) -> scipy.sparse.csr_matrix:
+        n_vars = self.getVariables().getRows()
+        dense = np.asarray(self.jacobian(self.trajectory()), dtype=float)
+        dense = dense.reshape(self._n_values, -1)[self._row_map]
+        # a waypoint's columns start at its Var's index in the decision vector
+        problem_cols = np.concatenate([var.getIndex() + np.arange(var.size()) for var in self.vars])
+        return scipy.sparse.csr_matrix(
+            (
+                dense[self._entry_rows, self._entry_cols],
+                (self._entry_rows, problem_cols[self._entry_cols]),
+            ),
+            shape=(self._rows, n_vars),
+        )
+
+    @override
+    def update(self) -> int:
+        return self._rows
+
+    @override
+    def getCoefficients(self) -> np.ndarray:
+        return np.array(self._coeff)
+
+
+# Joint names of a planar base as a URDF writes it out: x and y prismatic, yaw revolute.
+DEFAULT_BASE_JOINTS = ("base_x", "base_y", "base_theta")
+
+
+def _base_columns(var: Var, base_joints: Sequence[str]) -> tuple[int, int, int]:
+    """Positions of the base's x, y and yaw joints in `var`'s joints."""
+    names = list(var.name())
+    missing = [joint for joint in base_joints if joint not in names]
+    if missing:
+        raise BaseJointNotFoundError(f"base joints {missing} are not among {names}")
+    ix, iy, ith = (names.index(joint) for joint in base_joints)
+    return ix, iy, ith
+
+
+class _DriveSteps:
+    """Each step's forward travel, sideways slip and turn, with their Jacobians.
+
+    Step i runs from waypoint i to waypoint i + 1, and is measured along the mean heading
+    th_m = (th_i + th_{i+1}) / 2, the direction of a constant-curvature arc's chord:
+    forward = dx cos th_m + dy sin th_m, slip = dx sin th_m - dy cos th_m, turn = dth.
+    Each Jacobian is dense over the trajectory, shape (steps, n_waypoints * n_dof).
+    """
+
+    def __init__(self, Q: np.ndarray, cols: tuple[int, int, int]) -> None:
+        ix, iy, ith = cols
+        n, dof = Q.shape
+        th = Q[:, ith]
+        dx, dy, dth = np.diff(Q[:, ix]), np.diff(Q[:, iy]), np.diff(th)
+        mid = 0.5 * (th[:-1] + th[1:])
+        s, c = np.sin(mid), np.cos(mid)
+        self.forward = dx * c + dy * s
+        self.slip = dx * s - dy * c
+        self.turn = dth
+        steps = np.arange(n - 1)
+
+        def pair(on_x: np.ndarray, on_y: np.ndarray, on_th: np.ndarray, d_th: float = 0.0):
+            # on_x, on_y: d/d(next waypoint's x, y), the current waypoint's are their negatives;
+            # on_th: d/d(either yaw) through th_m, plus d_th times d(dth)/d(yaw)
+            jac = np.zeros((n - 1, n, dof))
+            jac[steps, steps, ix], jac[steps, steps + 1, ix] = -on_x, on_x
+            jac[steps, steps, iy], jac[steps, steps + 1, iy] = -on_y, on_y
+            jac[steps, steps, ith] = on_th - d_th
+            jac[steps, steps + 1, ith] = on_th + d_th
+            return jac.reshape(n - 1, n * dof)
+
+        zeros = np.zeros(n - 1)
+        self.d_forward = pair(c, s, -0.5 * self.slip)
+        self.d_slip = pair(s, -c, 0.5 * self.forward)
+        self.d_turn = pair(zeros, zeros, zeros, 1.0)
+
+
+def _step_stencil(n: int, dof: int, cols: tuple[int, int, int]) -> np.ndarray:
+    """Per step, the base joints of its two waypoints: shape (n - 1, n * dof)."""
+    mask = np.zeros((n - 1, n, dof), dtype=bool)
+    steps = np.arange(n - 1)
+    for col in cols:
+        mask[steps, steps, col] = True
+        mask[steps, steps + 1, col] = True
+    return mask.reshape(n - 1, n * dof)
+
+
+def _require_waypoints(vars: Sequence[Var], needed: int, rule: str) -> None:
+    if len(vars) < needed:
+        raise WaypointCountError(f"{rule} needs at least {needed} waypoints, got {len(vars)}")
+
+
+class DiffDriveNoSlip(PyTrajectoryConstraint):
+    """A differential-drive base does not slide sideways between waypoints.
+
+    Value per step: the sideways slip dx sin th_m - dy cos th_m [m], held at zero (or within
+    `tol`). The chord of a constant-curvature arc points along the mean heading th_m, so
+    every motion a differential drive can make at constant wheel speeds between two waypoints
+    satisfies it exactly, and a sideways shuffle does not.
+    Analytic Jacobian: d(slip)/d(x, y) = +-(sin th_m, -cos th_m), d(slip)/d(th) = forward / 2.
+
+    Args:
+        vars: the waypoints' `Var`s in trajectory order (at least two)
+        base_joints: names of the base's x, y and yaw joints
+        tol: allowed slip per step [m]; 0 makes each row an equality
+    """
+
+    def __init__(
+        self,
+        vars: Sequence[Var],
+        base_joints: Sequence[str] = DEFAULT_BASE_JOINTS,
+        tol: float = 0.0,
+        name: str = "diff_drive_no_slip",
+        coeff: float | Sequence[float] = 1.0,
+    ) -> None:
+        _require_waypoints(vars, 2, "DiffDriveNoSlip")
+        self.cols = _base_columns(vars[0], base_joints)
+        steps = len(vars) - 1
+        stencil = _step_stencil(len(vars), vars[0].size(), self.cols)
+        super().__init__(
+            name, vars, np.full(steps, -tol), np.full(steps, tol), stencil, coeff=coeff
+        )
+
+    def f(self, Q: np.ndarray) -> np.ndarray:
+        return _DriveSteps(Q, self.cols).slip
+
+    def jacobian(self, Q: np.ndarray) -> np.ndarray:
+        return _DriveSteps(Q, self.cols).d_slip
+
+
+class DiffDriveWheelSpeed(PyTrajectoryConstraint):
+    """Each drive wheel's rim speed stays within `max_wheel_speed`, at time step `dt`.
+
+    Values: the right wheels' speeds (forward + turn * track / 2) / dt for every step, then the
+    left wheels' (forward - turn * track / 2) / dt [m/s], each in [-max, max]. Bounding the
+    wheels rather than x, y and yaw separately is what a differential drive's motors impose:
+    turning on the spot costs as much wheel speed as driving straight.
+
+    Args:
+        vars: the waypoints' `Var`s in trajectory order (at least two)
+        track_width: distance between the drive wheels [m]
+        max_wheel_speed: highest rim speed of either wheel [m/s]
+        dt: time between waypoints [s]
+        base_joints: names of the base's x, y and yaw joints
+    """
+
+    def __init__(
+        self,
+        vars: Sequence[Var],
+        track_width: float,
+        max_wheel_speed: float,
+        dt: float,
+        base_joints: Sequence[str] = DEFAULT_BASE_JOINTS,
+        name: str = "diff_drive_wheel_speed",
+        coeff: float | Sequence[float] = 1.0,
+    ) -> None:
+        _require_waypoints(vars, 2, "DiffDriveWheelSpeed")
+        self.cols = _base_columns(vars[0], base_joints)
+        self.half_track, self.dt = 0.5 * track_width, dt
+        steps = len(vars) - 1
+        stencil = _step_stencil(len(vars), vars[0].size(), self.cols)
+        bound = np.full(2 * steps, max_wheel_speed)
+        super().__init__(name, vars, -bound, bound, np.vstack([stencil, stencil]), coeff=coeff)
+
+    def f(self, Q: np.ndarray) -> np.ndarray:
+        d = _DriveSteps(Q, self.cols)
+        turn = self.half_track * d.turn
+        return np.concatenate([d.forward + turn, d.forward - turn]) / self.dt
+
+    def jacobian(self, Q: np.ndarray) -> np.ndarray:
+        d = _DriveSteps(Q, self.cols)
+        turn = self.half_track * d.d_turn
+        return np.vstack([d.d_forward + turn, d.d_forward - turn]) / self.dt
+
+
+class DiffDriveAcceleration(PyTrajectoryConstraint):
+    """The base's forward and yaw accelerations stay within bounds, at time step `dt`.
+
+    Values: the change in forward speed between neighbouring steps, (forward_{i+1} -
+    forward_i) / dt^2 [m/s^2], for every pair of steps, then the change in yaw rate,
+    (turn_{i+1} - turn_i) / dt^2 [rad/s^2]. With `from_rest` a standing step comes before the
+    first one, so the base must speed up from zero within the bound; `to_rest` puts one after
+    the last, so it must stop.
+
+    Args:
+        vars: the waypoints' `Var`s in trajectory order
+        max_accel: highest forward acceleration and deceleration [m/s^2]
+        max_yaw_accel: highest yaw acceleration [rad/s^2]
+        dt: time between waypoints [s]
+        from_rest: the base starts at rest
+        to_rest: the base ends at rest
+        base_joints: names of the base's x, y and yaw joints
+    """
+
+    def __init__(
+        self,
+        vars: Sequence[Var],
+        max_accel: float,
+        max_yaw_accel: float,
+        dt: float,
+        from_rest: bool = True,
+        to_rest: bool = True,
+        base_joints: Sequence[str] = DEFAULT_BASE_JOINTS,
+        name: str = "diff_drive_acceleration",
+        coeff: float | Sequence[float] = 1.0,
+    ) -> None:
+        # one step at least; without a standing step at either end, two to compare
+        _require_waypoints(vars, max(2, 3 - int(from_rest) - int(to_rest)), "DiffDriveAcceleration")
+        self.cols = _base_columns(vars[0], base_joints)
+        self.dt, self.from_rest, self.to_rest = dt, from_rest, to_rest
+        steps = _step_stencil(len(vars), vars[0].size(), self.cols)
+        padded = self._pad(steps)
+        changes = padded[1:] | padded[:-1]
+        n_rows = len(changes)
+        lower = np.concatenate([np.full(n_rows, -max_accel), np.full(n_rows, -max_yaw_accel)])
+        super().__init__(name, vars, lower, -lower, np.vstack([changes, changes]), coeff=coeff)
+
+    def _pad(self, per_step: np.ndarray) -> np.ndarray:
+        """`per_step` with a standing step before and after, as `from_rest`/`to_rest` ask."""
+        blank = np.zeros((1, *per_step.shape[1:]), dtype=per_step.dtype)
+        parts = [blank] if self.from_rest else []
+        parts.append(per_step)
+        if self.to_rest:
+            parts.append(blank)
+        return np.concatenate(parts)
+
+    def _change(self, per_step: np.ndarray) -> np.ndarray:
+        padded = self._pad(per_step)
+        return (padded[1:] - padded[:-1]) / self.dt**2
+
+    def f(self, Q: np.ndarray) -> np.ndarray:
+        d = _DriveSteps(Q, self.cols)
+        return np.concatenate([self._change(d.forward), self._change(d.turn)])
+
+    def jacobian(self, Q: np.ndarray) -> np.ndarray:
+        d = _DriveSteps(Q, self.cols)
+        return np.vstack([self._change(d.d_forward), self._change(d.d_turn)])

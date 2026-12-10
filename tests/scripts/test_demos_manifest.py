@@ -13,9 +13,9 @@ sys.path.insert(0, str(REPO / "scripts/demos"))
 
 import manifest  # noqa: E402
 
-# Issue #379's count, and python_constraints_example; a new viewer example must land in the
-# manifest and raise this on purpose.
-VIEWER_EXAMPLE_COUNT = 21
+# Issue #379's count, python_constraints_example and diff_drive_mobile_manipulator_example; a
+# new viewer example must land in the manifest and raise this on purpose.
+VIEWER_EXAMPLE_COUNT = 22
 
 
 HERO_QUERY = (
