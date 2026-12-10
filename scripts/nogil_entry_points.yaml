@@ -146,6 +146,10 @@ time_parameterization:
     compute: >-
       TOTG, ISP, constant-TCP and Ruckig scale with trajectory length. Only reads env, so no
       Environment event callback fires inside it.
+  ToppraParameterization:
+    computeWithReport: >-
+      As compute: TOPP-RA scales with trajectory length and only reads env, so no Environment
+      event callback fires inside it.
 
 urdf:
   module:
