@@ -6,6 +6,7 @@
     "basic_cartesian_example": "f1e735b6b0d2dd69fafb025d9a1da3fdd90d26ba820532ea777f223bef009de2",
     "car_seat_example": "00feead9debcbc5fa2b935cab5721566293ebce33784a2a9f209911c399ce41e",
     "chain_example": "4ad560021b64bb43397e160f44264a4fbf0ff6622ac313260ec082d2d0851c99",
+    "diff_drive_mobile_manipulator_example": "578eca1b52e5f60d8e8efcd91f41342147da24c254855b04388414f30a64e0f9",
     "freespace_clearance_objective_example": "994a27ecefd29511d38d73c4eb54a443fa2bdb3ca68851ef17e143f1c0b5c6f8",
     "freespace_hybrid_example": "16f6a9e86c804026809d8961bf89e83d1f5a81e679d0e6b05d66a231c502e876",
     "freespace_ompl_example": "f5246c50f1c0b31fc7f25faf2ca1f4636f3adc1277f32e66a3455db582e9faa8",
@@ -58,6 +59,15 @@
       },
       "recording_sha256": "2e298b99ce9242c2e10f01611bf744ac9a206f5c2fee176da286e52d34726a72",
       "size_bytes": 270894
+    },
+    "diff_drive_mobile_manipulator_example": {
+      "identity": {
+        "inputs_sha256": "ada16e2828c892119fd4e66a16e9b8423234e9b941c69500565c0b1d76cee72e",
+        "package_version": "0.36.0.1.dev6",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "24912b4f8d18e5c706eef5189404c41eb7db6bd00a8e4acf3bffa9294c4e973d",
+      "size_bytes": 1259903
     },
     "freespace_clearance_objective_example": {
       "identity": {

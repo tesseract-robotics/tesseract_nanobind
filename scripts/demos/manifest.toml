@@ -191,6 +191,20 @@ look_at = [-0.6, -0.3, 1.25]
 fov_rad = 0.7
 
 [[example]]
+module = "diff_drive_mobile_manipulator_example"
+page = "examples/mobile-manipulation.md"
+title = "Mobile manipulation"
+blurb = "An iiwa on a differential-drive base drives between shelves and reaches over a table: one TrajOpt solve, no sideways slip, wheel speeds and accelerations within limits."
+status = "excluded"
+reason = "awaiting review of its first recording"
+anchor = "what-you-are-watching"
+floor_size_m = 10.0
+[example.camera]
+position = [1.2, -3.6, 5.6]
+look_at = [1.8, 1.6, 0.3]
+fov_rad = 0.7
+
+[[example]]
 module = "raster_example"
 page = "examples/planning.md"
 title = "Raster"

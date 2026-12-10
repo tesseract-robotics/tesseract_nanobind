@@ -421,6 +421,52 @@ in the online SQP loop against the C++ constraint. The
 [Python constraints example](../examples/python-constraints.md) runs all seven in one live loop,
 one solve per frame, with a gauge per rule.
 
+### `PyTrajectoryConstraint`: a rule over the whole trajectory
+
+A `PyConstraint` sees one waypoint. A rule that couples waypoints (a speed, a turn, a no-slip
+condition) needs neighbouring ones together. `PyTrajectoryConstraint` takes every waypoint's
+`Var`, in order, and its `f(Q)` gets their values stacked, one row per waypoint:
+
+```python
+import numpy as np
+from tesseract_robotics.trajopt_ifopt.python_constraints import PyTrajectoryConstraint
+
+
+class ShortSteps(PyTrajectoryConstraint):
+    """Each step moves the first joint by at most `max_step`."""
+
+    def __init__(self, vars_list, max_step):
+        steps = len(vars_list) - 1
+        super().__init__("short_steps", vars_list, [-max_step] * steps, [max_step] * steps)
+
+    def f(self, Q):
+        return np.diff(Q[:, 0])
+
+
+problem.addConstraintSet(ShortSteps(vars_list, 0.05))
+```
+
+| What | How |
+|---|---|
+| Jacobian | `jacobian(Q)` is dense over `Q`, shape `(rows, n_waypoints * n_dof)`; by default a forward difference over all of it. Override it where an analytic one is cheap. |
+| Sparsity | `stencil`, the same shape, names the entries that can be non-zero. Only those reach the problem, zeros included, so the QP keeps one pattern and OSQP updates it in place. Without a stencil the rule is dense. |
+| Range rows, weight | as for `PyConstraint`. |
+
+The module's differential-drive rules are built on it. Each finds the base's `x`, `y` and yaw
+joints by name (`base_x`, `base_y`, `base_theta` unless `base_joints` says otherwise) and
+measures step `i` along the mean heading `th_m = (th_i + th_{i+1}) / 2`:
+
+| Rule | Value per step | Bounds |
+|---|---|---|
+| `DiffDriveNoSlip` | sideways slip `dx sin th_m - dy cos th_m` [m] | zero, or `±tol` |
+| `DiffDriveWheelSpeed` | each wheel's rim speed `(forward ± dth * track / 2) / dt` [m/s] | `±max_wheel_speed` |
+| `DiffDriveAcceleration` | change of forward speed [m/s²] and of yaw rate [rad/s²] between steps, from and to rest by default | `±max_accel`, `±max_yaw_accel` |
+
+The chord of a constant-curvature arc points along the mean heading, so every motion a
+differential drive can make at constant wheel speeds between two waypoints has no slip, and a
+sideways shuffle does. The [mobile manipulation example](../examples/mobile-manipulation.md)
+adds all three to the TrajOpt-Ifopt planner through a Python composite profile.
+
 ## See also
 
 - [Online planning examples](../examples/online-planning.md)

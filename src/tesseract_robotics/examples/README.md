@@ -27,6 +27,7 @@ A planning example raises `PlanningFailedError` when its plan is not successful.
 | `online_planning_example.py` | Replan through the task composer as an obstacle moves |
 | `online_planning_sqp_example.py` | Port of the C++ online planning example: `TrajOptQPProblem` and `TrustRegionSQPSolver` |
 | `python_constraints_example.py` | Python-defined constraints in one live solver loop |
+| `diff_drive_mobile_manipulator_example.py` | Kinodynamic TrajOpt for an arm on a differential-drive base: no-slip, wheel speed and acceleration rules |
 | `pointcloud_octree_collision_example.py` | Point cloud to octree; collision-aware planning around it |
 | `pythonic_api_example.py` | Tour of the `tesseract_robotics.planning` API |
 
