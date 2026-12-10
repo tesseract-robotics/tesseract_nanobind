@@ -322,6 +322,9 @@
     "tesseract/common/clone_cache.h": {
       "wont_fix": "No reason recorded (phaseB PE-M13)."
     },
+    "tesseract/common/interpolators.h": {
+      "issue": "#522"
+    },
     "tesseract/common/ply_io.h": {
       "wont_fix": "`createMeshFromPath` reads PLY files."
     },
@@ -622,6 +625,11 @@
     },
     "TaskComposerPipeline.__init__": {
       "wont_fix": "`parent_uuid` stays unbound: `TaskComposerGraph::addNode` sets a node's parent when the graph takes it."
+    }
+  },
+  "time_parameterization": {
+    "tesseract/time_parameterization/toppra/rigid_body_dynamics.h": {
+      "issue": "#522"
     }
   },
   "trajopt_ifopt": {

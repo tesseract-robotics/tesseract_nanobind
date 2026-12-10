@@ -9,7 +9,7 @@ tesseract `c2c50332` · tesseract_planning `719de13c` · trajopt `98b85d55` · l
 |---|---|---|---|---|---|---|
 | collision | 285 | 12 | 5 | 17 | 0 | 18 |
 | command_language | 380 | 1 | 1 | 129 | 0 | 48 |
-| common | 262 | 89 | 28 | 56 | 0 | 47 |
+| common | 262 | 90 | 28 | 56 | 0 | 47 |
 | environment | 236 | 10 | 4 | 55 | 0 | 48 |
 | geometry | 171 | 12 | 5 | 26 | 0 | 27 |
 | kinematics | 106 | 6 | 5 | 16 | 0 | 5 |
@@ -25,7 +25,7 @@ tesseract `c2c50332` · tesseract_planning `719de13c` · trajopt `98b85d55` · l
 | state_solver | 87 | 1 | 0 | 8 | 0 | 0 |
 | task_composer | 240 | 4 | 1 | 47 | 0 | 20 |
 | task_composer_planning | 70 | 0 | 0 | 21 | 0 | 14 |
-| time_parameterization | 75 | 0 | 0 | 10 | 0 | 10 |
+| time_parameterization | 122 | 1 | 0 | 12 | 0 | 14 |
 | trajopt_ifopt | 334 | 10 | 0 | 47 | 0 | 4 |
 | trajopt_sqp | 188 | 2 | 11 | 34 | 0 | 8 |
 | urdf | 4 | 5 | 0 | 0 | 0 | 0 |
@@ -461,6 +461,7 @@ None.
 | `setLogger` | function | tesseract/common/logging.h:105 | — | won't fix: Takes a `spdlog::logger` built with C++ sinks; `addLogRecordHandler` is the Python sink. |
 | `strFormat` | function | tesseract/common/utils.h:65 | — | won't fix: Python `str` covers it. |
 | `tesseract/common/clone_cache.h` | header | tesseract/common/clone_cache.h:49 | — | won't fix: No reason recorded (phaseB PE-M13). |
+| `tesseract/common/interpolators.h` | header | tesseract/common/interpolators.h:45 | — | #522 |
 | `tesseract/common/ply_io.h` | header | tesseract/common/ply_io.h:42 | — | won't fix: `createMeshFromPath` reads PLY files. |
 | `tesseract/common/profile_plugin_factory.h` | header | tesseract/common/profile_plugin_factory.h:62 | — | won't fix: No concrete `ProfileFactory` plugin ships in 0.35.0; revisit when upstream ships one. |
 | `tesseract/common/schema_registration.h` | header | tesseract/common/schema_registration.h:39 | — | won't fix: `YAML::Node` API; no Python type converts to a `YAML::Node`. |
@@ -1352,7 +1353,9 @@ None.
 
 ### Gaps
 
-None.
+| C++ symbol | kind | header:line | missing overload (arity) | issue |
+|---|---|---|---|---|
+| `tesseract/time_parameterization/toppra/rigid_body_dynamics.h` | header | tesseract/time_parameterization/toppra/rigid_body_dynamics.h:40 | — | #522 |
 
 ### Deviations
 
@@ -1371,6 +1374,8 @@ None.
 | `PathSegment` | algorithm-internal-namespace | tesseract/time_parameterization/totg/time_optimal_trajectory_generation.h:67 |
 | `RuckigTrajectorySmoothingCompositeProfile.__hash__` | value-equality-unhashable | src/tesseract_robotics/time_parameterization.pyi |
 | `TimeOptimalTrajectoryGenerationCompositeProfile.__hash__` | value-equality-unhashable | src/tesseract_robotics/time_parameterization.pyi |
+| `ToppraCompositeProfile.__hash__` | value-equality-unhashable | src/tesseract_robotics/time_parameterization.pyi |
+| `ToppraMoveProfile.__hash__` | value-equality-unhashable | src/tesseract_robotics/time_parameterization.pyi |
 | `Trajectory` | algorithm-internal-namespace | tesseract/time_parameterization/totg/time_optimal_trajectory_generation.h:129 |
 
 ### Headers audited with another module
