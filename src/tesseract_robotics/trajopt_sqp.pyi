@@ -982,6 +982,18 @@ class PIQPSolver(QPSolver):
         Whether the last solve reused the previous setup (only the vectors changed)
         """
 
+    def equalityRows(self) -> list[int]:
+        """Rows passed as equalities at the last setup"""
+
+    def inequalityRows(self) -> list[int]:
+        """Rows passed as inequalities at the last setup"""
+
+    def numVars(self) -> int:
+        """num_vars of the last init(); 0 before it"""
+
+    def numConstraints(self) -> int:
+        """num_cnts of the last init(); 0 before it"""
+
 class TrustRegionSQPSolver:
     """
     Trust region SQP solver for trajectory optimization.
