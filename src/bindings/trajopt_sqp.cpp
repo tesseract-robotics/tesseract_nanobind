@@ -822,7 +822,11 @@ NB_MODULE(trajopt_sqp, m) {
             return settings;
         }, "The PIQP settings trajopt uses by default")
         .def("reusedSetup", &tsqp::PIQPSolver::reusedSetup,
-             "Whether the last solve reused the previous setup (only the vectors changed)");
+             "Whether the last solve reused the previous setup (only the vectors changed)")
+        .def("equalityRows", &tsqp::PIQPSolver::equalityRows, "Rows passed as equalities at the last setup")
+        .def("inequalityRows", &tsqp::PIQPSolver::inequalityRows, "Rows passed as inequalities at the last setup")
+        .def("numVars", &tsqp::PIQPSolver::numVars, "num_vars of the last init(); 0 before it")
+        .def("numConstraints", &tsqp::PIQPSolver::numConstraints, "num_cnts of the last init(); 0 before it");
 
     // ========== TrustRegionSQPSolver ==========
 

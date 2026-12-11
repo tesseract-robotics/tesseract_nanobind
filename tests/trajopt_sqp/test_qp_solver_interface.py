@@ -76,6 +76,24 @@ def test_update_size_mismatch_raises(solver_type: type[tsqp.QPSolver]):
         solver.updateLinearConstraintsMatrix(scipy.sparse.identity(3, format="csr"))
 
 
+def test_piqp_reports_its_size_and_row_split():
+    # Row 0 (x0 + x1 = 2) is an equality; row 1 (-10 <= x0 - x1 <= 10) has two coefficients, so
+    # PIQP takes it as an inequality rather than a variable bound (piqp_solver.cpp, trajopt 569b5a18)
+    solver = tsqp.PIQPSolver()
+    assert (solver.numVars(), solver.numConstraints()) == (0, 0)
+    assert solver.init(2, 2)
+    assert (solver.numVars(), solver.numConstraints()) == (2, 2)
+    assert solver.updateHessianMatrix(scipy.sparse.identity(2, format="csr"))
+    assert solver.updateGradient(GRADIENT)
+    assert solver.updateLinearConstraintsMatrix(
+        scipy.sparse.csr_matrix(np.array([[1.0, 1.0], [1.0, -1.0]]))
+    )
+    assert solver.updateBounds(np.array([2.0, -10.0]), np.array([2.0, 10.0]))
+    assert solver.solve()
+    assert solver.equalityRows() == [0]
+    assert solver.inequalityRows() == [1]
+
+
 def _convexified_problem() -> tsqp.TrajOptQPProblem:
     nodes = ti.createNodesVariables(
         "trajectory",
