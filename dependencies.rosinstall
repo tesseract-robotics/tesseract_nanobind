@@ -30,9 +30,10 @@
 - git:
     local-name: trajopt
     # master 963baf7d + tesseract-robotics/trajopt#628 (the bindings call the constructors and
-    # calcJacobianBlock it defines) and #629
+    # calcJacobianBlock it defines), #629, and #638 (PIQP 0.8; the sizes the bindings check
+    # QPSolver updates against) with #632, which it is stacked on
     uri: https://github.com/jf---/trajopt.git
-    version: 98b85d559e9fc7cb60a4dbfeb6d3baa177c94df5
+    version: 569b5a184254a0e63d53337b651e7759a9583884
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git
