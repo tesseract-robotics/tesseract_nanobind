@@ -18,8 +18,12 @@ GRADIENT = np.array([-2.0, -4.0])
 LOWER = np.array([-10.0, -10.0])
 UPPER = np.array([0.5, 10.0])
 EXPECTED = np.array([0.5, 2.0])
-# OSQP's default absolute tolerance is 1e-4; polishing lands well inside it
+# OSQP's default absolute tolerance is 1e-4; polishing lands well inside it. PIQP's default
+# eps_abs (1e-8) is tighter, so the same bound holds for both.
 SOLUTION_ATOL = 1e-4
+
+# Every QPSolver the binding constructs; QPSolver has no Python trampoline
+SOLVERS = [tsqp.OSQPEigenSolver, tsqp.PIQPSolver]
 
 
 def _drive(solver: tsqp.QPSolver) -> np.ndarray:
@@ -32,8 +36,9 @@ def _drive(solver: tsqp.QPSolver) -> np.ndarray:
     return np.asarray(solver.getSolution())
 
 
-def test_osqp_solves_the_closed_form_qp():
-    np.testing.assert_allclose(_drive(tsqp.OSQPEigenSolver()), EXPECTED, atol=SOLUTION_ATOL)
+@pytest.mark.parametrize("solver_type", SOLVERS)
+def test_solves_the_closed_form_qp(solver_type: type[tsqp.QPSolver]):
+    np.testing.assert_allclose(_drive(solver_type()), EXPECTED, atol=SOLUTION_ATOL)
 
 
 def test_the_interface_lives_on_the_base():
@@ -57,8 +62,9 @@ def _drive_through_base(solver: tsqp.OSQPEigenSolver) -> np.ndarray:
     return np.asarray(base.getSolution(solver))
 
 
-def test_update_size_mismatch_raises():
-    solver = tsqp.OSQPEigenSolver()
+@pytest.mark.parametrize("solver_type", SOLVERS)
+def test_update_size_mismatch_raises(solver_type: type[tsqp.QPSolver]):
+    solver = solver_type()
     solver.init(2, 2)
     with pytest.raises(tsqp.QPSizeError):
         solver.updateGradient(np.zeros(3))
@@ -66,6 +72,8 @@ def test_update_size_mismatch_raises():
         solver.updateBounds(np.zeros(1), np.zeros(2))
     with pytest.raises(tsqp.QPSizeError):
         solver.updateHessianMatrix(scipy.sparse.identity(3, format="csr"))
+    with pytest.raises(tsqp.QPSizeError):
+        solver.updateLinearConstraintsMatrix(scipy.sparse.identity(3, format="csr"))
 
 
 def _convexified_problem() -> tsqp.TrajOptQPProblem:

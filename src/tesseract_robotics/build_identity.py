@@ -38,8 +38,8 @@ UPSTREAM_SOURCES: tuple[UpstreamSource, ...] = (
     UpstreamSource(
         repository="tesseract-robotics/trajopt",
         fork="jf---/trajopt",
-        sha="98b85d559e9fc7cb60a4dbfeb6d3baa177c94df5",
+        sha="569b5a184254a0e63d53337b651e7759a9583884",
         base_master_sha="963baf7d",
-        carried_pull_requests=(628, 629),
+        carried_pull_requests=(628, 629, 632, 638),  # #638 is stacked on #632
     ),
 )

@@ -10,7 +10,8 @@
 	branch = nanobind-pin/2e9775bb
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
-	url = https://github.com/tesseract-robotics/trajopt.git
+	url = https://github.com/jf---/trajopt.git
+	branch = nanobind-pin/569b5a18
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git

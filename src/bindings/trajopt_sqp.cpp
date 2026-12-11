@@ -84,13 +84,17 @@ struct QPSizeError : std::invalid_argument {
 };
 
 // (num_vars, num_cnts) from the last init(). OSQPEigenSolver keeps them private; its OSQP data
-// holds the same two numbers. It is the only QPSolver: QPSolver has no Python trampoline.
+// holds the same two numbers. PIQPSolver returns them (numVars(), numConstraints(), trajopt#638);
+// its update methods take the size of their data on trust as well. These are the only two
+// QPSolvers: QPSolver has no Python trampoline.
 std::pair<Eigen::Index, Eigen::Index> qp_solver_size(const tsqp::QPSolver& self) {
-    const auto* osqp = dynamic_cast<const tsqp::OSQPEigenSolver*>(&self);
-    if (osqp == nullptr)
-        throw std::logic_error("QPSolver: the binding sizes only OSQPEigenSolver");
-    const auto* data = osqp->solver_->data()->getData();
-    return { static_cast<Eigen::Index>(data->n), static_cast<Eigen::Index>(data->m) };
+    if (const auto* osqp = dynamic_cast<const tsqp::OSQPEigenSolver*>(&self)) {
+        const auto* data = osqp->solver_->data()->getData();
+        return { static_cast<Eigen::Index>(data->n), static_cast<Eigen::Index>(data->m) };
+    }
+    if (const auto* piqp = dynamic_cast<const tsqp::PIQPSolver*>(&self))
+        return { piqp->numVars(), piqp->numConstraints() };
+    throw std::logic_error("QPSolver: the binding sizes only OSQPEigenSolver and PIQPSolver");
 }
 
 void require_size(const char* method, const char* what, Eigen::Index size, const char* expected_name,
