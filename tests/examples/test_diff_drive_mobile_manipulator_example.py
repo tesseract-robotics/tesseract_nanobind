@@ -15,6 +15,9 @@ pytestmark = pytest.mark.planning
 
 # The holonomic plan's slip is the contrast: two orders of magnitude above the tolerance.
 HOLONOMIC_MIN_SLIP_SPEED = 100 * example.SLIP_SPEED_TOL
+# The start is a JointPosConstraint, which the SQP holds to its constraint tolerance
+# (opt_params.cnt_tolerance, 1e-4), not exactly; a plan lands a few 1e-6 off.
+START_TOL = 1e-4
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +50,7 @@ def test_the_plan_reaches_the_tool_goal_without_contact(driven):
 
 def test_the_plan_starts_where_the_seed_does_at_rest(driven):
     positions = driven["positions"]
-    np.testing.assert_allclose(positions[0], driven["seed"][0], atol=1e-6)
+    np.testing.assert_allclose(positions[0], driven["seed"][0], atol=START_TOL)
     # From rest: the first step is no longer than one step at the acceleration limit allows.
     first_step = np.linalg.norm(positions[1, :2] - positions[0, :2])
     assert first_step <= example.MAX_ACCEL * driven["dt"] ** 2 * (1.0 + example.LIMIT_TOL)

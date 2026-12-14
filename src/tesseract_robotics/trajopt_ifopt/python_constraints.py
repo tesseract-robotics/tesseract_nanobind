@@ -69,11 +69,15 @@ class InvertedBoundsError(ValueError):
 
 
 class ValueShapeError(ValueError):
-    """`f(q)` does not return one value per row of `lower` / `upper`."""
+    """`f` does not return one value per row of `lower` / `upper`, shape (rows,)."""
 
 
 class JacobianShapeError(ValueError):
-    """`jacobian(q)` does not return shape (rows of `lower` / `upper`, joints of the waypoint)."""
+    """`jacobian` does not return one row per row of `lower` / `upper` over the rule's joints.
+
+    `PyConstraint`'s is (rows, n_dof); `PyTrajectoryConstraint`'s is (rows, n_waypoints * n_dof)
+    or (rows, n_waypoints, n_dof).
+    """
 
 
 class ClearanceMarginError(ValueError):
@@ -174,7 +178,7 @@ class PyConstraint(ConstraintSet):
         ]
         self._bounds = bounds
         # rows of f before range rows are split; the solver sees _rows
-        self._n_values = lows.size
+        self._n_values = n_values
         self._rows = len(row_map)
 
     # -- what a subclass writes ------------------------------------------------------------
@@ -506,13 +510,14 @@ class PyTrajectoryConstraint(ConstraintSet):
 
     `Q` stacks the waypoints' joint values, one row per `Var` of `vars`, so a rule can couple
     neighbouring waypoints (a speed, a no-slip condition) where `PyConstraint` sees only one.
-    `jacobian(Q)` is dense over `Q`, shape (rows, n_waypoints * n_dof); only the entries in
-    `stencil` reach the problem, zeros included, so the QP keeps one sparsity pattern and the
-    solver updates it in place. Ranges are split into one-sided rows as `PyConstraint` does.
+    `jacobian(Q)` is dense over `Q`, shape (rows, n_waypoints * n_dof) or (rows, n_waypoints,
+    n_dof); only the entries in `stencil` reach the problem, zeros included, so the QP keeps one
+    sparsity pattern and the solver updates it in place. Ranges are split into one-sided rows as
+    `PyConstraint` does.
 
     Args:
         name: name of the constraint set (shown in the solver's output)
-        vars: the waypoints' `Var`s in trajectory order, each over the same joints
+        vars: the waypoints' `Var`s in trajectory order (at least one), each over the same joints
         lower: lower bound per row; `-np.inf` for none
         upper: upper bound per row; `np.inf` for none
         stencil: which entries of `jacobian(Q)` can be non-zero, shape
@@ -521,6 +526,7 @@ class PyTrajectoryConstraint(ConstraintSet):
         coeff: merit coefficient per row (scalar or one per row)
 
     Raises:
+        WaypointCountError: `vars` is empty.
         VarSizeMismatchError: the `Var`s hold different numbers of joints.
         StencilShapeError: `stencil` has the wrong shape.
     """
@@ -538,11 +544,14 @@ class PyTrajectoryConstraint(ConstraintSet):
         row_map, bounds = _one_sided_rows(lower, upper)
         super().__init__(name, len(row_map))
         self.vars = list(vars)
+        if not self.vars:
+            raise WaypointCountError(f"{name}: a trajectory rule needs at least one waypoint")
         sizes = {var.size() for var in self.vars}
         if len(sizes) > 1:
             raise VarSizeMismatchError(f"waypoints hold {sorted(sizes)} joints; expected one size")
         n_values = np.asarray(lower, dtype=float).size
-        width = sum(var.size() for var in self.vars)
+        n_dof = self.vars[0].size()
+        width = len(self.vars) * n_dof
         mask = (
             np.ones((n_values, width), dtype=bool)
             if stencil is None
@@ -553,6 +562,9 @@ class PyTrajectoryConstraint(ConstraintSet):
         self.epsilon = epsilon
         self._row_map: np.ndarray = row_map
         self._n_values = n_values
+        # the shapes jacobian(Q) may return: flat over Q, or one axis per waypoint and joint
+        self._jacobian_shape = (n_values, width)
+        self._jacobian_shape_per_waypoint = (n_values, len(self.vars), n_dof)
         self._coeff: np.ndarray = np.broadcast_to(np.asarray(coeff, dtype=float), (n_values,))[
             row_map
         ]
@@ -564,11 +576,19 @@ class PyTrajectoryConstraint(ConstraintSet):
     # -- what a subclass writes ------------------------------------------------------------
 
     def f(self, Q: np.ndarray) -> npt.ArrayLike:
-        """The rule's values over the trajectory `Q` (one row per waypoint)."""
+        """The rule's values over the trajectory `Q`, one per row of `lower` / `upper`.
+
+        `Q` holds one row per waypoint. `getValues` raises `ValueShapeError` unless the result
+        has shape (rows,).
+        """
         raise NotImplementedError
 
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
-        """d f / d Q, shape (rows, n_waypoints * n_dof). Default: forward difference."""
+        """d f / d Q, shape (rows, n_waypoints * n_dof) or (rows, n_waypoints, n_dof).
+
+        Default: a forward difference over all of `Q`, in the first shape. `getJacobian` raises
+        `JacobianShapeError` for any other shape, a transposed one included.
+        """
         shape = Q.shape
         return calcForwardNumJac(
             lambda x: np.asarray(self.f(x.reshape(shape)), dtype=float).ravel(),
@@ -584,7 +604,12 @@ class PyTrajectoryConstraint(ConstraintSet):
 
     @override
     def getValues(self) -> np.ndarray:
-        return np.asarray(self.f(self.trajectory()), dtype=float).ravel()[self._row_map]
+        values = np.asarray(self.f(self.trajectory()), dtype=float)
+        if values.shape != (self._n_values,):
+            raise ValueShapeError(
+                f"{self.getName()}: f(Q) must return shape ({self._n_values},), got {values.shape}"
+            )
+        return values[self._row_map]
 
     @override
     def getBounds(self) -> list[Bounds]:
@@ -594,7 +619,12 @@ class PyTrajectoryConstraint(ConstraintSet):
     def getJacobian(self) -> scipy.sparse.csr_matrix:
         n_vars = self.getVariables().getRows()
         dense = np.asarray(self.jacobian(self.trajectory()), dtype=float)
-        dense = dense.reshape(self._n_values, -1)[self._row_map]
+        if dense.shape not in (self._jacobian_shape, self._jacobian_shape_per_waypoint):
+            raise JacobianShapeError(
+                f"{self.getName()}: jacobian(Q) must return shape {self._jacobian_shape}"
+                f" or {self._jacobian_shape_per_waypoint}, got {dense.shape}"
+            )
+        dense = dense.reshape(self._jacobian_shape)[self._row_map]
         # a waypoint's columns start at its Var's index in the decision vector
         problem_cols = np.concatenate([var.getIndex() + np.arange(var.size()) for var in self.vars])
         return scipy.sparse.csr_matrix(
@@ -628,12 +658,36 @@ def _base_columns(var: Var, base_joints: Sequence[str]) -> tuple[int, int, int]:
     return ix, iy, ith
 
 
+# Below this half-turn [rad], d/dh (h / sin h) is taken from its series: the closed form
+# cancels to 0 / 0. Both agree to 1e-9 here.
+_SMALL_HALF_TURN = 1e-3
+
+
+def _arc_scale(half_turn: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """h / sin h, the arc length over the chord of an arc turning 2h, and its derivative in h.
+
+    Exact at h = 0 (1 and 0), finite for |h| < pi, so for turns under a full revolution.
+    """
+    scale = 1.0 / np.sinc(half_turn / np.pi)
+    small = np.abs(half_turn) < _SMALL_HALF_TURN
+    safe = np.where(small, 1.0, half_turn)
+    sin = np.sin(safe)
+    d_scale = np.where(
+        small,
+        half_turn / 3 + 7 * half_turn**3 / 90,
+        (sin - safe * np.cos(safe)) / sin**2,
+    )
+    return scale, d_scale
+
+
 class _DriveSteps:
-    """Each step's forward travel, sideways slip and turn, with their Jacobians.
+    """Each step's forward travel, sideways slip, turn and arc length, with their Jacobians.
 
     Step i runs from waypoint i to waypoint i + 1, and is measured along the mean heading
     th_m = (th_i + th_{i+1}) / 2, the direction of a constant-curvature arc's chord:
     forward = dx cos th_m + dy sin th_m, slip = dx sin th_m - dy cos th_m, turn = dth.
+    forward is the chord; the arc through it is longer on a turning step,
+    arc = forward * (dth / 2) / sin(dth / 2), which holds for |dth| < 2 pi.
     Each Jacobian is dense over the trajectory, shape (steps, n_waypoints * n_dof).
     """
 
@@ -663,6 +717,13 @@ class _DriveSteps:
         self.d_forward = pair(c, s, -0.5 * self.slip)
         self.d_slip = pair(s, -c, 0.5 * self.forward)
         self.d_turn = pair(zeros, zeros, zeros, 1.0)
+
+        scale, d_scale = _arc_scale(0.5 * dth)
+        self.arc = self.forward * scale
+        # product rule, with d(dth / 2) = d_turn / 2
+        self.d_arc = (
+            scale[:, None] * self.d_forward + (0.5 * self.forward * d_scale)[:, None] * self.d_turn
+        )
 
 
 def _step_stencil(n: int, dof: int, cols: tuple[int, int, int]) -> np.ndarray:
@@ -721,10 +782,13 @@ class DiffDriveNoSlip(PyTrajectoryConstraint):
 class DiffDriveWheelSpeed(PyTrajectoryConstraint):
     """Each drive wheel's rim speed stays within `max_wheel_speed`, at time step `dt`.
 
-    Values: the right wheels' speeds (forward + turn * track / 2) / dt for every step, then the
-    left wheels' (forward - turn * track / 2) / dt [m/s], each in [-max, max]. Bounding the
-    wheels rather than x, y and yaw separately is what a differential drive's motors impose:
-    turning on the spot costs as much wheel speed as driving straight.
+    Values: the right wheels' speeds (arc + turn * track / 2) / dt for every step, then the
+    left wheels' (arc - turn * track / 2) / dt [m/s], each in [-max, max]. arc is the length of
+    the constant-curvature arc through the step, forward * (dth / 2) / sin(dth / 2), so each
+    value is that wheel's exact travel at constant wheel speeds. The chord, forward, would read
+    a turning step short, by 4% at 1 rad per step. Bounding the wheels rather than x, y and yaw
+    separately is what a differential drive's motors impose: turning on the spot costs as much
+    wheel speed as driving straight.
 
     Args:
         vars: the waypoints' `Var`s in trajectory order (at least two)
@@ -755,12 +819,12 @@ class DiffDriveWheelSpeed(PyTrajectoryConstraint):
     def f(self, Q: np.ndarray) -> np.ndarray:
         d = _DriveSteps(Q, self.cols)
         turn = self.half_track * d.turn
-        return np.concatenate([d.forward + turn, d.forward - turn]) / self.dt
+        return np.concatenate([d.arc + turn, d.arc - turn]) / self.dt
 
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
         d = _DriveSteps(Q, self.cols)
         turn = self.half_track * d.d_turn
-        return np.vstack([d.d_forward + turn, d.d_forward - turn]) / self.dt
+        return np.vstack([d.d_arc + turn, d.d_arc - turn]) / self.dt
 
 
 class DiffDriveAcceleration(PyTrajectoryConstraint):
