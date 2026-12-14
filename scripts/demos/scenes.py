@@ -129,6 +129,19 @@ def _python_constraints(_composer: TaskComposer) -> Scene:
     )
 
 
+def _diff_drive(_composer: TaskComposer) -> Scene:
+    # The drive and reach, with the base's heading triads and the tool's path drawn.
+    example = _example("diff_drive_mobile_manipulator_example")
+    results = example.run()
+    env = results["robot"].env
+    trajectory = example.planned_trajectory(results)
+    return Scene(
+        env,
+        [RecordingPhase(env, trajectory)],
+        decorations=[lambda viewer: example.draw_paths(viewer, trajectory)],
+    )
+
+
 def _pointcloud(_composer: TaskComposer) -> Scene:
     # The collision-aware plan. The example's run builds its own composer.
     return _result_scene(_example("pointcloud_octree_collision_example").run())
@@ -172,6 +185,7 @@ SCENES: dict[str, Callable[[TaskComposer], Scene]] = {
     "abb_irb2400_viewer": _abb,
     "online_planning_example": _online,
     "online_planning_sqp_example": _online_sqp,
+    "diff_drive_mobile_manipulator_example": _diff_drive,
     "pointcloud_octree_collision_example": _pointcloud,
     "python_constraints_example": _python_constraints,
     "sdf_collision_example": _sdf,
