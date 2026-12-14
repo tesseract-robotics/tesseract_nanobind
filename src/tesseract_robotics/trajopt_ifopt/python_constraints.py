@@ -193,6 +193,9 @@ class PyConstraint(ConstraintSet):
     def jacobian(self, q: np.ndarray) -> np.ndarray:
         """d f / d q, shape (rows, n_dof). Default: forward difference over `q`.
 
+        Rows: one per constraint value.
+        Columns: one per decision variable, which is every joint of every waypoint.
+
         `getJacobian` raises `JacobianShapeError` for any other shape, a transposed one included.
         """
         return calcForwardNumJac(
@@ -586,6 +589,9 @@ class PyTrajectoryConstraint(ConstraintSet):
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
         """d f / d Q, shape (rows, n_waypoints * n_dof) or (rows, n_waypoints, n_dof).
 
+        Rows: one per constraint value.
+        Columns: one per decision variable, which is every joint of every waypoint.
+
         Default: a forward difference over all of `Q`, in the first shape. `getJacobian` raises
         `JacobianShapeError` for any other shape, a transposed one included.
         """
@@ -680,7 +686,7 @@ def _arc_scale(half_turn: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return scale, d_scale
 
 
-class _DriveSteps:
+class _DiffDriveSteps:
     """Each step's forward travel, sideways slip, turn and arc length, with their Jacobians.
 
     Step i runs from waypoint i to waypoint i + 1, and is measured along the mean heading
@@ -689,6 +695,10 @@ class _DriveSteps:
     forward is the chord; the arc through it is longer on a turning step,
     arc = forward * (dth / 2) / sin(dth / 2), which holds for |dth| < 2 pi.
     Each Jacobian is dense over the trajectory, shape (steps, n_waypoints * n_dof).
+
+    Differential drive only: the step model assumes the base's x, y joints sit on the axle's
+    midpoint and that it moves along its heading. For another kind of base (car-like,
+    omnidirectional, legged), derive a step model from that base's kinematics instead.
     """
 
     def __init__(self, Q: np.ndarray, cols: tuple[int, int, int]) -> None:
@@ -773,10 +783,10 @@ class DiffDriveNoSlip(PyTrajectoryConstraint):
         )
 
     def f(self, Q: np.ndarray) -> np.ndarray:
-        return _DriveSteps(Q, self.cols).slip
+        return _DiffDriveSteps(Q, self.cols).slip
 
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
-        return _DriveSteps(Q, self.cols).d_slip
+        return _DiffDriveSteps(Q, self.cols).d_slip
 
 
 class DiffDriveWheelSpeed(PyTrajectoryConstraint):
@@ -817,12 +827,12 @@ class DiffDriveWheelSpeed(PyTrajectoryConstraint):
         super().__init__(name, vars, -bound, bound, np.vstack([stencil, stencil]), coeff=coeff)
 
     def f(self, Q: np.ndarray) -> np.ndarray:
-        d = _DriveSteps(Q, self.cols)
+        d = _DiffDriveSteps(Q, self.cols)
         turn = self.half_track * d.turn
         return np.concatenate([d.arc + turn, d.arc - turn]) / self.dt
 
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
-        d = _DriveSteps(Q, self.cols)
+        d = _DiffDriveSteps(Q, self.cols)
         turn = self.half_track * d.d_turn
         return np.vstack([d.d_arc + turn, d.d_arc - turn]) / self.dt
 
@@ -883,9 +893,9 @@ class DiffDriveAcceleration(PyTrajectoryConstraint):
         return (padded[1:] - padded[:-1]) / self.dt**2
 
     def f(self, Q: np.ndarray) -> np.ndarray:
-        d = _DriveSteps(Q, self.cols)
+        d = _DiffDriveSteps(Q, self.cols)
         return np.concatenate([self._change(d.forward), self._change(d.turn)])
 
     def jacobian(self, Q: np.ndarray) -> np.ndarray:
-        d = _DriveSteps(Q, self.cols)
+        d = _DiffDriveSteps(Q, self.cols)
         return np.vstack([self._change(d.d_forward), self._change(d.d_turn)])
