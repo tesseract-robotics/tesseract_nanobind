@@ -158,6 +158,7 @@ nav:
     - OMPL: examples/ompl.md
     - Online planning: examples/online-planning.md
     - Python constraints: examples/python-constraints.md
+    - Mobile manipulation: examples/mobile-manipulation.md
     - Basics: examples/basic.md
     - Kinematics: examples/kinematics.md
     - Collision: examples/collision.md

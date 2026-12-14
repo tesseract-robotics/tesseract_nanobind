@@ -37,8 +37,10 @@ NEEDS_TWC_SUPPORT = {"twc_workcell_positioner_viewer"}
 # the example's own scene (online_planning_sqp: its gantry and the person; python_constraints:
 # its cell's instrument links and the rows that pose them). online_planning_example plans
 # through the task composer, but its main replays the walk from run()'s plans and ticks in its
-# own scene, which no canned plan stands in for.
+# own scene, which no canned plan stands in for. diff_drive_mobile_manipulator_example calls
+# its planner directly and draws the paths of its own robot's base and tool.
 REAL_RUN = {
+    "diff_drive_mobile_manipulator_example",
     "geometry_showcase_example",
     "lowlevel.scene_graph_c_api_example",
     "online_planning_example",
