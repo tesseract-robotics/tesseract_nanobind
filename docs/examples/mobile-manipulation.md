@@ -46,12 +46,14 @@ do it, each measuring a step along the mean heading `θm = (θi + θi+1) / 2`:
 | Rule | Per step | Here |
 |---|---|---|
 | `DiffDriveNoSlip` | sideways slip `dx sin θm − dy cos θm = 0` | equality |
-| `DiffDriveWheelSpeed` | each wheel's rim speed, `(forward ± dθ · track / 2) / dt` | ±1.0 m/s |
+| `DiffDriveWheelSpeed` | each wheel's rim speed, `(arc ± dθ · track / 2) / dt` | ±1.0 m/s |
 | `DiffDriveAcceleration` | change of forward speed and of yaw rate, from and to rest | ±0.6 m/s², ±1.5 rad/s² |
 
 The no-slip row is exact for every arc of constant curvature, the path a differential drive
 takes at constant wheel speeds: the chord of an arc points along its mean heading. Between
-waypoints the plan is such an arc.
+waypoints the plan is such an arc. The wheel speeds use its length,
+`arc = forward · (dθ / 2) / sin(dθ / 2)`, rather than the chord's `forward`, which reads a
+turning step short (by 4% at 1 rad per step).
 
 Because the time step is fixed, the plan comes out of the solver timed: waypoint `i` is at
 `i · dt`. No time parameterization runs after it. None could keep these limits anyway: they
@@ -83,10 +85,8 @@ over time fixes everything else. Its heading is `θ = atan2(dy/dt, dx/dt)`. Any 
 `(x, y)` is therefore a motion the base can drive, as long as it does not stop on the way.
 
 The default seed is such a curve: a cubic Hermite curve from the start to an approach pose in
-front of the table, tangent to both headings, with the heading read off its derivative. A
-smoothstep in time starts and stops it at rest; the heading at the ends, where the derivative
-vanishes, comes from the end poses. The seed already almost drives, so TrajOpt only has to bend
-it around the shelves.
+front of the table, tangent to both headings, with the heading read off its derivative. The seed
+already almost drives, so TrajOpt only has to bend it around the shelves.
 
 ```python title="diff_drive_mobile_manipulator_example.py (seed)"
 --8<-- "src/tesseract_robotics/examples/diff_drive_mobile_manipulator_example.py:seed"

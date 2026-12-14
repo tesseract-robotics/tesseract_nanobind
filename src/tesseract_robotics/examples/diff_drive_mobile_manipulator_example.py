@@ -20,8 +20,8 @@ trajectory rules from `tesseract_robotics.trajopt_ifopt.python_constraints` make
 
 - `DiffDriveNoSlip`: between neighbouring waypoints the base moves along its mean heading,
   `dx sin(th_m) - dy cos(th_m) = 0`. Every constant-curvature arc satisfies it exactly.
-- `DiffDriveWheelSpeed`: each wheel's rim speed, `(forward +- turn * track / 2) / dt`, stays
-  under the motors' limit.
+- `DiffDriveWheelSpeed`: each wheel's rim speed, `(arc +- turn * track / 2) / dt` with `arc`
+  the length of the step's arc, stays under the motors' limit.
 - `DiffDriveAcceleration`: forward and yaw accelerations stay bounded, starting and ending at
   rest.
 
@@ -340,16 +340,14 @@ def time_step(n_waypoints: int = N_WAYPOINTS) -> float:
 def flat_seed(n_waypoints: int = N_WAYPOINTS) -> np.ndarray:
     """Waypoints (base x, y, yaw, then arm) along the flat-output curve, rest to rest.
 
-    The base follows the Hermite curve in (x, y) with its heading `atan2(dy, dx)`: a unicycle's
-    flat output and the state it fixes. A smoothstep in time starts and stops it at rest; the
+    Used as a rough first guess. The base follows the Hermite curve in (x, y) with its heading `atan2(dy, dx)`:
+    a unicycle's flat output and the state it fixes. A smoothstep in time starts and stops it at rest; the
     curve's shape, and so the no-slip condition, does not depend on the timing.
     """
     tau = np.linspace(0.0, 1.0, n_waypoints)
     s = 3 * tau**2 - 2 * tau**3
     p, dp = _hermite(START_POSE, APPROACH_POSE, s)
     heading = np.arctan2(dp[:, 1], dp[:, 0])
-    # At rest the derivative vanishes and atan2 is undefined: the end poses give the heading.
-    heading[0], heading[-1] = START_POSE[2], APPROACH_POSE[2]
     arm = ARM_TUCKED + np.outer(s, ARM_REACH - ARM_TUCKED)
     return np.column_stack([p, np.unwrap(heading), arm])
 
@@ -466,7 +464,9 @@ class DriveMetrics:
         mid = 0.5 * (positions[:-1, 2] + positions[1:, 2])
         forward = dx * np.cos(mid) + dy * np.sin(mid)
         slip = dx * np.sin(mid) - dy * np.cos(mid)
-        wheels = np.abs(forward) + np.abs(turn) * TRACK / 2
+        # the step's arc is the chord over sinc(turn / 2); np.sinc(x) is sin(pi x) / (pi x)
+        arc = forward / np.sinc(turn / (2 * np.pi))
+        wheels = np.abs(arc) + np.abs(turn) * TRACK / 2
 
         def peak_change(per_step: np.ndarray) -> float:
             return float(np.abs(np.diff(np.concatenate([[0.0], per_step, [0.0]]))).max())

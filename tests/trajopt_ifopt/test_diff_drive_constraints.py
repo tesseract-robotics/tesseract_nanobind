@@ -18,8 +18,10 @@ from tesseract_robotics.trajopt_ifopt.python_constraints import (
     DiffDriveAcceleration,
     DiffDriveNoSlip,
     DiffDriveWheelSpeed,
+    JacobianShapeError,
     PyTrajectoryConstraint,
     StencilShapeError,
+    ValueShapeError,
     VarSizeMismatchError,
     WaypointCountError,
 )
@@ -151,6 +153,30 @@ def test_driving_straight_turns_both_wheels_at_the_base_speed():
     np.testing.assert_allclose(c.getValues(), [0.5] * 4)
 
 
+def test_a_tight_turn_measures_the_wheels_along_their_arcs():
+    # one 1 rad step on a left arc of radius 0.4: the right (outer) rim travels
+    # (0.4 + TRACK / 2) * 1 rad, the left (0.4 - TRACK / 2) * 1 rad; the chord is 4% shorter
+    radius, turn = 0.4, 1.0
+    nodes = _nodes(_arc(radius, turn, 2))
+    c = DiffDriveWheelSpeed(_vars(nodes), TRACK, WHEEL_SPEED, DT)
+    c.linkWithVariables(nodes)
+    right, left = (radius + TRACK / 2) * turn / DT, (radius - TRACK / 2) * turn / DT
+    np.testing.assert_allclose(c.getValues(), [right, right, left, left], rtol=1e-12)
+
+
+@pytest.mark.parametrize("turn", [0.0, 1e-6, -1e-4, 1.999e-3, 2.001e-3, 0.3])
+def test_wheel_speed_jacobian_holds_through_small_turns(turn):
+    # the arc length switches to its series below a half-turn of 1e-3 rad per step; the
+    # Jacobian has to match on either side of the switch and at no turn at all. The series'
+    # share is ~1e-4 there, so the check is far tighter than JAC_ATOL.
+    base = [[0.0, 0.0, 0.2], [0.10, 0.03, 0.2 + turn], [0.18, 0.09, 0.2 + 2 * turn]]
+    nodes = _nodes(base)
+    c = DiffDriveWheelSpeed(_vars(nodes), TRACK, WHEEL_SPEED, DT)
+    c.linkWithVariables(nodes)
+    numerical = ti.calcNumericalConstraintGradient(nodes, c, 1e-7).toarray()
+    np.testing.assert_allclose(c.getJacobian().toarray(), numerical, atol=1e-6)
+
+
 def test_acceleration_from_rest_counts_the_first_step():
     # three steps of 0.02, 0.06, 0.06 m along +x: from rest 0.02 / DT^2, then 0.04 / DT^2,
     # then 0, then the stop -0.06 / DT^2; the yaw rows are all zero
@@ -236,6 +262,105 @@ def test_a_stencil_of_the_wrong_shape_raises():
     vars_ = _vars(_nodes(np.zeros((3, 3))))
     with pytest.raises(StencilShapeError, match=r"expected \(1, 15\)"):
         _Spread(vars_, stencil=np.ones((1, 5), dtype=bool))
+
+
+class _Steps(PyTrajectoryConstraint):
+    """The first joint's steps over three waypoints; `values` / `jac` override `f` / `jacobian`."""
+
+    def __init__(self, vars_, values=None, jac=None):
+        super().__init__("steps", vars_, [-np.inf, -np.inf], [1.0, 1.0])
+        self._values, self._jac = values, jac
+
+    def f(self, Q):
+        return np.diff(Q[:, 0]) if self._values is None else self._values(Q)
+
+    def jacobian(self, Q):
+        return super().jacobian(Q) if self._jac is None else self._jac(Q)
+
+
+def _steps(**kwargs):
+    nodes = _nodes(np.zeros((3, 3)), arm=[[0.0, 0.0], [0.5, 0.0], [0.2, 0.0]])
+    c = _Steps(_vars(nodes), **kwargs)
+    c.linkWithVariables(nodes)
+    return nodes, c
+
+
+def _steps_jac(Q):
+    """d diff(Q[:, 0]) / d Q, one axis per waypoint and joint: shape (steps, waypoints, joints)."""
+    n, dof = Q.shape
+    jac = np.zeros((n - 1, n, dof))
+    steps = np.arange(n - 1)
+    jac[steps, steps, 0], jac[steps, steps + 1, 0] = -1.0, 1.0
+    return jac
+
+
+def _steps_jac_flat(Q):
+    return _steps_jac(Q).reshape(len(Q) - 1, -1)
+
+
+@pytest.mark.parametrize(
+    "jac", [None, _steps_jac_flat, _steps_jac], ids=["default", "flat", "per_waypoint"]
+)
+def test_a_jacobian_flat_or_per_waypoint_reaches_the_problem(jac):
+    nodes, c = _steps(jac=jac)
+    np.testing.assert_allclose(c.getValues(), [0.5, -0.3])
+    numerical = ti.calcNumericalConstraintGradient(nodes, c, 1e-7).toarray()
+    np.testing.assert_allclose(c.getJacobian().toarray(), numerical, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("values", "shape"),
+    [
+        # one too many
+        (lambda Q: np.diff(Q[:, 0])[[0, 1, 1]], r"\(3,\)"),
+        # one too few
+        (lambda Q: np.diff(Q[:, 0])[:1], r"\(1,\)"),
+        # a column, not a row of values
+        (lambda Q: np.diff(Q[:, 0]).reshape(2, 1), r"\(2, 1\)"),
+        # every joint's steps, not the first joint's
+        (lambda Q: np.diff(Q, axis=0), r"\(2, 5\)"),
+    ],
+    ids=["too_many", "too_few", "column", "every_joint"],
+)
+def test_values_of_the_wrong_shape_raise(values, shape):
+    _, c = _steps(values=values)
+    with pytest.raises(
+        ValueShapeError, match=rf"steps: f\(Q\) must return shape \(2,\), got {shape}"
+    ):
+        c.getValues()
+
+
+@pytest.mark.parametrize(
+    ("jac", "shape"),
+    [
+        # transposed
+        (lambda Q: _steps_jac_flat(Q).T, r"\(15, 2\)"),
+        # a column short
+        (lambda Q: _steps_jac_flat(Q)[:, :14], r"\(2, 14\)"),
+        # a row short
+        (lambda Q: _steps_jac(Q)[:1], r"\(1, 3, 5\)"),
+        # joints before waypoints
+        (lambda Q: _steps_jac(Q).transpose(0, 2, 1), r"\(2, 5, 3\)"),
+        # an extra axis
+        (lambda Q: _steps_jac_flat(Q)[None], r"\(1, 2, 15\)"),
+        # raveled
+        (lambda Q: _steps_jac(Q).ravel(), r"\(30,\)"),
+    ],
+    ids=["transposed", "columns", "rows", "joints_first", "extra_axis", "raveled"],
+)
+def test_a_jacobian_of_the_wrong_shape_raises(jac, shape):
+    _, c = _steps(jac=jac)
+    with pytest.raises(
+        JacobianShapeError,
+        match=rf"steps: jacobian\(Q\) must return shape \(2, 15\) or \(2, 3, 5\), got {shape}",
+    ):
+        c.getJacobian()
+
+
+@pytest.mark.parametrize("vars_", [[], iter([])], ids=["list", "iterator"])
+def test_no_waypoints_raise(vars_):
+    with pytest.raises(WaypointCountError, match="spread: a trajectory rule needs at least one"):
+        _Spread(vars_)
 
 
 def test_waypoints_of_different_sizes_raise():

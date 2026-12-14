@@ -448,8 +448,10 @@ problem.addConstraintSet(ShortSteps(vars_list, 0.05))
 
 | What | How |
 |---|---|
-| Jacobian | `jacobian(Q)` is dense over `Q`, shape `(rows, n_waypoints * n_dof)`; by default a forward difference over all of it. Override it where an analytic one is cheap. |
-| Sparsity | `stencil`, the same shape, names the entries that can be non-zero. Only those reach the problem, zeros included, so the QP keeps one pattern and OSQP updates it in place. Without a stencil the rule is dense. |
+| Waypoints | `vars` holds at least one `Var`, all over the same joints. An empty list raises `WaypointCountError`, mixed sizes `VarSizeMismatchError`. |
+| Values | `f(Q)` returns one value per row of `lower` / `upper`: shape `(n_rows,)`, before range rows are split. Any other shape raises `ValueShapeError`. |
+| Jacobian | `jacobian(Q)` is dense over `Q`, shape `(n_rows, n_waypoints * n_dof)` or `(n_rows, n_waypoints, n_dof)`; by default a forward difference over all of it. Any other shape, a transposed one included, raises `JacobianShapeError`. Override it where an analytic one is cheap. |
+| Sparsity | `stencil`, shape `(n_rows, n_waypoints * n_dof)`, names the entries that can be non-zero. Only those reach the problem, zeros included, so the QP keeps one pattern and OSQP updates it in place. Without a stencil the rule is dense. |
 | Range rows, weight | as for `PyConstraint`. |
 
 The module's differential-drive rules are built on it. Each finds the base's `x`, `y` and yaw
@@ -459,12 +461,14 @@ measures step `i` along the mean heading `th_m = (th_i + th_{i+1}) / 2`:
 | Rule | Value per step | Bounds |
 |---|---|---|
 | `DiffDriveNoSlip` | sideways slip `dx sin th_m - dy cos th_m` [m] | zero, or `±tol` |
-| `DiffDriveWheelSpeed` | each wheel's rim speed `(forward ± dth * track / 2) / dt` [m/s] | `±max_wheel_speed` |
+| `DiffDriveWheelSpeed` | each wheel's rim speed `(arc ± dth * track / 2) / dt` [m/s], with `arc = forward * (dth / 2) / sin(dth / 2)` the step's arc length | `±max_wheel_speed` |
 | `DiffDriveAcceleration` | change of forward speed [m/s²] and of yaw rate [rad/s²] between steps, from and to rest by default | `±max_accel`, `±max_yaw_accel` |
 
 The chord of a constant-curvature arc points along the mean heading, so every motion a
 differential drive can make at constant wheel speeds between two waypoints has no slip, and a
-sideways shuffle does. The [mobile manipulation example](../examples/mobile-manipulation.md)
+sideways shuffle does. `forward` is that chord, so the wheel speeds use the arc instead: the
+chord reads a turning step short, by 4% at 1 rad per step, and a plan that sits on
+`max_wheel_speed` would pass it on tight turns. The [mobile manipulation example](../examples/mobile-manipulation.md)
 adds all three to the TrajOpt-Ifopt planner through a Python composite profile.
 
 ## See also
