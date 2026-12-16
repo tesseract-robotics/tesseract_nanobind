@@ -49,6 +49,9 @@ Example Usage:
 import atexit
 import typing
 
+from tesseract_robotics.planning.collision import (
+    Contact as Contact,
+)
 from tesseract_robotics.planning.composer import (
     TaskComposer as TaskComposer,
 )

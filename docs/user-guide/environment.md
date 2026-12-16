@@ -200,23 +200,14 @@ print(f"TCP rotation:\n{tcp_transform.rotation}")    # np.ndarray(3, 3)
 
 ## Collision checking
 
-Collision checking runs through the environment's discrete (or continuous) contact manager. This is the canonical pattern used throughout the examples:
+`Robot.contacts` checks one joint state against the scene as it is now; every command above shows up in its next answer:
 
 ```python
-from tesseract_robotics.collision import (
-    ContactRequest, ContactResultMap, ContactTestType,
-)
-
-manager = robot.env.getDiscreteContactManager()
-manager.setActiveCollisionObjects(robot.env.getActiveLinkIds())
-manager.setCollisionObjectsTransform(robot.env.getState().link_transforms)
-
-contacts = ContactResultMap()
-manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
-print(f"Collision-free: {contacts.size() == 0}")
+contacts = robot.contacts()  # the current state
+print(f"Collision-free: {not contacts}")
 ```
 
-See the [Collision Detection guide](collision.md) for continuous collision, flattening `ContactResultMap` into a vector, and margin configuration.
+See the [collision guide](collision.md) for the contact managers underneath, swept motions and margins.
 
 ## Allowed collision matrix
 

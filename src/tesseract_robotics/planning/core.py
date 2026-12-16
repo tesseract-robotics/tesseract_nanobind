@@ -29,6 +29,7 @@ Example:
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, overload
@@ -53,6 +54,7 @@ from tesseract_robotics.environment import (
     RemoveLinkCommand,
 )
 from tesseract_robotics.kinematics import KinGroupIKInput
+from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery
 from tesseract_robotics.planning.errors import (
     EnvironmentCommandError,
     EnvironmentInitError,
@@ -164,6 +166,7 @@ class Robot:
         """
         self.env = env
         self.locator = locator or GeneralResourceLocator()
+        self._contact_query = DiscreteContactQuery()
 
     @classmethod
     def build(
@@ -498,6 +501,51 @@ class Robot:
             return [np.asarray(sol) for sol in result]
 
         return np.asarray(result[0])
+
+    @overload
+    def contacts(self) -> tuple[Contact, ...]: ...
+    @overload
+    def contacts(self, joint_values: Mapping[str, float]) -> tuple[Contact, ...]: ...
+    @overload
+    def contacts(
+        self, joint_values: ArrayLike, joint_names: Sequence[str]
+    ) -> tuple[Contact, ...]: ...
+    def contacts(
+        self,
+        joint_values: Mapping[str, float] | ArrayLike | None = None,
+        joint_names: Sequence[str] | None = None,
+    ) -> tuple[Contact, ...]:
+        """
+        Check a joint state for collisions, without moving the environment.
+
+        Holds one contact manager between calls and rebuilds it when the scene or the active
+        manager changes, so the answer is always for the environment's current geometry, allowed
+        collisions and margin.
+
+        Args:
+            joint_values: Joint values to check (rad revolute, m prismatic), by name or paired with
+                `joint_names`. Joints left out keep their current value. None checks the current
+                state.
+            joint_names: Names for a sequence of `joint_values`.
+
+        Returns:
+            One `Contact` per pair of collision shapes in contact or closer than the collision
+            margin, with `link_a < link_b`, sorted by link pair and then by shape; empty when the
+            state is free. Links that no joint moves are not checked against each other.
+
+        Raises:
+            UninitializedEnvironmentError: The environment holds no scene.
+            NoContactManagerError: The environment has no discrete contact manager.
+            JointNotFoundError: A named joint is not an active joint of the environment.
+            DuplicateJointError: A joint was given more than once.
+            AmbiguousJointNamesError: `joint_names` was given with a mapping.
+            JointNamesRequiredError: A sequence of values was given without `joint_names`.
+            JointNamesTypeError: `joint_names` is not a sequence of names.
+            JointValueTypeError: `joint_values` are not real numbers.
+            JointCountMismatchError: `joint_values` and `joint_names` differ in length.
+            NonFiniteJointValueError: The state has a NaN or infinite joint value or floating pose.
+        """
+        return self._contact_query.contacts(self.env, joint_values, joint_names)
 
     def get_manipulator_info(
         self,
