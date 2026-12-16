@@ -50,7 +50,7 @@ rather than failing a *build*, so it surfaces as a gappy wheel set on PyPI
     | `macos-15` | **arm64** | what we build arm64 on |
     | `macos-15-intel` | Intel x86_64 | built x86_64 for 0.36.0.0rc1 only |
 
-    We ship `macosx_15_0_arm64` (up to 0.35.0.x, `macosx_14_0_arm64`). "Lowering the macOS version" to `macos-13`/`-12`
+    We ship `macosx_12_0_arm64` (0.36.0.0rc1 was `macosx_15_0_arm64`, 0.35.0.x `macosx_14_0_arm64`). "Lowering the macOS version" to `macos-13`/`-12`
     to dodge a runner problem (e.g. the upload flakiness above) does **not** keep
     the same wheel — it switches the build to **x86_64**, orphaning every
     Apple-Silicon user. And it wouldn't even help: the upload bug reproduces on

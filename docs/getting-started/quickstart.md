@@ -5,7 +5,7 @@ inverse kinematics, a collision check, then three planners on the same program. 
 in order in one Python session; each builds on the names the previous ones defined.
 
 ```bash
-pip install --pre tesseract-robotics-nanobind
+pip install tesseract-robotics-nanobind
 ```
 
 This also installs tesseract's example robots (`tesseract-robotics-nanobind-support`). [Installation](installation.md) covers

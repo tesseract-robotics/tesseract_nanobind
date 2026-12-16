@@ -33,15 +33,15 @@ A Python layer adds a `planning API`, `constraints written in Python` for the on
 ## Installation
 
 ```bash
-pip install --pre tesseract-robotics-nanobind
+pip install tesseract-robotics-nanobind
 ```
 
-`--pre` selects the current release candidate, `0.36.0.0rc1`; drop it once 0.36.0.0 is final. It also installs tesseract's example robots and meshes, `tesseract-robotics-nanobind-support` (a separate wheel at the same version), which the examples and the Quick Start load.
+This also installs tesseract's example robots and meshes, `tesseract-robotics-nanobind-support` (a separate wheel at the same version), which the examples and the Quick Start load.
 
 One `cp312-abi3` wheel per platform covers Python 3.12 to 3.15:
 
 - Linux: x86_64 and aarch64, `manylinux_2_39` (Ubuntu 24.04+, Debian 13+)
-- macOS: arm64 (Apple silicon), macOS 15.0 or later
+- macOS: arm64 (Apple silicon), macOS 12.0 or later
 - Windows: x86_64
 
 ## Examples
