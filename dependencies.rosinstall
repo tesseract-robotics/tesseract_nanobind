@@ -1,6 +1,7 @@
 # Upstream sources for the wheel build (.github/workflows/wheels.yml). tesseract,
-# tesseract_planning and trajopt are the `nanobind-0.36` integration branches on the jf---
-# forks: upstream master plus our open upstream PRs, so a release does not wait on review.
+# tesseract_planning and trajopt are integration branches on the jf--- forks, one
+# `nanobind-pin/<sha8>` branch per pin: upstream master plus our changes that are not merged
+# upstream yet, so a release does not wait on review.
 # src/tesseract_robotics/build_identity.py records these SHAs; keep them in step
 # (tests/test_build_identity.py checks).
 - git:
@@ -9,32 +10,31 @@
     version: 0.7.4
 - git:
     local-name: tesseract
-    # master e5c79c0c + tesseract-robotics/tesseract#1408, #1421 and #1430, + narrowphase
-    # counters, the plugin search path override and factory error propagation, + the collision
-    # fixes of tesseract_nanobind#491, #492 and #493, FCL's per-leaf octree contacts, Bullet's
-    # one-element pools and its active list applied to links added after it, FCL's octree leaf
-    # names at every margin (tesseract#1356), the #1371 cast tests, and Bullet's cast contact time
-    # across the support segment (tesseract-robotics/tesseract#1434), + upstream master's spline
-    # interpolator (1041a25a..d00ba8fb), which the toppra backend of tesseract_planning includes.
-    # Branch nanobind-0.36-toppra on the fork.
+    # master bbc10639 + tesseract-robotics/tesseract#1456 (the sphere cast test accepts the whole
+    # contact segment), #1457 (Plane geometry in every manager, refusal of shapes Bullet cannot
+    # build: tesseract_nanobind#491) and #1458 (narrowphase counters), + changes with no upstream
+    # PR yet: the plugin search path override, factory error propagation, FCL's depth of a shape
+    # in a mesh (#493), FCL's sphere octrees and leaf names in every octree contact (#492,
+    # tesseract#1356), Bullet's one-element pools, its active list applied to links added after it,
+    # and its error naming a link that cannot be swept, + regression tests.
+    # Branch nanobind-pin/7ac3eacb on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: 30b5024d9647699e357a08f129fb73f77d7526e3
+    version: 7ac3eacb2033e9865dee3d1c59242a694460ca61
 - git:
     local-name: tesseract_planning
-    # master a6483823 + tesseract-robotics/tesseract_planning#789, #792, #794, + the OMPL #362 work
-    # and the task composer plugin path override, + the toppra time parameterization of
-    # tesseract-robotics/tesseract_planning#830 with the torque limits of #844. Branch
-    # nanobind-0.36-toppra on the fork.
+    # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
+    # tesseract_nanobind#362: state clearance, the informed planners, termination reasons and cost
+    # convergence), #851 (the task composer plugin path override), and #830 (toppra time
+    # parameterization) with the torque limits of #844. Branch nanobind-pin/19874471 on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 67d0bb162723f616812235d6743da1a42ecbfe46
+    version: 19874471c285939841d11cb681efe64cbcec4309
 - git:
     local-name: trajopt
-    # master 963baf7d + tesseract-robotics/trajopt#628 (the bindings call the constructors and
-    # calcJacobianBlock it defines), #629, and #638 (PIQP 0.8; the sizes the bindings check
-    # QPSolver updates against) with #632, which it is stacked on, and #636 (OSQP prints to
-    # stderr, its no-active-set polishing message only when verbose)
+    # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check
+    # QPSolver updates against) with #632, which it is stacked on. Branch nanobind-pin/8967784c
+    # on the fork.
     uri: https://github.com/jf---/trajopt.git
-    version: d94f3f23f041df6fdbde0eaf921f3f14abe6dad0
+    version: 8967784c92b477267675db4d502bc5b67b665b0a
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git

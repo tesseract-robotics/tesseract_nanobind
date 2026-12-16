@@ -221,8 +221,8 @@ NB_MODULE(_trajopt_ifopt, m) {
 
     // ========== NodesVariables (main variable container, replaces JointPosition) ==========
     // The constructor takes each Node by unique_ptr: the Python Node objects hand over ownership
-    // and become unusable (take_over_nodes). Moving the Nodes instead would leave each Var's parent
-    // pointer on the moved-from Python object. Each handed-over object keeps the set alive, so a
+    // and become unusable (take_over_nodes). Moving the Nodes instead would leave the Python objects
+    // usable but empty. Each handed-over object keeps the set alive, so a
     // Var read from the Node before the handover keeps its parent chain. The set is a
     // NodesVariablesBinding (registered for Node.getParent); Python sees NodesVariables.
     nb::class_<ti::NodesVariables, ti::Variables>(m, "NodesVariables")
@@ -466,8 +466,9 @@ NB_MODULE(_trajopt_ifopt, m) {
              "Create Cartesian position constraint with per-axis coefficients and "
              "bounds. coeffs and bounds are both length 6, ordered "
              "[x, y, z, rx, ry, rz]; a zero coefficient frees that axis.")
-        .def("calcValues", &ti::CartPosConstraint::calcValues, "joint_vals"_a,
-             "Calculate error values for given joint values")
+        .def("calcValues",
+             nb::overload_cast<const Eigen::Ref<const Eigen::VectorXd>&>(&ti::CartPosConstraint::calcValues, nb::const_),
+             "joint_vals"_a, "Calculate error values for given joint values")
         .def("calcJacobianBlock",
              [](const CartPosConstraintBinding& self, const Eigen::Ref<const Eigen::VectorXd>& joint_vals) {
                  // CartPosConstraint does not expose its manipulator; its Var holds one value per joint

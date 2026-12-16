@@ -165,7 +165,9 @@ class TrajOptIfoptWaypointInfo:
 
     @property
     def fixed(self) -> bool:
-        """Whether the waypoint is fixed (no collision terms at this step)"""
+        """
+        Whether the waypoint is fixed: the planner holds the node's "position" variable at its initial value, and the collision terms treat it as constant
+        """
 
     @fixed.setter
     def fixed(self, arg: bool, /) -> None: ...

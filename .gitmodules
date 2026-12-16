@@ -7,15 +7,15 @@
 [submodule "upstream/tesseract"]
 	path = upstream/tesseract
 	url = https://github.com/jf---/tesseract.git
-	branch = nanobind-pin/2e9775bb
+	branch = nanobind-pin/7ac3eacb
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/jf---/trajopt.git
-	branch = nanobind-pin/d94f3f23
+	branch = nanobind-pin/8967784c
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git
-	branch = nanobind-pin/719de13c
+	branch = nanobind-pin/19874471
 [submodule "upstream/coal"]
 	path = upstream/coal
 	url = https://github.com/jf---/coal.git

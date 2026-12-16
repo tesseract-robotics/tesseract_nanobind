@@ -53,6 +53,12 @@ class TestJointWaypoint:
         wp = JointWaypoint()
         assert wp is not None
 
+    def test_default_is_constrained(self):
+        """As the constructors that take joint values; unconstrained up to 0.36.0.0."""
+        assert JointWaypoint().isConstrained()
+        move = MoveInstruction(JointWaypointPoly(JointWaypoint()), MoveInstructionType.FREESPACE)
+        assert move.createJointWaypoint().isConstrained()
+
     def test_constructor_with_names_and_position(self):
         names = ["joint_1", "joint_2", "joint_3"]
         position = np.array([0.1, 0.2, 0.3])

@@ -651,9 +651,6 @@
     "getShapePairKey": {
       "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
     },
-    "removeInvalidContactResults": {
-      "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
-    },
     "selectRows": {
       "wont_fix": "Internal to the `bounds` constructors of `JointVelConstraint`, `JointAccelConstraint` and `JointJerkConstraint` (#290): with `RangeBoundHandling.kSplitToTwoInequalities` they split each range bound into two rows (`splitRangeBounds`) and pick the Jacobian rows to match (`selectRows`); Python constructs those constraints."
     },
