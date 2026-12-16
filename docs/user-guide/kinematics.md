@@ -40,7 +40,9 @@ print(f"Tip link(s):     {list(manip.getAllPossibleTipLinkIds())}")
 
 ## Forward kinematics
 
-Compute a link's pose from joint values.
+Compute a link's pose from joint values. Any SRDF group works, also one that is only a list of
+joints and has no IK solver. The vector holds one value per joint of the group; any other length
+raises `ValueError`.
 
 === "High-Level API"
 

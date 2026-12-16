@@ -57,6 +57,10 @@ migration with before/after examples, and [0.33 → 0.35](changes.md) the earlie
 
 | Release | What breaks | Use instead |
 |---|---|---|
+| Unreleased | `JointWaypoint()` and `MoveInstruction.createJointWaypoint()` return a constrained waypoint | [`setIsConstrained(False)`](#a-default-jointwaypoint-is-constrained) |
+| Unreleased | `RasterMotionTask` and `RasterOnlyMotionTask` fail on an even number of segments, `RasterMotionTask` also below 3 | [The raster layout](#raster-tasks-check-their-segment-count) |
+| Unreleased | `trajopt_ifopt.Node.addVar` raises `RuntimeError` on a node that is in a `NodesVariables` | [Add variables first](#nodeaddvar-only-before-nodesvariables) |
+| Unreleased | `calcFwdKin`, `calcJacobian` and the seed of `calcInvKin` raise `ValueError` on a wrong number of joint values | [One value per joint](#single-vector-kinematics-checks-the-joint-count) |
 | 0.36.0 | Maps keyed by a link or joint (`calcFwdKin`, `SceneState.link_transforms`, `getLinkTransforms`, …) are `dict[str, V]`; `0.36.0.0rc1` keyed them by `LinkId` / `JointId` | [Index by name](#maps-keyed-by-a-link-or-joint-are-keyed-by-name) |
 | 0.36.0 | Python modules lose the `tesseract_` prefix (`tesseract_robotics.tesseract_collision` → `tesseract_robotics.collision`, 20 in all); the old names are gone and raise `ModuleNotFoundError` | [The new names](#036-module-names) |
 | 0.36.0 | `TaskComposer.plan` raises `ProfileTypeMismatchError` when a Descartes node's namespace holds a profile only as the other scalar type (`D` for a Cartesian or raster pipeline); `create_descartes_default_profiles(move_profile=…)` refuses a Python subclass of `DescartesMoveProfileD` / `F` | [Register the type the node reads](#descartes-profiles-match-the-nodes-scalar-type) |
@@ -118,6 +122,37 @@ migration with before/after examples, and [0.33 → 0.35](changes.md) the earlie
 | 0.35.0.1 | `planning.Transform` removed; `Pose` is an `Isometry3d` | [`Pose`](#transform-removed-pose-is-an-isometry3d) |
 | 0.35.0.1 | tesseract 0.35: `package://tesseract_support/` resource URIs | [`package://tesseract/support/`](#resource-uris-moved) |
 | 0.34.1.0 | tesseract 0.34: `ifopt` module, `JointPosition`, `CartPosInfo`, `CollisionCache`, … | [0.33 → 0.34 guide](changes.md#breaking-changes) |
+
+## Unreleased
+
+### A default `JointWaypoint` is constrained
+
+A waypoint built without joint values is constrained, as one built with them already was. Say so
+when the planner may move it:
+
+```python
+from tesseract_robotics.command_language import JointWaypoint
+
+waypoint = JointWaypoint()
+waypoint.setIsConstrained(False)
+```
+
+### Raster tasks check their segment count
+
+A raster program alternates rasters and transitions, so its segment count is odd:
+`RasterMotionTask` takes `from_start`, raster, (transition, raster)…, `to_end`, at least 3, and
+`RasterOnlyMotionTask` raster, (transition, raster)…. Any other count used to read out of bounds or
+drop a segment; the task now fails with a message that names the layout.
+
+### `Node.addVar` only before `NodesVariables`
+
+A `NodesVariables` lays its nodes out when it is built. Add every variable to a `Node` before you
+hand it over.
+
+### Single-vector kinematics checks the joint count
+
+A short joint vector was read past its end and gave a plausible pose, and a long one was cut off.
+Pass one value per joint of the group, in the order of `getJointIds()`.
 
 ## 0.36.0
 
