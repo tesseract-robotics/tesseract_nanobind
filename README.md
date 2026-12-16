@@ -15,15 +15,20 @@ plan collision-free trajectories from Python.
 The bindings cover the Tesseract C++ libraries module by module:
 
 - `environment` and `scene graph`
-- `kinematics` (KDL, OPW, UR) and `collision checking` (Bullet, FCL)
+- `kinematics` (KDL, OPW, UR) and `collision checking` (Bullet, FCL, Coal)
 - `OMPL`, `TrajOpt`, `TrajOpt-Ifopt`, `Descartes` and the simple planners
-- `time parameterization` (TOTG, ISP, constant TCP speed, Ruckig) and the `task composer`
+- `time parameterization` (TOTG, ISP, constant TCP speed, Ruckig, TOPP-RA with joint torque limits) and the `task composer`
 
 A Python layer adds a `planning API`, `constraints written in Python` for the online SQP solver
 (`trajopt_ifopt.python_constraints`), a browser viewer and controller program emitters (ABB
 `RAPID`, KUKA `KRL`, Fanuc `TP`, Yaskawa `INFORM`, Universal Robots `URScript`).
 
-CI runs over 4,700 tests against every wheel it builds.
+## How it is checked
+
+- **Against the C++ headers.** An audit compares every binding module with Tesseract's headers. [Its report](https://tesseract-robotics.github.io/tesseract_nanobind/developer/binding-api-audit/) lists what is covered, what is missing and what differs.
+- **As the wheel you install.** CI runs over 6,000 tests against the built wheel on Linux (x86_64 and aarch64), macOS and Windows, on machines without the native build.
+- **Against known answers.** Continuous collision checks are tested against closed-form sweeps, and the [collision guide](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/) says where the backends differ.
+- **From exact sources.** `tesseract_robotics.build_identity.UPSTREAM_SOURCES` names the tesseract, trajopt and tesseract_planning commits in the wheel.
 
 ## Installation
 
@@ -80,7 +85,7 @@ with TesseractViewer() as viewer:
     input(f"{len(result.trajectory)} states, {result.trajectory[-1].time:.2f} s: open {viewer.url}, Enter quits")
 ```
 
-`plan_freespace` runs the `TrajOptPipeline`: TrajOpt, a discrete collision check of every state, and time parameterization. The [quickstart](https://tesseract-robotics.github.io/tesseract_nanobind/getting-started/quickstart/) goes on to kinematics, collision checks and the other planners.
+`plan_freespace` runs the `TrajOptPipeline`: TrajOpt, a discrete collision check of every state, and time parameterization. That check does not cover the motion between states; [discrete, continuous and LVS checks](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/#discrete-continuous-and-lvs-checks) explains how to cover it. The [quickstart](https://tesseract-robotics.github.io/tesseract_nanobind/getting-started/quickstart/) goes on to kinematics, collision checks and the other planners.
 
 ## Documentation
 
