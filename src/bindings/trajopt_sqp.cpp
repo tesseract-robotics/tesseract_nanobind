@@ -8,6 +8,7 @@
 
 #include "tesseract_nb.h"
 #include "osqp_settings_bindings.h"
+#include "python_gc.h"
 
 #include <unordered_set>
 
@@ -215,13 +216,9 @@ private:
 // while that other owner still uses it. Not reporting costs at most a cycle left uncollected.
 
 namespace {
-using PyOwner = nb::detail::py_deleter;
-
-// The deleter holding a Python reference in ptr's control block; null if C++ owns ptr outright
-template <class T>
-const PyOwner* python_owner(const std::shared_ptr<T>& ptr) {
-    return std::get_deleter<PyOwner>(ptr);
-}
+using tesseract_nb::exclusive_python_owner;
+using tesseract_nb::PyOwner;
+using tesseract_nb::python_owner;
 
 // A TrajOptQPProblem that keeps its own copy of every set it holds through a Python reference.
 // TrajOptQPProblem keeps the sets in its private Implementation and stores a set only once
@@ -289,22 +286,15 @@ int trajopt_qp_problem_traverse(PyObject* self, visitproc visit, void* arg) {
     return 0;
 }
 
-// The Python object whose reference ptr's control block holds, if that block is ptr's alone.
-// Not racy: the GC reads this with the GIL held, and the only code that runs on the solver
-// without the GIL is solve(), which never copies qp_solver or a callback (it calls them through
-// -> and iterates callbacks_ by reference, trust_region_sqp_solver.cpp, trajopt 98b85d5), and
-// whose qp_problem traverse does not read (solvers_in_solve). So meanwhile a count can only
-// fall, and a stale count above 1 leaves the reference unreported: the object is kept, never
-// cleared early.
-template <class T>
-PyObject* exclusive_python_owner(const std::shared_ptr<T>& ptr) {
-    const PyOwner* owner = python_owner(ptr);
-    return owner != nullptr && ptr.use_count() == 1 ? owner->o : nullptr;
-}
-
 // The solver's Python references, read live: qp_solver and qp_problem are public and
 // reassignable. Also bound for solvers C++ built (TrajOptIfoptSolverProfile.create), whose
 // callbacks share their blocks with the profile's list: the use count leaves those out.
+// The use counts are not racy: the GC reads them with the GIL held, and the only code that runs
+// on the solver without the GIL is solve(), which never copies qp_solver or a callback (it calls
+// them through -> and iterates callbacks_ by reference, trust_region_sqp_solver.cpp, trajopt
+// 98b85d5), and whose qp_problem traverse does not read (solvers_in_solve). So meanwhile a count
+// can only fall, and a stale count above 1 leaves the reference unreported: the object is kept,
+// never cleared early.
 int trust_region_sqp_solver_traverse(PyObject* self, visitproc visit, void* arg) {
     Py_VISIT(Py_TYPE(self));  // heap type
     if (!nb::inst_ready(self))
