@@ -1441,8 +1441,16 @@ class TestTrajOptIfoptPythonProfiles:
         with pytest.raises(TrajOptIfoptPureVirtualCallError, match="create"):
             TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE).solve(request)
 
-    @pytest.mark.parametrize("mutation", ["addVar", "setVariables"])
-    def test_composite_create_changing_nodes_raises(self, kuka_iiwa_environment, mutation):
+    @pytest.mark.parametrize(
+        ("mutation", "error", "match"),
+        [
+            ("addVar", RuntimeError, "'Node_1' cannot add variables"),
+            ("setVariables", TrajOptIfoptNodeLayoutChangedError, "node 1"),
+        ],
+    )
+    def test_composite_create_changing_nodes_raises(
+        self, kuka_iiwa_environment, mutation, error, match
+    ):
         # the planner laid its variables out and seeded them before create: a grown node is a
         # meaningless layout, and changed values would be silently overwritten
         t_env, manip_info, joint_names = kuka_iiwa_environment
@@ -1461,7 +1469,7 @@ class TestTrajOptIfoptPythonProfiles:
                 return self._inner.create(composite_manip_info, env, nodes, fixed_indices)
 
         request = _python_profile_request(t_env, manip_info, joint_names, composite=Mutating())
-        with pytest.raises(TrajOptIfoptNodeLayoutChangedError, match="node 1"):
+        with pytest.raises(error, match=match):
             TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE).solve(request)
 
     def test_super_create_raises_pure_virtual_call_error(self):
