@@ -36,19 +36,11 @@ implement and the environment keeps in sync with its scene.
 
 ## Check one state
 
-There is no one-call shortcut on `Robot`: take a contact manager from the environment, give it
-the link poses of the state to check, and run a test.
-[`tesseract_collision_example.py`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/tesseract_collision_example.py)
-is the same pattern as a script.
+`Robot.contacts` returns every pair of collision shapes in contact, or closer than the collision
+margin, as a tuple of `Contact`. An empty tuple means the state is free.
 
 ```python
 from tesseract_robotics.planning import Robot, box, create_obstacle
-from tesseract_robotics.collision import (
-    ContactRequest,
-    ContactResultMap,
-    ContactResultVector,
-    ContactTestType,
-)
 import numpy as np
 
 locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])  # the tesseract-robotics-nanobind-support wheel
@@ -58,6 +50,71 @@ joints = np.array([0.5, -0.5, 0.5, 0.0, 0.5, 0.0])
 
 # An obstacle at the flange gives the check something to find
 create_obstacle(robot, "box", box(0.3, 0.3, 0.3), robot.fk("manipulator", joints, "tool0"))
+
+for contact in robot.contacts(joints, joint_names):
+    print(f"{contact.link_a} <-> {contact.link_b}: distance = {contact.distance:.4f} m")
+
+robot.contacts()                    # the environment's current state
+robot.contacts({"joint_1": 0.2})    # by name; the other joints keep their current value
+```
+
+The call never moves the environment. It holds one contact manager between calls and rebuilds it
+when the scene or the active manager changes, so an added, moved or removed link, a changed
+allowed collision and a changed margin all show up in the next call.
+
+The answer has one form on every backend:
+
+- `link_a < link_b`, and contacts are sorted by link pair, then by shape. A link with several
+  collision shapes gives one `Contact` per pair of shapes.
+- `distance` is signed, negative when the shapes overlap. `point_a` and `point_b` are the nearest
+  points on the two links and `normal` points from `link_a` towards `link_b`, all in the world
+  frame. Where no direction exists, at coincident sphere centres for example, `normal` is what the
+  backend reports: zero, or an arbitrary unit vector.
+- A pair of links that no joint moves is not checked: two overlapping fixtures give no contact.
+
+Bullet answers one state the same to the last bit, whatever was asked before. FCL's and Coal's
+distance solvers start from what earlier queries left, so compare their distances with a tolerance.
+Where several directions out of an overlap are equally deep, the same state can also give another of
+them as `normal`.
+
+Bad input raises a named error from `tesseract_robotics.planning.errors` instead of an answer that
+reads as collision-free:
+
+| Input | Raises |
+|---|---|
+| A NaN or infinite joint value, given or already in the environment | `NonFiniteJointValueError` |
+| Values that are not real numbers (strings, `None`, `bool`, complex) | `JointValueTypeError` |
+| Values and names of different lengths | `JointCountMismatchError` |
+| A sequence of values without names | `JointNamesRequiredError` |
+| Names next to a mapping | `AmbiguousJointNamesError` |
+| Names that are not a sequence of `str` or `JointId` | `JointNamesTypeError` |
+| A joint that is not an active joint of the environment | `JointNotFoundError` |
+| The same joint twice | `DuplicateJointError` |
+| An environment without a scene | `UninitializedEnvironmentError` |
+| An SRDF that configures no contact managers | `NoContactManagerError` |
+
+A finite value outside a joint's limits is legal: the check answers for that pose.
+
+!!! warning "Edits from another thread"
+    Concurrent `contacts` calls on one `Robot` are safe: they run one after the other. Commands
+    applied to the environment while a query runs are not. Put one lock around both.
+
+### With a contact manager
+
+Drive a manager yourself for its full API: contact test types, validators, results as arrays. Give
+it the link poses of the state to check, and run a test. A manager is a clone: it keeps the poses it
+was last given and the geometry the environment had when you took it, so take a new one after the
+scene changes.
+[`tesseract_collision_example.py`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/tesseract_collision_example.py)
+is the same pattern as a script.
+
+```python
+from tesseract_robotics.collision import (
+    ContactRequest,
+    ContactResultMap,
+    ContactResultVector,
+    ContactTestType,
+)
 
 # Update state, then sync the manager with the new link transforms
 robot.set_joints(joints, joint_names=joint_names)

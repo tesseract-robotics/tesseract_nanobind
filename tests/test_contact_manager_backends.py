@@ -60,6 +60,9 @@ BACKEND_SPECIFIC = {
         "which cast managers report a contact for one cast of two moving links, and whether"
         " Descartes plans with it (#485)"
     ),
+    "tesseract_planning/test_robot_contacts.py": (
+        "the managers that answer one state the same to the last bit (#533)"
+    ),
 }
 
 

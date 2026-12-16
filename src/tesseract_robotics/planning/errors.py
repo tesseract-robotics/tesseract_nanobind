@@ -24,7 +24,7 @@ class InvalidEnvironmentError(TypeError):
 
 
 class JointNotFoundError(KeyError):
-    """A joint name is not among a state's joints."""
+    """A joint name is not among a state's joints, or not an active joint of the environment."""
 
 
 class JointNamesRequiredError(ValueError):
@@ -33,6 +33,30 @@ class JointNamesRequiredError(ValueError):
 
 class JointCountMismatchError(ValueError):
     """Joint positions and joint names differ in length."""
+
+
+class JointNamesTypeError(TypeError):
+    """Joint names are not a sequence of `str` or `JointId`."""
+
+
+class AmbiguousJointNamesError(ValueError):
+    """Joint names were given next to a mapping, which already names its joints."""
+
+
+class DuplicateJointError(ValueError):
+    """The same joint was given more than once."""
+
+
+class JointValueTypeError(TypeError):
+    """Joint values are not real numbers."""
+
+
+class NonFiniteJointValueError(ValueError):
+    """A joint value or floating joint pose is NaN or infinite, so no pose is defined for it."""
+
+
+class NoContactManagerError(RuntimeError):
+    """The environment has no discrete contact manager: its SRDF configures no plugins."""
 
 
 class IKNoSolutionError(RuntimeError):
@@ -96,4 +120,4 @@ class InvalidProfileArgumentError(ValueError):
 
 
 class UninitializedEnvironmentError(ValueError):
-    """`Robot` was handed an `Environment` that has not been initialised."""
+    """An `Environment` that has not been initialised, or was cleared."""

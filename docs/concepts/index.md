@@ -68,7 +68,7 @@ print(state.link_transforms["tool0"].translation)  # tool0 in the root frame, me
 ```
 
 `Robot` is the high-level wrapper around one `Environment`: `robot.env` is the environment
-itself, and `robot.fk`, `robot.ik` and `robot.set_joints` call into it. A contact manager or a
+itself, and `robot.fk`, `robot.ik`, `robot.contacts` and `robot.set_joints` call into it. A contact manager or a
 kinematic group returned by the environment is a copy built from its current state; fetch a new
 one after the environment changes.
 

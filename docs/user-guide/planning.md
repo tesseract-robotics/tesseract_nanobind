@@ -755,16 +755,10 @@ recorded on the IRB2400:
 Check the start and goal states for contacts before you change planners:
 
 ```python
-from tesseract_robotics.collision import CollisionCheckConfig, CollisionEvaluatorType
-from tesseract_robotics.environment import checkTrajectory
-
-endpoints = np.array([np.zeros(6), np.full(6, 0.2)])  # start and goal, rad
-
-config = CollisionCheckConfig()
-config.type = CollisionEvaluatorType.DISCRETE
-manager = robot.env.getDiscreteContactManager()
-results, contacts = checkTrajectory(manager, robot.env.getJointGroup("manipulator"), endpoints, config)
-print(results.condensedSummary() if results else "start and goal are collision-free")
+joint_names = robot.get_joint_names("manipulator")
+for name, joints in {"start": np.zeros(6), "goal": np.full(6, 0.2)}.items():  # rad
+    for contact in robot.contacts(joints, joint_names):
+        print(f"{name}: {contact.link_a} <-> {contact.link_b} at {contact.distance:.4f} m")
 ```
 
 `result.task_infos` holds every node that ran, with its `status_message` and `elapsed_time`;

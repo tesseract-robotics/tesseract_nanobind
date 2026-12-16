@@ -71,21 +71,13 @@ branch (elbow up and down, wrist flipped) instead of the first.
 ## Check for collisions
 
 ```python
-from tesseract_robotics.collision import ContactRequest, ContactResultMap, ContactTestType
-
-robot.set_joints({"joint_1": 0.5, "joint_2": -0.3})  # rad
-
-manager = robot.env.getDiscreteContactManager()
-manager.setActiveCollisionObjects(robot.env.getActiveLinkIds())
-manager.setCollisionObjectsTransform(robot.env.getState().link_transforms)
-
-contacts = ContactResultMap()
-manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
-print("collision-free:", contacts.size() == 0)
+contacts = robot.contacts({"joint_1": 0.5, "joint_2": -0.3})  # rad
+print("collision-free:", not contacts)
+for contact in contacts:
+    print(contact.link_a, contact.link_b, contact.distance)  # m, negative when they overlap
 ```
 
-The manager is a copy of the environment's collision world; its transforms are set from the
-current state before the test. [Collision checking](../user-guide/collision.md) covers margins,
+The check does not move the robot. [Collision checking](../user-guide/collision.md) covers margins,
 distances and swept motions.
 
 ## Plan

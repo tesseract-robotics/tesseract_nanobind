@@ -30,6 +30,9 @@ robot = Robot.from_urdf(
 pose = robot.fk("manipulator", [0, 0, 0, 0, 0, 0], "tool0")
 solution = robot.ik("manipulator", pose, "tool0", seed=[0, 0, 0, 0, 0, 0])  # IKNoSolutionError if unreachable
 
+# Collision check of one state: a tuple of Contact, empty when it is free
+contacts = robot.contacts({"joint_1": 0.2})
+
 # Access the underlying Environment
 env = robot.env
 ```
