@@ -22,9 +22,9 @@ from .trajectory_qp import TrajectoryQP, loaded, trajectory_qp
 SOLVERS = [tsqp.PIQPSolver, tsqp.OSQPEigenSolver]
 
 THREADS = 8
-# 40 waypoints x 9 joints = 360 variables: a PIQP solve of about 2 ms on Apple silicon, above the
-# 1 ms from which #539 measured the pool at its full speedup.
-WAYPOINTS = 40
+# 120 waypoints x 9 joints = 1080 variables: a solve of about 1.6 ms (PIQP) and 6.6 ms (OSQP) on
+# Apple silicon, above the 1 ms from which #539 measured the pool at its full speedup.
+WAYPOINTS = 120
 BATCH = 64  # QPs per batch: 8 per thread
 REPEATS = 5  # each mode's time is the best of this many batches
 # The pool must beat the serial loop by this much on 8 threads. #539 measured 6.5x to 6.9x at
@@ -32,9 +32,9 @@ REPEATS = 5  # each mode's time is the best of this many batches
 # (pytest -n auto) while staying out of reach of a solve that holds the GIL (1x).
 SPEEDUP_FLOOR = 2.0
 
-# A solve long enough (about 0.1 s) for the main thread to call into the solver during it.
-BUSY_WAYPOINTS = 1000
-BUSY_ATTEMPTS = 5  # rounds in which the main thread may miss the solve, before the test fails
+# Solves long enough (about 0.09 s on Apple silicon) for the main thread to call into them.
+BUSY_WAYPOINTS = {tsqp.PIQPSolver: 4000, tsqp.OSQPEigenSolver: 1000}
+BUSY_ATTEMPTS = 10  # rounds the main thread may miss the solve in, before the test fails
 BUSY_POLL_S = 0.0005  # between the main thread's probes for the solve (s)
 
 
@@ -138,45 +138,49 @@ def _calls(solver_type: type[tsqp.QPSolver], qp: TrajectoryQP) -> dict[str, Call
     return {**_common_calls(qp), **own}
 
 
-def _while_solving(solver: tsqp.QPSolver, probe: Callable[[], None]) -> None:
-    """Run `probe` while another thread is inside solver.solve(); retry a round it misses."""
+def _refused_in_one_solve(
+    solver_type: type[tsqp.QPSolver], qp: TrajectoryQP, calls: dict[str, Callable]
+) -> list[str]:
+    """Make every call while another thread is inside one solve(); the names of those refused.
+
+    A call that is not refused either found the solve already over (another thread's solve ends
+    when it leaves the registry, which the main thread cannot see coming) or met a missing guard.
+    Either way the round is void, as the call ran on the solver: the next round loads a new one.
+    A missing guard voids every round and fails the test; a loaded machine voids only some.
+    """
     for _ in range(BUSY_ATTEMPTS):
+        solver = loaded(solver_type, qp)
+        refused: list[str] = []
         with ThreadPoolExecutor(1) as pool:
             future: Future[bool] = pool.submit(solver.solve)
-            while not future.done():
+            while not future.done():  # until the main thread sees the solve
                 try:
-                    solver.numVars() if isinstance(
-                        solver, tsqp.PIQPSolver
-                    ) else solver.getSolverStatus()
+                    solver.getSolverStatus()
                 except tsqp.QPSolverBusyError:
                     break
                 time.sleep(BUSY_POLL_S)
             else:
                 continue  # the solve ended before the main thread saw it
-            probe()
-            in_solve_throughout = not future.done()
-            assert future.result()
-        if in_solve_throughout:
-            return
-    pytest.fail(f"the main thread did not call into a solve in {BUSY_ATTEMPTS} attempts")
+            for name, call in calls.items():
+                try:
+                    call(solver)
+                except tsqp.QPSolverBusyError as error:
+                    assert "another thread" in str(error)
+                    refused.append(name)
+                else:
+                    break
+            future.result()
+        if refused == list(calls):
+            return refused
+    return refused
 
 
 @pytest.mark.parametrize("solver_type", SOLVERS)
 def test_a_solver_in_solve_refuses_every_call(solver_type: type[tsqp.QPSolver]):
-    qp = trajectory_qp(BUSY_WAYPOINTS, seed=0)
-    solver = loaded(solver_type, qp)
+    qp = trajectory_qp(BUSY_WAYPOINTS[solver_type], seed=0)
     calls = _calls(solver_type, qp)
-    refused: list[str] = []
 
-    def probe() -> None:
-        refused.clear()
-        for name, call in calls.items():
-            with pytest.raises(tsqp.QPSolverBusyError, match="another thread"):
-                call(solver)
-            refused.append(name)
-
-    _while_solving(solver, probe)
-    assert refused == list(calls)
+    assert _refused_in_one_solve(solver_type, qp, calls) == list(calls)
 
 
 @pytest.mark.parametrize("solver_type", SOLVERS)

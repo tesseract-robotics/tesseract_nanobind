@@ -270,8 +270,8 @@ def test_set_collision_objects_transform_stack_releases_gil(contact_manager):
     )
 
 
-# 360 variables: a solve of milliseconds, a window the main thread can wake into.
-QP_WAYPOINTS = 40
+# 1080 variables: a solve of milliseconds, a window the main thread can wake into.
+QP_WAYPOINTS = 120
 
 
 @pytest.mark.parametrize("solver_type", [trajopt_sqp.PIQPSolver, trajopt_sqp.OSQPEigenSolver])
