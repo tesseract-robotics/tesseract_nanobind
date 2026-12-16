@@ -67,6 +67,7 @@
 
 ### Fixed
 
+- **Single-vector FK, Jacobian and IK check the number of joint values ([#528])** — `calcFwdKin` and `calcJacobian` of `JointGroup` and `ForwardKinematics`, and the seed of `calcInvKin` of `KinematicGroup` and `InverseKinematics`, raise `ValueError: got 2 joint values, expected 6`, as the `*_each` forms did. A short vector was read past its end and gave a plausible pose; a long one was cut off.
 - **Constant TCP speed parameterization of a path that ends at speed, or has no length** — `ConstantTCPSpeedParameterization` left a non-zero velocity at the last waypoint of some paths; a path whose TCP poses are all the same is now timed with zero dynamics. Fixed upstream, in the new tesseract_planning pin.
 - **`KinematicGroup.calcInvKin` on a joint without limits** — the median of an infinite range is not a number, so every solution was rejected. Fixed upstream, in the new tesseract pin.
 - **Bullet's `ConvexMesh` bounding box is 4 cm smaller on each side** — it was computed with Bullet's default margin, and the shape's build time grew with the square of the vertex count. Fixed upstream, in the new tesseract pin.

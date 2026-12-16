@@ -116,8 +116,10 @@ constexpr double SINGULARITY_THRESHOLD_DEFAULT = 0.01;
 // (validate.h:38); the one value bounds both.
 constexpr double CHECK_KINEMATICS_TOL_DEFAULT = 1e-3;
 
-// numericalJacobian reads poses with operator[] (an unknown link inserts an uninitialized
-// Isometry3d) and writes jacobian(0..5, i) for every joint value without sizing it (utils.cpp:36-104).
+// Upstream indexes joint values and seeds without a size check: a short vector is read past its
+// end, a long one cut off (gh-528). numericalJacobian also reads poses with operator[] (an unknown
+// link inserts an uninitialized Isometry3d) and writes jacobian(0..5, i) for every joint value
+// without sizing it (utils.cpp:36-104).
 void require_joint_count(Eigen::Index n_values, Eigen::Index n_joints) {
     if (n_values != n_joints)
         throw nb::value_error(("got " + std::to_string(n_values) + " joint values, expected " +
@@ -323,11 +325,13 @@ NB_MODULE(kinematics, m) {
     nb::class_<tk::ForwardKinematics>(m, "ForwardKinematics")
         .def("calcFwdKin", [](const tk::ForwardKinematics& self,
                               const Eigen::Ref<const Eigen::VectorXd>& joint_angles) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             return self.calcFwdKin(joint_angles);  // dict[str, Isometry3d], keyed by link name
         }, "joint_angles"_a)
         .def("calcJacobian", [](const tk::ForwardKinematics& self,
                                 const Eigen::Ref<const Eigen::VectorXd>& joint_angles,
                                 const tcommon::LinkId& link_id) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             return self.calcJacobian(joint_angles, link_id);
         }, "joint_angles"_a, "link_id"_a)
         .def("getBaseLinkId", &tk::ForwardKinematics::getBaseLinkId)
@@ -347,6 +351,7 @@ NB_MODULE(kinematics, m) {
         .def("calcInvKin", [](const tk::InverseKinematics& self,
                               const std::unordered_map<tcommon::LinkId, Eigen::Isometry3d>& tip_link_poses,
                               const Eigen::Ref<const Eigen::VectorXd>& seed) {
+            require_joint_count(seed.size(), self.numJoints());
             const tcommon::LinkIdTransformMap poses(tip_link_poses.begin(), tip_link_poses.end());
             return self.calcInvKin(poses, seed);
         }, "tip_link_poses"_a, "seed"_a, nb::call_guard<nb::gil_scoped_release>())
@@ -367,6 +372,7 @@ NB_MODULE(kinematics, m) {
                                 const Eigen::Ref<const Eigen::VectorXd>& joint_angles,
                                 const tcommon::LinkId& link_id,
                                 const Eigen::Vector3d& link_point) {
+        require_joint_count(joint_angles.size(), self.numJoints());
         require_link(self, link_id);
         return self.calcJacobian(joint_angles, link_id, link_point);
     };
@@ -375,6 +381,7 @@ NB_MODULE(kinematics, m) {
              "name"_a, "joint_ids"_a, "scene_graph"_a, "scene_state"_a)
         .def("calcFwdKin", [](const tk::JointGroup& self,
                               const Eigen::Ref<const Eigen::VectorXd>& joint_angles) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             return self.calcFwdKin(joint_angles);  // dict[str, Isometry3d], keyed by link name
         }, "joint_angles"_a)
         // The four C++ overloads in header order (joint_group.h:96, :106, :117, :129). nanobind
@@ -383,6 +390,7 @@ NB_MODULE(kinematics, m) {
         .def("calcJacobian", [](const tk::JointGroup& self,
                                 const Eigen::Ref<const Eigen::VectorXd>& joint_angles,
                                 const tcommon::LinkId& link_id) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, link_id);
             return self.calcJacobian(joint_angles, link_id);
         }, "joint_angles"_a, "link_id"_a)
@@ -391,6 +399,7 @@ NB_MODULE(kinematics, m) {
                                 const Eigen::Ref<const Eigen::VectorXd>& joint_angles,
                                 const tcommon::LinkId& base_link_id,
                                 const tcommon::LinkId& link_id) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, base_link_id);
             require_link(self, link_id);
             return self.calcJacobian(joint_angles, base_link_id, link_id);
@@ -400,6 +409,7 @@ NB_MODULE(kinematics, m) {
                                 const tcommon::LinkId& base_link_id,
                                 const tcommon::LinkId& link_id,
                                 const Eigen::Vector3d& link_point) {
+            require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, base_link_id);
             require_link(self, link_id);
             return self.calcJacobian(joint_angles, base_link_id, link_id, link_point);
@@ -507,6 +517,7 @@ NB_MODULE(kinematics, m) {
     auto inv_kin_from_list = [](const tk::KinematicGroup& self,
                                 const std::vector<tk::KinGroupIKInput>& tip_link_poses,
                                 const Eigen::Ref<const Eigen::VectorXd>& seed) {
+        require_joint_count(seed.size(), self.numJoints());
         tk::KinGroupIKInputs inputs(tip_link_poses.begin(), tip_link_poses.end());
         return self.calcInvKin(inputs, seed);
     };
@@ -527,11 +538,13 @@ NB_MODULE(kinematics, m) {
         .def("calcInvKin", [](const tk::KinematicGroup& self,
                               const tk::KinGroupIKInputs& tip_link_poses,
                               const Eigen::Ref<const Eigen::VectorXd>& seed) {
+            require_joint_count(seed.size(), self.numJoints());
             return self.calcInvKin(tip_link_poses, seed);
         }, "tip_link_poses"_a, "seed"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("calcInvKin", [](const tk::KinematicGroup& self,
                               const tk::KinGroupIKInput& tip_link_pose,
                               const Eigen::Ref<const Eigen::VectorXd>& seed) {
+            require_joint_count(seed.size(), self.numJoints());
             return self.calcInvKin(tip_link_pose, seed);
         }, "tip_link_pose"_a, "seed"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("calcInvKin", inv_kin_from_list, "tip_link_poses"_a, "seed"_a, nb::call_guard<nb::gil_scoped_release>())
