@@ -1453,11 +1453,19 @@ def drive_with_sliders(viewer, loop: LiveLoop, stop: threading.Event) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from tesseract_robotics.viewer.viewer import DEFAULT_PORT
+
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument(
         "--sliders",
         action="store_true",
         help="drive the rail, the ball and every rule yourself, instead of playing the acts",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help=f"TCP port the viewer serves on (default {DEFAULT_PORT}; 0 picks a free one)",
     )
     args = parser.parse_args(argv)
 
@@ -1465,7 +1473,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.sliders:
         loop = LiveLoop()
-        with TesseractViewer() as viewer:
+        with TesseractViewer(port=args.port) as viewer:
             viewer.update_environment(loop.robot.env)
             face_view(viewer)
             add_opacity_slider(viewer, decorate(viewer, loop.target))
@@ -1488,7 +1496,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{np.median(result.solve_ms):>18.2f} {max(result.solve_ms):>7.2f} "
             f"{result.worst_violation:>10.1e}"
         )
-    with TesseractViewer() as viewer:
+    with TesseractViewer(port=args.port) as viewer:
         viewer.update_environment(results["robot"].env)
         face_view(viewer)
         add_opacity_slider(viewer, decorate(viewer, results["target"], act_solve_ms(results)))
