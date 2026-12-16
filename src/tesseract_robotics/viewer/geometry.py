@@ -73,22 +73,28 @@ def _has_own_material(mesh: tg.PolygonMesh) -> bool:
     return not is_stl and mesh.getMaterial() is not None
 
 
-def _scaled_normals(mesh: tg.PolygonMesh) -> NDArray[np.float64] | None:
-    # The mesh parser multiplied the file normals n by the URDF scale S like the vertices
-    # (S n, unnormalized). A normal maps by the inverse transpose, n' = normalize(S^-1 n)
-    # = normalize(S^-2 (S n)). Without normals the browser flat-shades the mesh.
-    normals = mesh.getNormals()
-    if normals is None:
+def _unit_normals(mesh: tg.PolygonMesh) -> NDArray[np.float64] | None:
+    # The mesh parser already maps the file's normals to the scaled surface, like the
+    # vertices. Without normals the browser flat-shades the mesh.
+    stored = mesh.getNormals()
+    if stored is None:
         return None
-    scale = np.asarray(mesh.getScale(), dtype=np.float64)
-    scaled = np.asarray(normals, dtype=np.float64).reshape(-1, 3) / scale**2
-    length = np.linalg.norm(scaled, axis=1, keepdims=True)
+    normals = np.asarray(stored, dtype=np.float64).reshape(-1, 3)
+    length = np.linalg.norm(normals, axis=1, keepdims=True)
     # All zero: the file had no normals (e.g. car_seat end_effector_simple.stl).
     if not length.any():
         return None
     # Some zero: vertices of zero-area faces, which draw no pixels. Keep them zero; NaN
     # vertex data costs the browser its WebGL context.
-    return np.divide(scaled, length, out=np.zeros_like(scaled), where=length > 0.0)
+    return np.divide(normals, length, out=np.zeros_like(normals), where=length > 0.0)
+
+
+def _base_color_texture(mesh: tg.PolygonMesh) -> tg.MeshTexture | None:
+    # A glTF mesh lists a texture per material slot (normal map, roughness, ...).
+    for texture in mesh.getTextures() or []:
+        if texture.getType() == tg.MeshTextureType.BASE_COLOR:
+            return texture
+    return None
 
 
 def _faceted(faces: NDArray[np.int64], normals: NDArray[np.float64]) -> bool:
@@ -127,8 +133,9 @@ def _polygon_mesh(mesh: tg.PolygonMesh, visual_material: Material | None) -> tri
     # informational and must not be applied again.
     vertices = np.asarray(mesh.getVertices(), dtype=np.float64)
     faces = _triangles(mesh.getFaces())
-    normals = _scaled_normals(mesh)
-    if not mesh.getTextures() and (normals is None or _faceted(faces, normals)):
+    normals = _unit_normals(mesh)
+    texture = _base_color_texture(mesh)
+    if texture is None and (normals is None or _faceted(faces, normals)):
         result = _auto_smoothed(vertices, faces)
     else:
         result = trimesh.Trimesh(vertices, faces, vertex_normals=normals, process=False)
@@ -150,11 +157,9 @@ def _polygon_mesh(mesh: tg.PolygonMesh, visual_material: Material | None) -> tri
         metallicFactor=own.getMetallicFactor(),
         roughnessFactor=own.getRoughnessFactor(),
     )
-    textures = mesh.getTextures()
-    if not textures:
+    if texture is None:
         result.visual = TextureVisuals(material=material)
         return result
-    texture = textures[0]
     material.baseColorTexture = Image.open(
         io.BytesIO(bytes(texture.getTextureImage().getResourceContents()))
     )

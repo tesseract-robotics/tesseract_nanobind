@@ -218,9 +218,27 @@ class MeshMaterial:
     def getEmissiveFactor(self) -> Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]:
         """Get emissive factor (RGBA)"""
 
+class MeshTextureType(enum.Enum):
+    """The material slot a MeshTexture is applied to (glTF 2.0)"""
+
+    BASE_COLOR = 0
+
+    METALLIC_ROUGHNESS = 1
+
+    NORMAL = 2
+
+    OCCLUSION = 3
+
+    EMISSIVE = 4
+
 class MeshTexture:
-    def __init__(self, texture_image: tesseract_robotics.common.Resource, uvs: Sequence[Annotated[NDArray[numpy.float64], dict(shape=(2), order='C')] | Sequence[float]]) -> None:
-        """Create a texture from a jpg or png image resource and per-vertex UVs"""
+    def __init__(self, texture_image: tesseract_robotics.common.Resource, uvs: Sequence[Annotated[NDArray[numpy.float64], dict(shape=(2), order='C')] | Sequence[float]], type: MeshTextureType = MeshTextureType.BASE_COLOR) -> None:
+        """
+        Create a texture from a jpg or png image resource and per-vertex UVs, for one material slot
+        """
+
+    def getType(self) -> MeshTextureType:
+        """Get the material slot the texture is applied to"""
 
     def getTextureImage(self) -> tesseract_robotics.common.Resource:
         """Get the texture image resource"""
