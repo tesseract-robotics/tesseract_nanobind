@@ -97,8 +97,12 @@ code carries it explicitly instead: the emitters' `FramedPose` pairs a pose with
   `nb::type_slots` `tp_traverse` / `tp_clear`, or a cycle through it is never collected and
   nanobind reports it as leaked at exit. Report a reference only when the object owns its
   control block alone (the GC would otherwise clear an object another C++ owner still uses), and
-  never read a member another thread may write without the GIL. `TrajOptQPProblem` and
-  `TrustRegionSQPSolver` do this (`src/bindings/trajopt_sqp.cpp`): gh-456.
+  never read a member another thread may write without the GIL. A use count is such a member: the
+  GC traverses twice, and a count that rises in between, because a planner thread copied the
+  pointer, makes it clear an object in use. So a binding that releases the GIL copies its
+  `ContactRequest` first, and `ProfileDictionary`, whose pointers the planners do copy, reports
+  them without asking the count. `src/python_gc.h` has the helpers; `TrajOptQPProblem` and
+  `TrustRegionSQPSolver` (gh-456), `ProfileDictionary` and `ContactRequest` (gh-530) use them.
 - Paths are `str | os.PathLike` where the argument can only be a path; where a `str` could also
   be content (URDF text, YAML text), the path overload takes `os.PathLike` only (`StrictPath`).
 - Binary archives are `bytes`.

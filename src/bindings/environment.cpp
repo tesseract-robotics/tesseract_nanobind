@@ -120,8 +120,9 @@ tcol::ContactResultMap check_trajectory_state(Manager& manager,
 {
     require_active_link_transforms(manager, state, "checkTrajectoryState", "state");
     tcol::ContactResultMap contact_results;
+    const tcol::ContactRequest request = contact_request;  // see contact_request_traverse, collision.cpp
     nb::gil_scoped_release release;
-    te::checkTrajectoryState(contact_results, manager, state, contact_request);
+    te::checkTrajectoryState(contact_results, manager, state, request);
     return contact_results;
 }
 
@@ -133,8 +134,9 @@ tcol::ContactResultMap check_trajectory_segment(tcol::ContinuousContactManager& 
     require_active_link_transforms(manager, state0, "checkTrajectorySegment", "state0");
     require_active_link_transforms(manager, state1, "checkTrajectorySegment", "state1");
     tcol::ContactResultMap contact_results;
+    const tcol::ContactRequest request = contact_request;  // see contact_request_traverse, collision.cpp
     nb::gil_scoped_release release;
-    te::checkTrajectorySegment(contact_results, manager, state0, state1, contact_request);
+    te::checkTrajectorySegment(contact_results, manager, state0, state1, request);
     return contact_results;
 }
 

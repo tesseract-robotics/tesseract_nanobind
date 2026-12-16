@@ -5,6 +5,7 @@
 
 #include "tesseract_nb.h"
 #include "collision_defaults.h"
+#include "python_gc.h"
 #include "transform_stack.h"
 #include "contact_arrays.h"
 #include <nanobind/stl/map.h>
@@ -270,6 +271,43 @@ public:
         NB_OVERRIDE_PURE_NAME("__call__", operator(), result);
     }
 };
+
+// ========== ContactRequest: cyclic GC support (gh-530, python_gc.h) ==========
+// Reports the validator only while this request alone holds its control block: copies of a request
+// (a CollisionCheckConfig's) share it. The count cannot rise during a collection, since every
+// binding that runs on a request without the GIL first copies it with the GIL held (contact_test
+// below, checkTrajectoryState and checkTrajectorySegment in environment.cpp).
+int contact_request_traverse(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));  // heap type
+    if (const auto* request = tesseract_nb::owned_instance<tc::ContactRequest>(self)) {
+        PyObject* validator = tesseract_nb::exclusive_python_owner(request->is_valid);
+        Py_VISIT(validator);
+    }
+    return 0;
+}
+
+int contact_request_clear(PyObject* self) {
+    if (auto* request = tesseract_nb::owned_instance<tc::ContactRequest>(self)) {
+        // the member is null before the validator's __del__ can read it
+        std::shared_ptr<const tc::ContactResultValidator> dropped;
+        dropped.swap(request->is_valid);
+    }
+    return 0;
+}
+
+PyType_Slot contact_request_slots[] = {
+    { Py_tp_traverse, (void*)contact_request_traverse },
+    { Py_tp_clear, (void*)contact_request_clear },
+    { 0, nullptr },
+};
+
+// contactTest without the GIL, on a copy of the request (see contact_request_traverse)
+template <class Manager>
+void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::ContactRequest& request) {
+    const tc::ContactRequest held = request;
+    nb::gil_scoped_release release;
+    manager.contactTest(collisions, held);
+}
 
 }  // namespace
 
@@ -570,7 +608,7 @@ NB_MODULE(collision, m) {
 
     // ========== ContactRequest ==========
     // operator== compares is_valid by pointer: equal only while both hold the same validator.
-    auto contact_request = nb::class_<tc::ContactRequest>(m, "ContactRequest")
+    auto contact_request = nb::class_<tc::ContactRequest>(m, "ContactRequest", nb::type_slots(contact_request_slots))
         .def(nb::init<>())
         .def(nb::init<tc::ContactTestType>(), "type"_a)
         .def_rw("type", &tc::ContactRequest::type)
@@ -703,7 +741,7 @@ NB_MODULE(collision, m) {
         // Release the GIL during the (broad+narrowphase) collision query so a
         // background worker thread can sweep a whole trajectory without blocking
         // the Python UI thread — mirrors the motion planners' solve() guards.
-        .def("contactTest", &tc::DiscreteContactManager::contactTest, "collisions"_a, "request"_a, nb::call_guard<nb::gil_scoped_release>())
+        .def("contactTest", &contact_test<tc::DiscreteContactManager>, "collisions"_a, "request"_a)
         .def("clone", [](const tc::DiscreteContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.
@@ -807,7 +845,7 @@ NB_MODULE(collision, m) {
         .def("setContactAllowedValidator", &tc::ContinuousContactManager::setContactAllowedValidator, "validator"_a)
         .def("getContactAllowedValidator", &tc::ContinuousContactManager::getContactAllowedValidator)
         .def("applyContactManagerConfig", &tc::ContinuousContactManager::applyContactManagerConfig, "config"_a)
-        .def("contactTest", &tc::ContinuousContactManager::contactTest, "collisions"_a, "request"_a, nb::call_guard<nb::gil_scoped_release>())  // GIL released (see discrete contactTest above)
+        .def("contactTest", &contact_test<tc::ContinuousContactManager>, "collisions"_a, "request"_a)  // GIL released (see discrete contactTest above)
         .def("clone", [](const tc::ContinuousContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.

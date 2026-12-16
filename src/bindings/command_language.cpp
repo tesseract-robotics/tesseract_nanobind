@@ -4,6 +4,7 @@
  */
 
 #include "tesseract_nb.h"
+#include "python_gc.h"
 #include <algorithm>
 #include <limits>
 #include <typeindex>
@@ -229,6 +230,65 @@ void bind_uuid(Class& cls) {
         .def("getParentUUID", &T::getParentUUID)
         .def("setParentUUID", &T::setParentUUID, "uuid"_a);
 }
+
+// ========== ProfileDictionary: cyclic GC support (gh-530, python_gc.h) ==========
+namespace {
+// ProfileDictionary keeps its profiles protected
+struct ProfileDictionaryAccess : tc::ProfileDictionary {
+    static const auto& profiles(const tc::ProfileDictionary& dictionary) {
+        return dictionary.*(&ProfileDictionaryAccess::profiles_);
+    }
+};
+
+// Runs change() on the dictionary and destroys the profiles it drops only after it returned.
+// Upstream destroys them with its mutex held, where a Python profile's __del__ that reads the
+// dictionary waits for its own thread. It also keeps the GC, which that __del__ can start, from
+// traversing the map while upstream is changing it.
+template <class Change>
+void change_profiles(const tc::ProfileDictionary& dictionary, const Change& change) {
+    const auto before = dictionary.getAllProfileEntries();
+    change();
+}
+
+// Reads the map without its mutex: every writer is a binding that holds the GIL, as the GC does,
+// and planners, which run without it, only read. A profile under n names is one control block
+// with one Python reference, reported once.
+//
+// The use count is not consulted: a planner copies a profile's pointer while it runs, so the count
+// can rise between two traversals of one collection. It is not needed either. The bindings make a
+// new block for every addProfile call and never copy a dictionary, and the planners drop their
+// copies before solve returns; until then a reference to the dictionary that the GC does not see
+// keeps the dictionary, and the profiles it reports, reachable.
+int profile_dictionary_traverse(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));  // heap type
+    const auto* dictionary = tesseract_nb::owned_instance<tc::ProfileDictionary>(self);
+    if (dictionary == nullptr)
+        return 0;
+    std::vector<const tesseract_nb::PyOwner*> reported;
+    for (const auto& ns : ProfileDictionaryAccess::profiles(*dictionary))
+        for (const auto& key : ns.second)
+            for (const auto& name : key.second) {
+                const auto* owner = tesseract_nb::python_owner(name.second);
+                if (owner == nullptr || std::find(reported.begin(), reported.end(), owner) != reported.end())
+                    continue;
+                reported.push_back(owner);
+                Py_VISIT(owner->o);
+            }
+    return 0;
+}
+
+int profile_dictionary_clear(PyObject* self) {
+    if (auto* dictionary = tesseract_nb::owned_instance<tc::ProfileDictionary>(self))
+        change_profiles(*dictionary, [&] { dictionary->clear(); });
+    return 0;
+}
+
+PyType_Slot profile_dictionary_slots[] = {
+    { Py_tp_traverse, (void*)profile_dictionary_traverse },
+    { Py_tp_clear, (void*)profile_dictionary_clear },
+    { 0, nullptr },
+};
+}  // namespace
 
 NB_MODULE(command_language, m) {
     m.doc() = "tesseract_command_language Python bindings";
@@ -926,25 +986,34 @@ NB_MODULE(command_language, m) {
 
     // ========== ProfileDictionary ==========
     // Note: key is std::size_t (a type hash); Python gets it from the static X.createKey() (#273)
-    nb::class_<tc::ProfileDictionary>(m, "ProfileDictionary")
+    // Every method that can drop a profile goes through change_profiles.
+    nb::class_<tc::ProfileDictionary>(m, "ProfileDictionary", nb::type_slots(profile_dictionary_slots))
         .def(nb::init<>())
-        .def("addProfile", nb::overload_cast<const std::string&, const std::string&, const tc::Profile::ConstPtr&>(
-            &tc::ProfileDictionary::addProfile), "ns"_a, "profile_name"_a, "profile"_a)
-        .def("addProfile", nb::overload_cast<const std::string&, const std::vector<std::string>&,
-                                             const tc::Profile::ConstPtr&>(&tc::ProfileDictionary::addProfile),
-             "ns"_a, "profile_names"_a, "profile"_a, "Add one profile under each of `profile_names`.")
+        .def("addProfile", [](tc::ProfileDictionary& self, const std::string& ns, const std::string& profile_name,
+                              const tc::Profile::ConstPtr& profile) {
+            change_profiles(self, [&] { self.addProfile(ns, profile_name, profile); });
+        }, "ns"_a, "profile_name"_a, "profile"_a)
+        .def("addProfile", [](tc::ProfileDictionary& self, const std::string& ns,
+                              const std::vector<std::string>& profile_names, const tc::Profile::ConstPtr& profile) {
+            change_profiles(self, [&] { self.addProfile(ns, profile_names, profile); });
+        }, "ns"_a, "profile_names"_a, "profile"_a, "Add one profile under each of `profile_names`.")
         .def("hasProfile", &tc::ProfileDictionary::hasProfile, "key"_a, "ns"_a, "profile_name"_a)
         .def("getProfile", [](const tc::ProfileDictionary& self, std::size_t key, const std::string& ns, const std::string& profile_name) {
             return self.getProfile(key, ns, profile_name);
         }, "key"_a, "ns"_a, "profile_name"_a)
-        .def("removeProfile", &tc::ProfileDictionary::removeProfile, "key"_a, "ns"_a, "profile_name"_a)
+        .def("removeProfile", [](tc::ProfileDictionary& self, std::size_t key, const std::string& ns,
+                                 const std::string& profile_name) {
+            change_profiles(self, [&] { self.removeProfile(key, ns, profile_name); });
+        }, "key"_a, "ns"_a, "profile_name"_a)
         .def("hasProfileEntry", &tc::ProfileDictionary::hasProfileEntry, "key"_a, "ns"_a)
-        .def("removeProfileEntry", &tc::ProfileDictionary::removeProfileEntry, "key"_a, "ns"_a)
+        .def("removeProfileEntry", [](tc::ProfileDictionary& self, std::size_t key, const std::string& ns) {
+            change_profiles(self, [&] { self.removeProfileEntry(key, ns); });
+        }, "key"_a, "ns"_a)
         .def("getProfileEntry", &tc::ProfileDictionary::getProfileEntry, "key"_a, "ns"_a,
              "Profile name -> profile for `key` in `ns`. A copy of the map; the profiles are shared.")
         .def("getAllProfileEntries", &tc::ProfileDictionary::getAllProfileEntries,
              "ns -> key -> profile name -> profile. A copy of the maps; the profiles are shared.")
-        .def("clear", &tc::ProfileDictionary::clear);
+        .def("clear", [](tc::ProfileDictionary& self) { change_profiles(self, [&] { self.clear(); }); });
 
     // ========== utils.h ==========
     // WaypointPoly forms only: upstream deletes the template siblings so a typed waypoint is never
