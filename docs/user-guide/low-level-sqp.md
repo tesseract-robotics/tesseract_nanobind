@@ -16,7 +16,7 @@ n_joints = len(joint_names)
 Use the low-level SQP API when you replan from the previous solution every tick, around a
 moving obstacle, or when a constraint has to be written in Python; for a one-shot plan, use a
 [pipeline](task-composer.md). Here you build the trajectory optimization problem term by term
-(variables, constraints, costs) and solve it with a trust-region SQP solver over OSQP, a whole
+(variables, constraints, costs) and solve it with a trust-region SQP solver over a QP solver (PIQP or OSQP), a whole
 solve or one step at a time. Nothing is implicit: no profiles, no pipeline, no contact check or
 time parameterization afterwards. The modules are `trajopt_ifopt` (variables and terms) and
 `trajopt_sqp` (problem and solver).
@@ -253,7 +253,7 @@ converged with an arm link 0.03 m inside the margin.
 | `SQPStatus.ITERATION_LIMIT` | `params.max_iter` reached; only `TrustRegionSQPSolver.solve()` enforces it, `stepSQPSolver()` does not check it | more iterations, or a better seed |
 | `SQPStatus.PENALTY_ITERATION_LIMIT` | constraints still violated after `max_merit_coeff_increases` penalty increases: the constraints conflict, or the seed is far from feasible | check `problem.getExactConstraintViolations()` for the term; loosen it or make it a cost |
 | `SQPStatus.TIME_LIMIT` | `params.max_time` reached; only `TrustRegionSQPSolver.solve()` enforces it, `stepSQPSolver()` does not check it, so a per-tick step loop bounds its own time | a larger budget, or fewer steps per tick |
-| `SQPStatus.QP_SOLVE_FAILED` | OSQP failed `max_qp_solver_failures` times (default 3) | `solver.verbose = True` logs the iterations |
+| `SQPStatus.QP_SOLVE_FAILED` | The QP solver failed `max_qp_solver_failures` times (default 3) | `solver.verbose = True` logs the iterations |
 | `SQPStatus.STOPPED_BY_CALLBACK` | a callback returned `False` | intended |
 | `rows must have equality or one-sided bounds!` | a `KEEP_AS_IS` range row went to `addConstraintSet` / `addCostSet` | use the default split |
 | `VariablesSizeError` | `problem.setVariables` got the wrong length (`NodesVariables.setVariables` does not check) | one value per joint per waypoint |
@@ -353,9 +353,9 @@ class Progress(SQPCallback):
         return True
 
 
-from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptOSQPSolverProfile
+from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptPIQPSolverProfile
 
-solver_profile = TrajOptIfoptOSQPSolverProfile()
+solver_profile = TrajOptIfoptPIQPSolverProfile()
 solver_profile.callbacks = [Progress()]  # assign the whole list; it is copied
 ```
 

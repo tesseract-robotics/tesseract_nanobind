@@ -1,15 +1,16 @@
 """
-Low-Level Planning with TrajOptIfopt (OSQP-based SQP)
+Low-Level Planning with TrajOptIfopt (PIQP-based SQP)
 
 This example demonstrates using OMPL + TrajOptIfopt directly WITHOUT TaskComposer.
-TrajOptIfopt uses OSQP (a fast QP solver) instead of sco (sequential convex optimizer).
+TrajOptIfopt solves its QP subproblems with PIQP (an interior-point QP solver) instead of sco
+(sequential convex optimizer).
 
 For real-time/online replanning, see online_planning_sqp_example.py, which uses the even
 lower-level trajopt_sqp.TrustRegionSQPSolver API.
 
 Comparison:
 - TrajOpt: sco-based optimizer, mature, well-tested
-- TrajOptIfopt: OSQP-based optimizer, faster for QP subproblems, IFOPT interface
+- TrajOptIfopt: PIQP-based optimizer, faster for QP subproblems, IFOPT interface
 """
 
 import sys
@@ -50,7 +51,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
     TrajOptIfoptMotionPlanner,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.time_parameterization import (
     IterativeSplineParameterization,
@@ -59,12 +60,6 @@ from tesseract_robotics.time_parameterization import (
 
 OMPL_DEFAULT_NAMESPACE = "OMPLMotionPlannerTask"
 TRAJOPT_IFOPT_NAMESPACE = "TrajOptIfoptMotionPlannerTask"
-
-# OSQP's default adaptive_rho_interval=0 adapts rho on wall-clock timing, making
-# the optimized trajectory nondeterministic run-to-run (see #103). A fixed
-# iteration interval keeps the solver deterministic; 25 iterations approximates
-# OSQP's own time-based adaptation cadence.
-OSQP_ADAPTIVE_RHO_INTERVAL = 25
 
 # The ABB IRB 2400's six joints, and the pose the environment starts in [rad].
 JOINT_COUNT = 6
@@ -192,8 +187,7 @@ def run():
     composite_profile.velocity_coeff = np.ones(JOINT_COUNT)
     composite_profile.acceleration_coeff = np.ones(JOINT_COUNT)
     composite_profile.jerk_coeff = np.ones(JOINT_COUNT)
-    solver_profile = TrajOptIfoptOSQPSolverProfile()
-    solver_profile.setAdaptiveRhoInterval(OSQP_ADAPTIVE_RHO_INTERVAL)
+    solver_profile = TrajOptIfoptPIQPSolverProfile()
 
     trajopt_profiles = ProfileDictionary()
     trajopt_profiles.addProfile(TRAJOPT_IFOPT_NAMESPACE, "DEFAULT", plan_profile)

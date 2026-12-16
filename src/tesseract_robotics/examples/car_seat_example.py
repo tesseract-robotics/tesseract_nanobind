@@ -42,7 +42,7 @@ Joint positions defined in getPredefinedPosition():
 **TRAJOPT SETTINGS (from C++)**
 Collision constraint: margin=0, buffer=0.005m, coeff=10
 Collision cost: margin=0.005m, buffer=0.01m, coeff=50
-Solver: OSQP, max_iter=200, min_approx_improve=1e-3
+Solver: PIQP, max_iter=200, min_approx_improve=1e-3
 
 **C++ SOURCE**
 tesseract_planning/tesseract_examples/src/car_seat_example.cpp
@@ -77,12 +77,12 @@ from tesseract_robotics.geometry import createMeshFromResource
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import MotionProgram, Robot, StateTarget, TaskComposer
 from tesseract_robotics.planning.profiles import (
@@ -152,7 +152,7 @@ COST_COEFF = 50
 COST_BUFFER_M = 0.01
 # Longest valid segment of the LVS_CONTINUOUS collision checks [m] (cpp:322, 328).
 LVS_LENGTH_M = 0.1
-# OSQP solver limits (cpp:338-340; the TrajOptIfopt branch at 307-309): iterations [-],
+# SQP loop limits (cpp:338-340; the TrajOptIfopt branch at 307-309): iterations [-],
 # minimum approximate improvement and minimum trust-box size [cost units, m].
 SOLVER_MAX_ITER = 200
 SOLVER_MIN_APPROX_IMPROVE = 1e-3
@@ -174,7 +174,7 @@ def create_car_seat_profiles():
     Matches C++ car_seat_example.cpp profile settings exactly:
     - collision_constraint: margin=0, coeff=10, LVS_CONTINUOUS, LVS=0.1, buffer=0.005
     - collision_cost: margin=0.005, coeff=50, LVS_CONTINUOUS, LVS=0.1, buffer=0.01
-    - solver: OSQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
+    - solver: PIQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
 
     Returns:
         ProfileDictionary with TrajOpt profiles for FREESPACE motions.
@@ -213,8 +213,8 @@ def create_car_seat_profiles():
     plan.joint_cost_config.enabled = False
     plan.joint_constraint_config.enabled = True
 
-    # === Solver Profile (OSQP) ===
-    solver = TrajOptOSQPSolverProfile()
+    # === Solver Profile (PIQP) ===
+    solver = TrajOptPIQPSolverProfile()
     solver.opt_params.max_iter = SOLVER_MAX_ITER
     solver.opt_params.min_approx_improve = SOLVER_MIN_APPROX_IMPROVE
     solver.opt_params.min_trust_box_size = SOLVER_MIN_TRUST_BOX_SIZE
@@ -268,7 +268,7 @@ def create_car_seat_ifopt_profiles():
     move.joint_cost_config.enabled = False
     move.joint_constraint_config.enabled = True
 
-    solver = TrajOptIfoptOSQPSolverProfile()
+    solver = TrajOptIfoptPIQPSolverProfile()
     solver.opt_params.max_iter = SOLVER_MAX_ITER
     solver.opt_params.min_approx_improve = SOLVER_MIN_APPROX_IMPROVE
     solver.opt_params.min_trust_box_size = SOLVER_MIN_TRUST_BOX_SIZE

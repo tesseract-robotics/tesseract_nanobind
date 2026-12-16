@@ -1,4 +1,7 @@
-"""TrajOpt (SCO) and TrajOptIfopt (SQP/OSQP) profile helpers, matching the C++ example defaults."""
+"""TrajOpt (SCO) and TrajOptIfopt (SQP) profile helpers, matching the C++ example defaults.
+
+Every helper registers a PIQP solver profile, so the QPs are solved with PIQP.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +22,9 @@ if TYPE_CHECKING:
     from tesseract_robotics.motion_planners_trajopt import (
         TrajOptDefaultCompositeProfile,
         TrajOptDefaultMoveProfile,
+        TrajOptPIQPSolverProfile,
     )
+    from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptPIQPSolverProfile
 
 # Collision settings of the default profile, from the C++ car_seat_example. The margin is the
 # clearance (m) each term drives toward; the buffer (m) widens contact collection beyond the margin
@@ -50,6 +55,28 @@ UPRIGHT_SMOOTHING_COEFF: Final = 1.0
 # orientation constrained (1), as the C++ glass_upright_example sets them
 # (`Eigen::VectorXd::Constant(6, 1)` with the first three zeroed).
 UPRIGHT_CARTESIAN_COEFF: Final = (0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+
+
+def create_trajopt_solver_profile() -> TrajOptPIQPSolverProfile:
+    """Create the TrajOpt solver profile the helpers register: PIQP at trajopt's default settings.
+
+    Returns:
+        A new solver profile; `opt_params` holds the SQP loop settings, `settings` the PIQP ones.
+    """
+    from tesseract_robotics.motion_planners_trajopt import TrajOptPIQPSolverProfile
+
+    return TrajOptPIQPSolverProfile()
+
+
+def create_trajopt_ifopt_solver_profile() -> TrajOptIfoptPIQPSolverProfile:
+    """Create the TrajOptIfopt solver profile the helpers register: PIQP at trajopt's default settings.
+
+    Returns:
+        A new solver profile; `opt_params` holds the SQP loop settings, `qp_settings` the PIQP ones.
+    """
+    from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptPIQPSolverProfile
+
+    return TrajOptIfoptPIQPSolverProfile()
 
 
 def create_trajopt_profile_pair() -> tuple[
@@ -148,7 +175,8 @@ def register_trajopt(
 ) -> None:
     """Add the default TrajOpt profiles to `profiles` under every name.
 
-    Each name gets its own profile instances, so editing one name's profile leaves the others.
+    Composite and move profiles from `create_trajopt_profile_pair`; solver profile from
+    `create_trajopt_solver_profile` (PIQP). Each name gets its own profile instances, so editing one name's profile leaves the others.
 
     Args:
         profiles: Dictionary to add to.
@@ -158,6 +186,7 @@ def register_trajopt(
         composite, move = create_trajopt_profile_pair()
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, composite)
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, move)
+        profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, create_trajopt_solver_profile())
 
 
 def register_trajopt_ifopt(
@@ -168,7 +197,7 @@ def register_trajopt_ifopt(
     Composite profile: velocity, acceleration and jerk smoothing off (smoothing needs a coefficient
     sized to the robot's DOF, which is not known here), collision configs left at the C++ defaults
     (both enabled, no margins: the useful margin depends on the robot and scene). Move profile:
-    Cartesian and joint targets are constraints, not costs. Solver profile: default OSQP settings,
+    Cartesian and joint targets are constraints, not costs. Solver profile: default PIQP settings,
     with the SQP loop (`opt_params`) at the C++ defaults, `max_iter=50`,
     `max_qp_solver_failures=3`.
 
@@ -181,7 +210,6 @@ def register_trajopt_ifopt(
     from tesseract_robotics.motion_planners_trajopt_ifopt import (
         TrajOptIfoptDefaultCompositeProfile,
         TrajOptIfoptDefaultMoveProfile,
-        TrajOptIfoptOSQPSolverProfile,
     )
 
     for name in profile_names:
@@ -198,7 +226,9 @@ def register_trajopt_ifopt(
 
         profiles.addProfile(TRAJOPT_IFOPT_DEFAULT_NAMESPACE, name, composite)
         profiles.addProfile(TRAJOPT_IFOPT_DEFAULT_NAMESPACE, name, move)
-        profiles.addProfile(TRAJOPT_IFOPT_DEFAULT_NAMESPACE, name, TrajOptIfoptOSQPSolverProfile())
+        profiles.addProfile(
+            TRAJOPT_IFOPT_DEFAULT_NAMESPACE, name, create_trajopt_ifopt_solver_profile()
+        )
 
 
 def create_trajopt_ifopt_default_profiles(
@@ -206,7 +236,7 @@ def create_trajopt_ifopt_default_profiles(
 ) -> ProfileDictionary:
     """Create TrajOptIfopt profiles matching C++ example defaults.
 
-    TrajOptIfopt uses Sequential Quadratic Programming (SQP) with OSQP solver
+    TrajOptIfopt uses Sequential Quadratic Programming (SQP) with the PIQP solver
     to optimize trajectories. It provides a modern alternative to the original
     TrajOpt implementation using the IFOPT interface. The profile settings are those of
     `register_trajopt_ifopt`.
@@ -233,7 +263,7 @@ def create_trajopt_ifopt_default_profiles(
         from tesseract_robotics.motion_planners_trajopt_ifopt import (
             CollisionEvaluatorType,
             TrajOptIfoptDefaultCompositeProfile,
-            TrajOptIfoptOSQPSolverProfile,
+            TrajOptIfoptPIQPSolverProfile,
         )
 
         composite = TrajOptIfoptDefaultCompositeProfile()
@@ -245,7 +275,7 @@ def create_trajopt_ifopt_default_profiles(
         # collision constraint rows per timestep so QP size stops tracking contact count
         composite.collision_constraint_config.max_num_cnt = 3
 
-        solver = TrajOptIfoptOSQPSolverProfile()
+        solver = TrajOptIfoptPIQPSolverProfile()
         solver.opt_params.max_iter = 100
         ```
 
@@ -345,4 +375,5 @@ def create_trajopt_upright_profiles(
         composite, move = create_trajopt_upright_profile_pair()
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, composite)
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, move)
+        profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, create_trajopt_solver_profile())
     return profiles

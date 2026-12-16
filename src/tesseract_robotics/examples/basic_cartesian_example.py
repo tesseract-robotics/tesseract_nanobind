@@ -85,6 +85,7 @@ from tesseract_robotics.planning.profiles import (
     TRAJOPT_DEFAULT_NAMESPACE,
     create_freespace_pipeline_profiles,
     create_trajopt_default_profiles,
+    create_trajopt_solver_profile,
 )
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
 
@@ -183,6 +184,9 @@ def basic_cartesian_trajopt_profiles(joint_count):
 
     profiles = ProfileDictionary()
     profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "cartesian_program", composite)
+    profiles.addProfile(
+        TRAJOPT_DEFAULT_NAMESPACE, "cartesian_program", create_trajopt_solver_profile()
+    )
     for name in ("RASTER", "freespace_profile"):
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, move)
     return profiles

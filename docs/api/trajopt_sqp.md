@@ -68,7 +68,7 @@ tesseract-robotics/trajopt#592 fixed both before any wheel shipped `TrajOptQPPro
 Main SQP solver with trust-region globalization.
 
 ```python
-qp_solver = tsqp.OSQPEigenSolver()
+qp_solver = tsqp.PIQPSolver()
 solver = tsqp.TrustRegionSQPSolver(qp_solver)
 solver.verbose = False
 solver.params.initial_trust_box_size = 0.01

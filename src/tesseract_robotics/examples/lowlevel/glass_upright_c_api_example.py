@@ -46,10 +46,12 @@ from tesseract_robotics.geometry import Sphere
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
 
@@ -84,10 +86,12 @@ def _profiles(ifopt: bool) -> ProfileDictionary:
         namespace = TRAJOPT_IFOPT_DEFAULT_NAMESPACE
         composite_profile = TrajOptIfoptDefaultCompositeProfile()
         move_profile = TrajOptIfoptDefaultMoveProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
     else:
         namespace = TRAJOPT_DEFAULT_NAMESPACE
         composite_profile = TrajOptDefaultCompositeProfile()
         move_profile = TrajOptDefaultMoveProfile()
+        solver_profile = TrajOptPIQPSolverProfile()
 
     composite_profile.collision_cost_config = _collision_config()
     composite_profile.collision_constraint_config = _collision_config()
@@ -104,6 +108,7 @@ def _profiles(ifopt: bool) -> ProfileDictionary:
 
     profiles = ProfileDictionary()
     profiles.addProfile(namespace, "UPRIGHT", composite_profile)
+    profiles.addProfile(namespace, "UPRIGHT", solver_profile)
     profiles.addProfile(namespace, "UPRIGHT", move_profile)
     return profiles
 

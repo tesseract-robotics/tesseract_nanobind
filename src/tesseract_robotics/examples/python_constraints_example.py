@@ -966,7 +966,7 @@ class LiveLoop:
         problem.setup()
         started = time.perf_counter()
         if sets:
-            tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver()).solve(problem)
+            tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver()).solve(problem)
         solve_ms = (time.perf_counter() - started) * MS_PER_S
 
         solved = np.asarray(var.value())

@@ -7,6 +7,7 @@
 - **`JointWaypoint()` is constrained by default** — `JointWaypoint()` and `MoveInstruction.createJointWaypoint()` return a waypoint with `isConstrained() == True`, where it was `False`. The constructors that take joint values already defaulted to constrained. Call `setIsConstrained(False)` for a waypoint the planner may move.
 - **The raster tasks refuse a segment count they cannot lay out** — `RasterMotionTask` takes an odd number of segments, at least 3 (`from_start`, raster, (transition, raster)…, `to_end`), and `RasterOnlyMotionTask` an odd number (raster, (transition, raster)…). Any other count read out of bounds or dropped a segment; the task now fails with a message that states the layout and the count it got.
 - **`Node.addVar` raises `RuntimeError` on a node that is in a `NodesVariables`** — the variable set lays its nodes out when it is built, so a variable added later was never part of the problem.
+- **TrajOpt and TrajOpt-Ifopt solve their QPs with PIQP by default** — it is always faster and usually more accurate than OSQP on the benchmarks
 
 ### Changes
 

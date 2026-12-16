@@ -66,7 +66,7 @@ from tesseract_robotics.geometry import createMeshFromPath
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.scene_graph import (
     Collision,
@@ -89,7 +89,7 @@ COST_COEFF = 50
 COST_BUFFER_M = 0.01
 # Longest valid segment of the LVS_CONTINUOUS checks [m] (cpp:322, 328).
 LVS_LENGTH_M = 0.1
-# OSQP limits (cpp:338-340; TrajOptIfopt branch 307-309): iterations [-], minimum approximate
+# SQP loop limits (cpp:338-340; TrajOptIfopt branch 307-309): iterations [-], minimum approximate
 # improvement and minimum trust-box size.
 SOLVER_MAX_ITER = 200
 SOLVER_MIN_APPROX_IMPROVE = 1e-3
@@ -190,7 +190,7 @@ def create_car_seat_profiles():
     Matches C++ car_seat_example.cpp profile settings exactly:
     - collision_constraint: margin=0, coeff=10, LVS_CONTINUOUS, LVS=0.1, buffer=0.005
     - collision_cost: margin=0.005, coeff=50, LVS_CONTINUOUS, LVS=0.1, buffer=0.01
-    - solver: OSQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
+    - solver: PIQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
 
     Returns:
         ProfileDictionary with TrajOpt profiles for FREESPACE motions.
@@ -229,8 +229,8 @@ def create_car_seat_profiles():
     plan.joint_cost_config.enabled = False
     plan.joint_constraint_config.enabled = True
 
-    # === Solver Profile (OSQP) ===
-    solver = TrajOptOSQPSolverProfile()
+    # === Solver Profile (PIQP) ===
+    solver = TrajOptPIQPSolverProfile()
     solver.opt_params.max_iter = SOLVER_MAX_ITER
     solver.opt_params.min_approx_improve = SOLVER_MIN_APPROX_IMPROVE
     solver.opt_params.min_trust_box_size = SOLVER_MIN_TRUST_BOX_SIZE
@@ -415,7 +415,7 @@ def run():
     TrajOpt configuration (from C++):
     - Collision constraint: margin=0, buffer=0.005m, coeff=10
     - Collision cost: margin=0.005m, buffer=0.01m, coeff=50
-    - Solver: OSQP, max_iter=200, min_approx_improve=1e-3
+    - Solver: PIQP, max_iter=200, min_approx_improve=1e-3
 
     Returns:
         dict: {pick_result, place_result, env, joint_names} for testing/visualization

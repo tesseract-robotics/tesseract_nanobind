@@ -57,12 +57,12 @@ from tesseract_robotics.geometry import Box
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.scene_graph import Joint, JointType
 from tesseract_robotics.task_composer_planning import ContactCheckProfile
@@ -100,7 +100,7 @@ CONSTRAINT_BUFFER_M = 0.005
 COST_MARGIN_M = 0.005
 COST_COEFF = 50
 COST_BUFFER_M = 0.01
-# OSQP iteration limit [-] (pick_and_place_example.cpp, solver profile).
+# SQP iteration limit [-] (pick_and_place_example.cpp, solver profile opt_params).
 SOLVER_MAX_ITER = 100
 
 
@@ -133,18 +133,18 @@ def create_pick_and_place_profiles(ifopt: bool = False) -> ProfileDictionary:
     Move profile: joint constraint coeff 5, Cartesian constraint coeff 10 on all six axes.
     Composite profile: LVS-discrete collision constraint (margin 0, coeff 10, buffer 5 mm)
     and cost (margin 5 mm, coeff 50, buffer 10 mm), velocity, acceleration and jerk
-    smoothing. Solver: OSQP, max_iter 100.
+    smoothing. Solver: PIQP, max_iter 100.
     """
     if ifopt:
         namespace = TRAJOPT_IFOPT_DEFAULT_NAMESPACE
         move_profile = TrajOptIfoptDefaultMoveProfile()
         composite_profile = TrajOptIfoptDefaultCompositeProfile()
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
     else:
         namespace = TRAJOPT_DEFAULT_NAMESPACE
         move_profile = TrajOptDefaultMoveProfile()
         composite_profile = TrajOptDefaultCompositeProfile()
-        solver_profile = TrajOptOSQPSolverProfile()
+        solver_profile = TrajOptPIQPSolverProfile()
 
     move_profile.joint_cost_config.enabled = False
     move_profile.cartesian_cost_config.enabled = False

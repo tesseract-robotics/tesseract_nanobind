@@ -13,7 +13,7 @@ from tesseract_robotics.collision import CollisionEvaluatorType
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 
 # `tesseract_robotics.examples` re-exports each example's entry point under the module's
@@ -30,8 +30,7 @@ CPP_COLLISION_MARGIN = 0.025
 CPP_COLLISION_COEFF = 1.0
 # C++: cartesian_constraint_config.coeff = Constant(6, 5) with coeff(3) = coeff(4) = 2, coeff(5) = 0.
 CPP_CARTESIAN_COEFF = [5.0, 5.0, 5.0, 2.0, 2.0, 0.0]
-# C++: trajopt_solver_profile->settings.adaptive_rho = 0, opt_params.* below.
-CPP_ADAPTIVE_RHO = 0
+# C++: opt_params.* below; the solver is PIQP at its default settings.
 CPP_MAX_ITER = 200
 CPP_MIN_APPROX_IMPROVE = 1e-3
 CPP_MIN_TRUST_BOX_SIZE = 1e-3
@@ -66,16 +65,16 @@ def test_profiles_match_cpp_example(port):
     assert cost.collision_coeff_data.getDefaultCollisionCoeff() == CPP_COLLISION_COEFF
     assert cost.collision_check_config.type == CollisionEvaluatorType.DISCRETE
 
-    solver_name, solver = found[TrajOptOSQPSolverProfile]
+    solver_name, solver = found[TrajOptPIQPSolverProfile]
     assert solver_name == "DEFAULT"
-    assert solver.settings.adaptive_rho == CPP_ADAPTIVE_RHO
-    assert solver.opt_params.max_iter == CPP_MAX_ITER
-    assert solver.opt_params.min_approx_improve == CPP_MIN_APPROX_IMPROVE
-    assert solver.opt_params.min_trust_box_size == CPP_MIN_TRUST_BOX_SIZE
+    expected_solver = TrajOptPIQPSolverProfile()
+    expected_solver.opt_params.max_iter = CPP_MAX_ITER
+    expected_solver.opt_params.min_approx_improve = CPP_MIN_APPROX_IMPROVE
+    expected_solver.opt_params.min_trust_box_size = CPP_MIN_TRUST_BOX_SIZE
+    # Equality covers opt_params and every PIQP setting.
+    assert solver == expected_solver
 
 
-# C++ `if (ifopt_)` branch: opt_params.max_iter = 200; the adaptive_rho line is
-# commented out there, so the OSQP settings stay at their defaults.
 CPP_IFOPT_MAX_ITERATIONS = 200
 
 
@@ -84,7 +83,7 @@ def test_ifopt_profiles_match_upstream():
     from tesseract_robotics.motion_planners_trajopt_ifopt import (
         TrajOptIfoptDefaultCompositeProfile,
         TrajOptIfoptDefaultMoveProfile,
-        TrajOptIfoptOSQPSolverProfile,
+        TrajOptIfoptPIQPSolverProfile,
     )
     from tesseract_robotics.planning.profiles import TRAJOPT_IFOPT_DEFAULT_NAMESPACE
     from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
@@ -111,11 +110,11 @@ def test_ifopt_profiles_match_upstream():
     expected_cost.collision_check_config.type = CollisionEvaluatorType.DISCRETE
     assert composite.collision_cost_config == expected_cost
 
-    solver_name, solver = found[TrajOptIfoptOSQPSolverProfile]
+    solver_name, solver = found[TrajOptIfoptPIQPSolverProfile]
     assert solver_name == "DEFAULT"
-    expected_solver = TrajOptIfoptOSQPSolverProfile()
+    expected_solver = TrajOptIfoptPIQPSolverProfile()
     expected_solver.opt_params.max_iter = CPP_IFOPT_MAX_ITERATIONS
     expected_solver.opt_params.min_approx_improve = CPP_MIN_APPROX_IMPROVE
     expected_solver.opt_params.min_trust_box_size = CPP_MIN_TRUST_BOX_SIZE
-    # Equality covers opt_params and every OSQP setting, adaptive_rho included.
+    # Equality covers opt_params and every PIQP setting.
     assert solver == expected_solver

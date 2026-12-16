@@ -246,7 +246,7 @@ def _solve_one_waypoint(manip, start, extra):
     rule = extra(var)
     problem.addConstraintSet(rule)
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
     solver.solve(problem)
     return np.asarray(var.value()), rule
 

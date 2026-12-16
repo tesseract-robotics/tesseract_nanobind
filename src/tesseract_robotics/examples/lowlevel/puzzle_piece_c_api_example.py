@@ -17,7 +17,7 @@ C++ reference values:
 - Initial joints: [-0.785398, 0.4, 0.0, -1.9, 0.0, 1.0, 0.0]
 - Cartesian constraint coeff: [10, 10, 10, 10, 10, 0] (ifopt: [1, 1, 1, 1, 1, 0])
 - Collision cost: TrajOptCollisionConfig(0.025, 20) (ifopt: (0.025, 2)), DISCRETE
-- OSQP solver: max_iter 200, min_approx_improve 1e-3, min_trust_box_size 1e-3
+- PIQP solver: max_iter 200, min_approx_improve 1e-3, min_trust_box_size 1e-3
 - ManipulatorInfo: manipulator="manipulator", tcp="grinder_frame", working_frame="part"
 
 Bindings only, line for line with the C++ (#42).
@@ -49,12 +49,12 @@ from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
 
@@ -78,7 +78,7 @@ CARTESIAN_COEFF = (10.0, 10.0, 10.0, 10.0, 10.0, 0.0)
 COST_MARGIN_M = 0.025
 IFOPT_COST_COEFF = 2
 COST_COEFF = 20
-# OSQP threads: 0 lets the solver decide (cpp:265).
+# SQP threads (opt_params.num_threads): 0 lets the solver decide (cpp:265).
 SOLVER_NUM_THREADS = 0
 MIN_APPROX_IMPROVE = 1e-3
 MIN_TRUST_BOX_SIZE = 1e-3
@@ -119,14 +119,14 @@ def _profiles(ifopt: bool) -> ProfileDictionary:
         composite_profile.collision_cost_config = TrajOptCollisionConfig(
             COST_MARGIN_M, IFOPT_COST_COEFF
         )
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         namespace = TRAJOPT_IFOPT_DEFAULT_NAMESPACE
     else:
         move_profile = TrajOptDefaultMoveProfile()
         move_profile.cartesian_constraint_config.coeff = np.array(CARTESIAN_COEFF)
         composite_profile = TrajOptDefaultCompositeProfile()
         composite_profile.collision_cost_config = TrajOptCollisionConfig(COST_MARGIN_M, COST_COEFF)
-        solver_profile = TrajOptOSQPSolverProfile()
+        solver_profile = TrajOptPIQPSolverProfile()
         solver_profile.opt_params.num_threads = SOLVER_NUM_THREADS
         namespace = TRAJOPT_DEFAULT_NAMESPACE
 

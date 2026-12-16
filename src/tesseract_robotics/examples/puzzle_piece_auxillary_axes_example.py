@@ -59,7 +59,7 @@ Plan profile (CARTESIAN):
 Composite profile (DEFAULT):
 - collision_cost_config: margin 0.025m, coeff 1 (C++ TrajOptCollisionConfig(0.025, 1))
 - collision_cost_config.collision_check_config.type = DISCRETE
-- Solver: OSQP, max_iter=200
+- Solver: PIQP, max_iter=200
 
 **C++ SOURCE**
 tesseract_planning/tesseract_examples/src/puzzle_piece_auxillary_axes_example.cpp
@@ -98,12 +98,12 @@ from tesseract_robotics.examples.failures import require_success
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import (
     CartesianTarget,
@@ -134,12 +134,11 @@ CARTESIAN_COEFF = (5.0, 5.0, 5.0, 2.0, 2.0, 0.0)
 # Collision cost of the composite profile: margin [m] and coefficient [-] (cpp:243, 271).
 COST_MARGIN_M = 0.025
 COST_COEFF = 1.0
-# OSQP: iterations [-], minimum approximate improvement and minimum trust-box size
-# (cpp:277-279; TrajOptIfopt branch 249-251). adaptive_rho is 0 (cpp:276).
+# SQP loop: iterations [-], minimum approximate improvement and minimum trust-box size
+# (cpp:277-279; TrajOptIfopt branch 249-251).
 SOLVER_MAX_ITER = 200
 SOLVER_MIN_APPROX_IMPROVE = 1e-3
 SOLVER_MIN_TRUST_BOX_SIZE = 1e-3
-OSQP_ADAPTIVE_RHO = 0
 # Initial joints [rad]: arm slightly bent, positioner neutral (cpp:179-188).
 START_JOINTS_RAD = (-0.785398, 0.4, 0.0, -1.9, 0.0, 1.0, 0.0, 0.0, 0.0)
 
@@ -215,7 +214,7 @@ def create_profiles():
     - cartesian_constraint_config.coeff = [5,5,5,2,2,0]
       Position (x,y,z) tightly constrained, roll/pitch moderate, yaw FREE
     - collision_cost (not constraint) with 25mm safety margin
-    - solver: OSQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
+    - solver: PIQP, max_iter=200, min_approx_improve=1e-3, min_trust_box_size=1e-3
     """
     profiles = ProfileDictionary()
 
@@ -236,9 +235,8 @@ def create_profiles():
     composite.collision_cost_config.collision_check_config.type = CollisionEvaluatorType.DISCRETE
     composite.collision_cost_config.collision_coeff_data.setDefaultCollisionCoeff(COST_COEFF)
 
-    # Solver profile: OSQP with C++ settings
-    solver = TrajOptOSQPSolverProfile()
-    solver.settings.adaptive_rho = OSQP_ADAPTIVE_RHO
+    # Solver profile: PIQP with the C++ example's SQP settings
+    solver = TrajOptPIQPSolverProfile()
     solver.opt_params.max_iter = SOLVER_MAX_ITER
     solver.opt_params.min_approx_improve = SOLVER_MIN_APPROX_IMPROVE
     solver.opt_params.min_trust_box_size = SOLVER_MIN_TRUST_BOX_SIZE
@@ -253,8 +251,7 @@ def create_ifopt_profiles():
     """Create TrajOptIfopt profiles for `TrajOptIfoptPipeline`.
 
     From the `if (ifopt_)` branch of the C++ example: the same move and composite
-    settings as `create_profiles`, and an OSQP solver whose `adaptive_rho` line is
-    commented out upstream, so the OSQP settings stay at their defaults.
+    settings as `create_profiles`, and a PIQP solver at its default settings.
 
     Returns:
         ProfileDictionary with TrajOptIfopt profiles for the CARTESIAN moves.
@@ -272,7 +269,7 @@ def create_ifopt_profiles():
     composite.collision_cost_config = TrajOptCollisionConfig(COST_MARGIN_M, COST_COEFF)
     composite.collision_cost_config.collision_check_config.type = CollisionEvaluatorType.DISCRETE
 
-    solver = TrajOptIfoptOSQPSolverProfile()
+    solver = TrajOptIfoptPIQPSolverProfile()
     solver.opt_params.max_iter = SOLVER_MAX_ITER
     solver.opt_params.min_approx_improve = SOLVER_MIN_APPROX_IMPROVE
     solver.opt_params.min_trust_box_size = SOLVER_MIN_TRUST_BOX_SIZE

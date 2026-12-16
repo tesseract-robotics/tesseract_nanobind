@@ -105,7 +105,7 @@ def test_the_velocity_cost_is_the_weighted_squared_joint_steps(robot, problem_da
 
 
 def test_the_global_solve_reaches_the_target_from_the_pinned_start(robot, problem_data):
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
     solver.params.initial_trust_box_size = BOX_SIZE
 
     solver.solve(problem_data["problem"])
@@ -151,7 +151,7 @@ def test_a_seeded_problem_steps_from_its_seed(robot):
         data = build_optimization_problem(
             robot, joint_names, start, TARGET_JOINTS, STEPS, False, initial_trajectory=seed
         )
-        solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+        solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
         solver.params.initial_trust_box_size = BOX_SIZE
         solver.init(data["problem"])
 

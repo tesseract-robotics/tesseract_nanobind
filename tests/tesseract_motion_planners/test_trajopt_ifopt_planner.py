@@ -45,6 +45,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptMoveProfile,
     TrajOptIfoptNodeLayoutChangedError,
     TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
     TrajOptIfoptProfileReturnTypeError,
     TrajOptIfoptPureVirtualCallError,
     TrajOptIfoptSolverProfile,
@@ -274,7 +275,7 @@ class TestTrajOptIfoptProfiles:
 
         plan_profile = TrajOptIfoptDefaultMoveProfile()
         composite_profile = TrajOptIfoptDefaultCompositeProfile()
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
 
         # Add profiles using helper functions
         profiles.addProfile(TRAJOPT_IFOPT_NAMESPACE, "DEFAULT", plan_profile)
@@ -396,7 +397,7 @@ class TestTrajOptIfoptPlanner:
         composite_profile.collision_constraint_config.collision_margin_buffer = 0.01
         composite_profile.collision_constraint_config.contact_manager_config.default_margin = 0.01
 
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         solver_profile.opt_params.max_iter = 20
         solver_profile.opt_params.max_qp_solver_failures = 5
         solver_profile.opt_params.initial_trust_box_size = 0.1
@@ -508,7 +509,7 @@ class TestTrajOptIfoptSolverCallbacks:
     def test_callback_called_every_iteration(self, kuka_iiwa_environment):
         t_env, manip_info, joint_names = kuka_iiwa_environment
         callback = _RecordingCallback()
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         solver_profile.callbacks = [callback]
 
         response = TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE).solve(
@@ -529,7 +530,7 @@ class TestTrajOptIfoptSolverCallbacks:
         """
         t_env, manip_info, joint_names = kuka_iiwa_environment
         callback = _RecordingCallback(keep_going=False)
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         solver_profile.callbacks = [callback]
 
         response = TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE).solve(
@@ -562,7 +563,7 @@ class TestTrajOptIfoptSolverCallbacks:
                 return False
 
         max_iter = 5
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         solver_profile.opt_params.max_iter = max_iter
         solver_profile.callbacks = [Recorder()]
 
@@ -675,10 +676,10 @@ class TestTrajOptIfoptMotionPlannerBase:
         t_env, manip_info, joint_names = kuka_iiwa_environment
         planner = TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE)
         via_base = MotionPlanner.solve(
-            planner, _request(t_env, manip_info, joint_names, TrajOptIfoptOSQPSolverProfile())
+            planner, _request(t_env, manip_info, joint_names, TrajOptIfoptPIQPSolverProfile())
         )
         direct = planner.solve(
-            _request(t_env, manip_info, joint_names, TrajOptIfoptOSQPSolverProfile())
+            _request(t_env, manip_info, joint_names, TrajOptIfoptPIQPSolverProfile())
         )
         assert via_base.successful, via_base.message
         assert via_base.message == direct.message
@@ -969,7 +970,7 @@ class _AddingCompositeProfile(TrajOptIfoptCompositeProfile):
 
 
 def _python_profile_request(t_env, manip_info, joint_names, move=None, composite=None):
-    request = _request(t_env, manip_info, joint_names, TrajOptIfoptOSQPSolverProfile())
+    request = _request(t_env, manip_info, joint_names, TrajOptIfoptPIQPSolverProfile())
     if move is not None:
         request.profiles.addProfile(TRAJOPT_IFOPT_NAMESPACE, "DEFAULT", move)
     if composite is not None:
@@ -1094,7 +1095,7 @@ _KEPT_WAYPOINT_INFO = textwrap.dedent(
     from tesseract_robotics.motion_planners_simple import generateInterpolatedProgram
     from tesseract_robotics.motion_planners_trajopt_ifopt import (
         TrajOptIfoptMotionPlanner,
-        TrajOptIfoptOSQPSolverProfile,
+        TrajOptIfoptPIQPSolverProfile,
         TrajOptIfoptWaypointInfoInUseError,
     )
 
@@ -1141,7 +1142,7 @@ _KEPT_WAYPOINT_INFO = textwrap.dedent(
         ns = "TrajOptIfoptMotionPlannerTask"
         profiles.addProfile(ns, "DEFAULT", keeper)
         profiles.addProfile(ns, "DEFAULT", TrajOptIfoptDefaultCompositeProfile())
-        profiles.addProfile(ns, "DEFAULT", TrajOptIfoptOSQPSolverProfile())
+        profiles.addProfile(ns, "DEFAULT", TrajOptIfoptPIQPSolverProfile())
         request = PlannerRequest()
         request.env = env
         request.instructions = generateInterpolatedProgram(program, env, 3.14, 1.0, 3.14, 5)
@@ -1248,7 +1249,7 @@ _KEEP_FROM_CREATE = textwrap.dedent(
     from tesseract_robotics.motion_planners_simple import generateInterpolatedProgram
     from tesseract_robotics.motion_planners_trajopt_ifopt import (
         TrajOptIfoptMotionPlanner,
-        TrajOptIfoptOSQPSolverProfile,
+        TrajOptIfoptPIQPSolverProfile,
     )
 
     kept = {}
@@ -1293,7 +1294,7 @@ _KEEP_FROM_CREATE = textwrap.dedent(
     profiles = ProfileDictionary()
     profiles.addProfile(ns, "DEFAULT", TrajOptIfoptDefaultMoveProfile())
     profiles.addProfile(ns, "DEFAULT", Keeping())
-    profiles.addProfile(ns, "DEFAULT", TrajOptIfoptOSQPSolverProfile())
+    profiles.addProfile(ns, "DEFAULT", TrajOptIfoptPIQPSolverProfile())
     request = PlannerRequest()
     request.env = env
     request.instructions = generateInterpolatedProgram(program, env, 3.14, 1.0, 3.14, 5)

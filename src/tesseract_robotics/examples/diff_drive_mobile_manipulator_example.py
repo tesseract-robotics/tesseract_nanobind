@@ -93,7 +93,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
     TrajOptIfoptMotionPlanner,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import Pose, Robot, box, create_obstacle
 from tesseract_robotics.trajopt_ifopt.python_constraints import (
@@ -554,7 +554,7 @@ def run(*, holonomic: bool = False) -> dict:
         "DEFAULT",
         DiffDriveCompositeProfile(dt, arm_speed, diff_drive=not holonomic),
     )
-    solver = TrajOptIfoptOSQPSolverProfile()
+    solver = TrajOptIfoptPIQPSolverProfile()
     solver.opt_params.max_iter = SQP_MAX_ITER
     profiles.addProfile(TRAJOPT_IFOPT_NAMESPACE, "DEFAULT", solver)
 
