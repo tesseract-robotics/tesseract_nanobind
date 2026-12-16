@@ -10,7 +10,7 @@
 
 Python bindings for [Tesseract](https://github.com/tesseract-robotics/tesseract), the
 ROS-Industrial motion planning framework. Load a robot, check collisions, solve kinematics and
-plan collision-free trajectories from Python, without ROS.
+plan collision-free trajectories from Python.
 
 The bindings cover the Tesseract C++ libraries module by module:
 
