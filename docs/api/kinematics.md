@@ -132,6 +132,9 @@ print(f"TCP position: {tcp_pose.translation}")
 print(f"TCP rotation:\n{tcp_pose.rotation}")
 ```
 
+`calcFwdKin`, every `calcJacobian` form and the seed of `calcInvKin` take one value per joint and
+raise `ValueError` for any other length, as the batched forms do.
+
 ## Inverse Kinematics
 
 Compute joint values for a target pose. `calcInvKin` takes a `KinGroupIKInput`
