@@ -85,7 +85,9 @@ BIT_EXACT_MANAGERS = (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE, FCL_DISCRETE_
 # Bullet stores geometry in single precision (observed: a 0.1 m sphere reports -0.0999999976).
 # float32 eps is 1.2e-7; at the 1 m scale of these scenes, ten eps bounds the rounding, in m.
 BULLET_DISTANCE_TOL = 1.2e-6
-# FCL's and Coal's GJK stop at a 1e-6 convergence tolerance. Ten of it, in m.
+# Bound on Coal's history-dependent digits (below 1e-14 over 10 random walks) and on both
+# backends against two spheres' closed form, in m. Not a bound on FCL's error in general: its GJK stops
+# when a step gains less than 1e-6 m, which says nothing about the distance left.
 FCL_DISTANCE_TOL = 1e-5
 # Witness points are less well conditioned than the distance: near-parallel faces have no unique
 # nearest point. Worst seen on the same walk: 1.8e-3 m and 4.4e-3 on a normal's components, at

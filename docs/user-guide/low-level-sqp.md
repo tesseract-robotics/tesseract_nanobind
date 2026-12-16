@@ -142,7 +142,7 @@ A collision term takes an evaluator, and each evaluator needs its check type in 
 
 ### Per-axis Cartesian constraints
 
-`CartPosConstraint` has two constructors. The short one is an equality on all six axes at unit
+`CartPosConstraint` on one state has two constructors. The short one is an equality on all six axes at unit
 weight: the TCP is pinned to the target. A process constraint usually needs a **free axis** (a
 rotation the task does not care about, such as about an axis-symmetric tool) or an
 **asymmetric band** (a standoff that may open but not close). The long constructor takes
@@ -170,6 +170,10 @@ constraint = trajopt_ifopt.CartPosConstraint(
     "CartPos",
 )
 ```
+
+Give two Vars, `CartPosConstraint(source_var, target_var, …)`, to take the source frame from one
+state and the target frame from another, for a tool that has to meet a part another joint moves one
+step later. Both constructors have this form; `calcValues(source_vals, target_vals)` evaluates it.
 
 | Behaviour | Effect |
 |---|---|

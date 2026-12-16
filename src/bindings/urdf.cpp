@@ -12,6 +12,8 @@
 #include <tesseract/urdf/utils.h>
 #include <tesseract/geometry/impl/polygon_mesh.h>
 #include <tesseract/scene_graph/graph.h>
+#include <tesseract/scene_graph/joint.h>
+#include <tesseract/scene_graph/link.h>
 #include <tesseract/common/resource_locator.h>
 
 namespace tu = tesseract::urdf;
@@ -70,6 +72,19 @@ NB_MODULE(urdf, m) {
     m.def("parseURDFFile", &tu::parseURDFFile,
           "path"_a, "locator"_a, nb::call_guard<nb::gil_scoped_release>(),
           "Parse a URDF file into a SceneGraph");
+
+    nb::class_<tu::SplitJointResult>(m, "SplitJointResult",
+                                     "The links and joints splitJoint gives in place of one joint")
+        .def(nb::init<>())
+        .def_rw("links", &tu::SplitJointResult::links)
+        .def_rw("joints", &tu::SplitJointResult::joints);
+
+    // `joint` takes no None: a missing joint is a TypeError here, upstream's std::runtime_error otherwise
+    m.def("splitJoint", [](std::shared_ptr<tesseract::scene_graph::Joint> joint) { return tu::splitJoint(joint); },
+          "joint"_a,
+          "Expand a planar joint, which the state solver cannot represent, into two prismatic joints and "
+          "a continuous one with the two links between them, as parseURDF* do. Any other joint comes back "
+          "unchanged. Raises RuntimeError for a planar joint without finite limits or a usable axis.");
 
     // writeURDFFile
     nb::exception<URDFWriteError>(m, "URDFWriteError", PyExc_RuntimeError)

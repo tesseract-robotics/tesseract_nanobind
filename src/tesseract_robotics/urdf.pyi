@@ -1,5 +1,6 @@
 """tesseract_urdf Python bindings"""
 
+from collections.abc import Sequence
 import pathlib
 
 import tesseract_robotics.common
@@ -12,6 +13,28 @@ def parseURDFString(urdf_xml_string: str, locator: tesseract_robotics.common.Res
 
 def parseURDFFile(path: str, locator: tesseract_robotics.common.ResourceLocator) -> tesseract_robotics.scene_graph.SceneGraph:
     """Parse a URDF file into a SceneGraph"""
+
+class SplitJointResult:
+    """The links and joints splitJoint gives in place of one joint"""
+
+    def __init__(self) -> None: ...
+
+    @property
+    def links(self) -> list[tesseract_robotics.scene_graph.Link]: ...
+
+    @links.setter
+    def links(self, arg: Sequence[tesseract_robotics.scene_graph.Link], /) -> None: ...
+
+    @property
+    def joints(self) -> list[tesseract_robotics.scene_graph.Joint]: ...
+
+    @joints.setter
+    def joints(self, arg: Sequence[tesseract_robotics.scene_graph.Joint], /) -> None: ...
+
+def splitJoint(joint: tesseract_robotics.scene_graph.Joint) -> SplitJointResult:
+    """
+    Expand a planar joint, which the state solver cannot represent, into two prismatic joints and a continuous one with the two links between them, as parseURDF* do. Any other joint comes back unchanged. Raises RuntimeError for a planar joint without finite limits or a usable axis.
+    """
 
 class URDFWriteError(RuntimeError):
     """

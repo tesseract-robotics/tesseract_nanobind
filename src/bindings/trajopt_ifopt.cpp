@@ -22,6 +22,8 @@ NB_MODULE(_trajopt_ifopt, m) {
 
     nb::exception<DegenerateAxisError>(m, "DegenerateAxisError", PyExc_ValueError)
         .attr("__doc__") = "A CartAxis axis argument is zero or not finite.";
+    nb::exception<NotTwoStateConstraintError>(m, "NotTwoStateConstraintError", PyExc_ValueError)
+        .attr("__doc__") = "CartPosConstraint.calcValues(source_vals, target_vals) on a constraint on one state.";
     nb::exception<ConstraintNotLinkedError>(m, "ConstraintNotLinkedError", PyExc_RuntimeError)
         .attr("__doc__") = "getJacobian() on a constraint set that is not linked to variables yet.";
     nb::exception<BoundsSizeError>(m, "BoundsSizeError", PyExc_ValueError)
@@ -206,6 +208,9 @@ NB_MODULE(_trajopt_ifopt, m) {
                                const Eigen::VectorXd&, const std::vector<ti::Bounds>&>(&ti::Node::addVar),
              "name"_a, "child_names"_a, "values"_a, "bounds"_a, nb::keep_alive<0, 1>(),
              "Add a vector-valued variable to this node")
+        .def("setVarBounds", &ti::Node::setVarBounds, "name"_a, "bounds"_a,
+             "Replace the bounds of a variable, one per element, and clamp its values into them. Raises "
+             "RuntimeError once the node is in a NodesVariables, and IndexError for an unknown name")
         .def("hasVar", &ti::Node::hasVar, "name"_a,
              "Check whether this node has a variable by name")
         .def("getVar", &ti::Node::getVar, "name"_a, nb::keep_alive<0, 1>(),
@@ -466,9 +471,70 @@ NB_MODULE(_trajopt_ifopt, m) {
              "Create Cartesian position constraint with per-axis coefficients and "
              "bounds. coeffs and bounds are both length 6, ordered "
              "[x, y, z, rx, ry, rz]; a zero coefficient frees that axis.")
+        .def("__init__", [](CartPosConstraintBinding* self,
+                            std::shared_ptr<const ti::Var> source_var,
+                            std::shared_ptr<const ti::Var> target_var,
+                            std::shared_ptr<const tesseract::kinematics::JointGroup> manip,
+                            tesseract::common::LinkId source_frame,
+                            tesseract::common::LinkId target_frame,
+                            const Eigen::Isometry3d& source_frame_offset,
+                            const Eigen::Isometry3d& target_frame_offset,
+                            const std::string& name,
+                            ti::RangeBoundHandling range_bound_handling) {
+                 new (self) CartPosConstraintBinding(
+                     cart_pos_vars(source_var, target_var), source_var, target_var, manip,
+                     std::move(source_frame), std::move(target_frame),
+                     source_frame_offset, target_frame_offset,
+                     name, range_bound_handling);
+             },
+             "source_var"_a, "target_var"_a, "manip"_a,
+             "source_frame"_a, "target_frame"_a,
+             "source_frame_offset"_a, "target_frame_offset"_a,
+             "name"_a = "CartPos",
+             "range_bound_handling"_a = ti::RangeBoundHandling::kSplitToTwoInequalities,
+             "Create a Cartesian position constraint with the source frame at the state source_var and the "
+             "target frame at the state target_var; the same Var twice gives the one-state form")
+        .def("__init__", [](CartPosConstraintBinding* self,
+                            std::shared_ptr<const ti::Var> source_var,
+                            std::shared_ptr<const ti::Var> target_var,
+                            const Eigen::VectorXd& coeffs,
+                            const std::vector<ti::Bounds>& bounds,
+                            std::shared_ptr<const tesseract::kinematics::JointGroup> manip,
+                            tesseract::common::LinkId source_frame,
+                            tesseract::common::LinkId target_frame,
+                            const Eigen::Isometry3d& source_frame_offset,
+                            const Eigen::Isometry3d& target_frame_offset,
+                            const std::string& name,
+                            ti::RangeBoundHandling range_bound_handling) {
+                 new (self) CartPosConstraintBinding(
+                     cart_pos_vars(source_var, target_var), source_var, target_var, coeffs, bounds, manip,
+                     std::move(source_frame), std::move(target_frame),
+                     source_frame_offset, target_frame_offset,
+                     name, range_bound_handling);
+             },
+             "source_var"_a, "target_var"_a, "coeffs"_a, "bounds"_a, "manip"_a,
+             "source_frame"_a, "target_frame"_a,
+             "source_frame_offset"_a, "target_frame_offset"_a,
+             "name"_a = "CartPos",
+             "range_bound_handling"_a = ti::RangeBoundHandling::kSplitToTwoInequalities,
+             "The two-state form with per-axis coefficients and bounds, both of length 6")
         .def("calcValues",
              nb::overload_cast<const Eigen::Ref<const Eigen::VectorXd>&>(&ti::CartPosConstraint::calcValues, nb::const_),
              "joint_vals"_a, "Calculate error values for given joint values")
+        .def("calcValues",
+             [](const CartPosConstraintBinding& self, const Eigen::Ref<const Eigen::VectorXd>& source_vals,
+                const Eigen::Ref<const Eigen::VectorXd>& target_vals) {
+                 if (self.vars().size() != 2)
+                     throw NotTwoStateConstraintError("calcValues: constraint set '" + self.getName() +
+                                                      "' is on one state; pass joint_vals alone");
+                 const Eigen::Index n_dof = self.vars().front()->size();
+                 require_joint_vals(self, "calcValues", "source_vals", source_vals, n_dof);
+                 require_joint_vals(self, "calcValues", "target_vals", target_vals, n_dof);
+                 return self.calcValues(source_vals, target_vals);
+             },
+             "source_vals"_a, "target_vals"_a,
+             "Calculate error values with the source frame at source_vals and the target frame at "
+             "target_vals, for a constraint on two states")
         .def("calcJacobianBlock",
              [](const CartPosConstraintBinding& self, const Eigen::Ref<const Eigen::VectorXd>& joint_vals) {
                  // CartPosConstraint does not expose its manipulator; its Var holds one value per joint
@@ -486,7 +552,7 @@ NB_MODULE(_trajopt_ifopt, m) {
         .def("getCurrentPose", &ti::CartPosConstraint::getCurrentPose,
              "Get current TCP pose in world frame")
         .def_rw("use_numeric_differentiation", &ti::CartPosConstraint::use_numeric_differentiation,
-                "If true, use numeric differentiation (default: true)");
+                "If true, use numeric differentiation (default: false)");
 
     // ========== JointPosConstraint ==========
     nb::class_<JointPosConstraintBinding, ti::ConstraintSet>(m, "JointPosConstraint")
@@ -654,7 +720,7 @@ NB_MODULE(_trajopt_ifopt, m) {
              "source_tf"_a, "target_tf1"_a, "target_tf2"_a,
              "Find nearest point on line (uses SLERP for orientation)")
         .def_rw("use_numeric_differentiation", &ti::CartLineConstraint::use_numeric_differentiation,
-                "If true, use numeric differentiation (default: true)");
+                "If true, use numeric differentiation (default: false)");
 
     // ========== CartAxisKinematics ==========
     // The axis map both CartAxis constraints share: v = R_target^T R_source a.

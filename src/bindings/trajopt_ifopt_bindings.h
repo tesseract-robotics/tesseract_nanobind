@@ -126,6 +126,12 @@ inline const Eigen::Vector3d& require_axis(const Eigen::Vector3d& axis, const st
     return axis;
 }
 
+// CartPosConstraint::calcValues(source_vals, target_vals) has the precondition "on two states"; on one
+// state it ignores target_vals without a word.
+struct NotTwoStateConstraintError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 struct ConstraintNotLinkedError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
@@ -317,6 +323,14 @@ private:
 };
 
 using CartPosConstraintBinding = VarCheckedConstraint<ti::CartPosConstraint>;
+
+// The Vars of a CartPosConstraint: upstream reads the same Var twice as the one-state form.
+inline std::vector<std::shared_ptr<const ti::Var>> cart_pos_vars(const std::shared_ptr<const ti::Var>& source_var,
+                                                                 const std::shared_ptr<const ti::Var>& target_var) {
+    if (source_var == target_var)
+        return {source_var};
+    return {source_var, target_var};
+}
 using JointPosConstraintBinding = VarCheckedConstraint<ti::JointPosConstraint>;
 using JointVelConstraintBinding = VarCheckedConstraint<ti::JointVelConstraint>;
 using JointAccelConstraintBinding = VarCheckedConstraint<ti::JointAccelConstraint>;
@@ -450,14 +464,19 @@ struct JointValuesSizeError : std::invalid_argument {
 };
 
 template <class Constraint>
+void require_joint_vals(const Constraint& self, const std::string& caller, const std::string& argument,
+                        const Eigen::Ref<const Eigen::VectorXd>& joint_vals, Eigen::Index n_dof) {
+    if (joint_vals.size() != n_dof)
+        throw JointValuesSizeError(caller + ": constraint set '" + self.getName() + "' has " + std::to_string(n_dof) +
+                                   " joints; " + argument + " has " + std::to_string(joint_vals.size()) + " entries");
+}
+
+template <class Constraint>
 ti::Jacobian jacobian_block_checked(const Constraint& self,
                                     const Eigen::Ref<const Eigen::VectorXd>& joint_vals,
                                     Eigen::Index n_dof) {
     const ti::Variables::Ptr variables = require_linked(self, "calcJacobianBlock");
-    if (joint_vals.size() != n_dof)
-        throw JointValuesSizeError("calcJacobianBlock: constraint set '" + self.getName() + "' has " +
-                                   std::to_string(n_dof) + " joints; joint_vals has " +
-                                   std::to_string(joint_vals.size()) + " entries");
+    require_joint_vals(self, "calcJacobianBlock", "joint_vals", joint_vals, n_dof);
     ti::Jacobian jacobian(self.getRows(), variables->getRows());
     jacobian.reserve(self.getNonZeros());
     self.calcJacobianBlock(jacobian, joint_vals);

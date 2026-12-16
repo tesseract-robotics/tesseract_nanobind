@@ -199,6 +199,18 @@ class Plane(Geometry):
 
     def __repr__(self) -> str: ...
 
+class MeshMaterialAlphaMode(enum.Enum):
+    """How the alpha of the base color is read (glTF 2.0 material.alphaMode)"""
+
+    OPAQUE = 0
+    """Alpha is ignored"""
+
+    MASK = 1
+    """Alpha below the cutoff is discarded, the rest is opaque"""
+
+    BLEND = 2
+    """Alpha blends the mesh with the background"""
+
 class MeshMaterial:
     @overload
     def __init__(self) -> None: ...
@@ -218,6 +230,58 @@ class MeshMaterial:
     def getEmissiveFactor(self) -> Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')]:
         """Get emissive factor (RGBA)"""
 
+    def getAlphaMode(self) -> MeshMaterialAlphaMode:
+        """Get how the base color's alpha is read"""
+
+    def getAlphaCutoff(self) -> float:
+        """Get the alpha cutoff, used in alpha mode MASK"""
+
+    def getDoubleSided(self) -> bool:
+        """Whether both sides of a face are rendered"""
+
+    def getEmissiveStrength(self) -> float:
+        """Get the emissive factor's multiplier"""
+
+    def getNormalScale(self) -> float:
+        """Get the scale of the normal texture's X and Y"""
+
+    def getOcclusionStrength(self) -> float:
+        """Get the occlusion texture's strength (0-1)"""
+
+    def setBaseColorFactor(self, base_color_factor: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')] | Sequence[float]) -> None:
+        """Set base color (RGBA)"""
+
+    def setMetallicFactor(self, metallic_factor: float) -> None:
+        """Set metallic factor (0-1)"""
+
+    def setRoughnessFactor(self, roughness_factor: float) -> None:
+        """Set roughness factor (0-1)"""
+
+    def setEmissiveFactor(self, emissive_factor: Annotated[NDArray[numpy.float64], dict(shape=(4), order='C')] | Sequence[float]) -> None:
+        """Set emissive factor (RGBA)"""
+
+    def setAlphaMode(self, alpha_mode: MeshMaterialAlphaMode) -> None:
+        """Set how the base color's alpha is read"""
+
+    def setAlphaCutoff(self, alpha_cutoff: float) -> None:
+        """Set the alpha cutoff, used in alpha mode MASK"""
+
+    def setDoubleSided(self, double_sided: bool) -> None:
+        """Set whether both sides of a face are rendered"""
+
+    def setEmissiveStrength(self, emissive_strength: float) -> None:
+        """Set the emissive factor's multiplier"""
+
+    def setNormalScale(self, normal_scale: float) -> None:
+        """Set the scale of the normal texture's X and Y"""
+
+    def setOcclusionStrength(self, occlusion_strength: float) -> None:
+        """Set the occlusion texture's strength (0-1)"""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __ne__(self, other: object, /) -> bool: ...
+
 class MeshTextureType(enum.Enum):
     """The material slot a MeshTexture is applied to (glTF 2.0)"""
 
@@ -231,8 +295,35 @@ class MeshTextureType(enum.Enum):
 
     EMISSIVE = 4
 
+class MeshTextureWrapMode(enum.Enum):
+    """Texture coordinates outside 0 to 1 (glTF 2.0 sampler.wrapS / wrapT)"""
+
+    REPEAT = 0
+
+    CLAMP_TO_EDGE = 1
+
+    MIRRORED_REPEAT = 2
+
+class MeshTextureFilter(enum.Enum):
+    """Texture filtering (glTF 2.0 sampler.magFilter / minFilter)"""
+
+    DEFAULT = 0
+    """Not given in the mesh file; the renderer chooses"""
+
+    NEAREST = 1
+
+    LINEAR = 2
+
+    NEAREST_MIPMAP_NEAREST = 3
+
+    LINEAR_MIPMAP_NEAREST = 4
+
+    NEAREST_MIPMAP_LINEAR = 5
+
+    LINEAR_MIPMAP_LINEAR = 6
+
 class MeshTexture:
-    def __init__(self, texture_image: tesseract_robotics.common.Resource, uvs: Sequence[Annotated[NDArray[numpy.float64], dict(shape=(2), order='C')] | Sequence[float]], type: MeshTextureType = MeshTextureType.BASE_COLOR) -> None:
+    def __init__(self, texture_image: tesseract_robotics.common.Resource, uvs: Sequence[Annotated[NDArray[numpy.float64], dict(shape=(2), order='C')] | Sequence[float]], type: MeshTextureType = MeshTextureType.BASE_COLOR, uv_channel: int = 0) -> None:
         """
         Create a texture from a jpg or png image resource and per-vertex UVs, for one material slot
         """
@@ -245,6 +336,31 @@ class MeshTexture:
 
     def getUVs(self) -> list[Annotated[NDArray[numpy.float64], dict(shape=(2), order='C')]]:
         """Get UV coordinates"""
+
+    def getUVChannel(self) -> int:
+        """Get the mesh's UV channel the coordinates come from"""
+
+    def getWrapU(self) -> MeshTextureWrapMode:
+        """Get the wrap mode along U"""
+
+    def getWrapV(self) -> MeshTextureWrapMode:
+        """Get the wrap mode along V"""
+
+    def getMagFilter(self) -> MeshTextureFilter:
+        """Get the magnification filter"""
+
+    def getMinFilter(self) -> MeshTextureFilter:
+        """Get the minification filter"""
+
+    def setWrap(self, wrap_u: MeshTextureWrapMode, wrap_v: MeshTextureWrapMode) -> None:
+        """Set the wrap modes along U and V"""
+
+    def setFilters(self, mag_filter: MeshTextureFilter, min_filter: MeshTextureFilter) -> None:
+        """Set the magnification and minification filters"""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __ne__(self, other: object, /) -> bool: ...
 
 class MeshFaceCountError(ValueError):
     """
@@ -396,7 +512,20 @@ class SignedDistanceField(Geometry):
         Get the signed distance at a point in the field's local frame.
         A function-backed field evaluates its sampler directly; a grid-backed field interpolates
         (see setInterpolation), with the point clamped to the domain. A sparse field returns +inf
-        where it has no answer.
+        where it has no answer; getDistanceLowerBound tells there whether the surface is far or unknown.
+        """
+
+    def getDistanceLowerBound(self, point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> tuple[float, bool]:
+        """
+        Get (bound, answered) at a point in the field's local frame. With answered True, bound is
+        getDistance(point). Otherwise it is how near the surface may be: at least the band clamp where
+        a sparse field is saturated outside the surface, -inf where it has no data or the point is
+        outside the domain.
+        """
+
+    def mayAnswerIn(self, box_min: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], box_max: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> bool:
+        """
+        Whether getDistance may be finite somewhere in the box (local frame) within the domain
         """
 
     def getGradient(self, point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')]:

@@ -19,6 +19,11 @@ import tesseract_robotics.kinematics
 class DegenerateAxisError(ValueError):
     """A CartAxis axis argument is zero or not finite."""
 
+class NotTwoStateConstraintError(ValueError):
+    """
+    CartPosConstraint.calcValues(source_vals, target_vals) on a constraint on one state.
+    """
+
 class ConstraintNotLinkedError(RuntimeError):
     """getJacobian() on a constraint set that is not linked to variables yet."""
 
@@ -221,6 +226,11 @@ class Node:
     def addVar(self, name: str, child_names: Sequence[str], values: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], bounds: Sequence[Bounds]) -> Var:
         """Add a vector-valued variable to this node"""
 
+    def setVarBounds(self, name: str, bounds: Sequence[Bounds]) -> None:
+        """
+        Replace the bounds of a variable, one per element, and clamp its values into them. Raises RuntimeError once the node is in a NodesVariables, and IndexError for an unknown name
+        """
+
     def hasVar(self, name: str) -> bool:
         """Check whether this node has a variable by name"""
 
@@ -316,8 +326,27 @@ class CartPosConstraint(ConstraintSet):
         Create Cartesian position constraint with per-axis coefficients and bounds. coeffs and bounds are both length 6, ordered [x, y, z, rx, ry, rz]; a zero coefficient frees that axis.
         """
 
+    @overload
+    def __init__(self, source_var: Var, target_var: Var, manip: tesseract_robotics.kinematics.JointGroup, source_frame: tesseract_robotics.common.LinkId | str, target_frame: tesseract_robotics.common.LinkId | str, source_frame_offset: tesseract_robotics.common.Isometry3d, target_frame_offset: tesseract_robotics.common.Isometry3d, name: str = 'CartPos', range_bound_handling: RangeBoundHandling = RangeBoundHandling.SPLIT_TO_TWO_INEQUALITIES) -> None:
+        """
+        Create a Cartesian position constraint with the source frame at the state source_var and the target frame at the state target_var; the same Var twice gives the one-state form
+        """
+
+    @overload
+    def __init__(self, source_var: Var, target_var: Var, coeffs: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], bounds: Sequence[Bounds], manip: tesseract_robotics.kinematics.JointGroup, source_frame: tesseract_robotics.common.LinkId | str, target_frame: tesseract_robotics.common.LinkId | str, source_frame_offset: tesseract_robotics.common.Isometry3d, target_frame_offset: tesseract_robotics.common.Isometry3d, name: str = 'CartPos', range_bound_handling: RangeBoundHandling = RangeBoundHandling.SPLIT_TO_TWO_INEQUALITIES) -> None:
+        """
+        The two-state form with per-axis coefficients and bounds, both of length 6
+        """
+
+    @overload
     def calcValues(self, joint_vals: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Calculate error values for given joint values"""
+
+    @overload
+    def calcValues(self, source_vals: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float], target_vals: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Calculate error values with the source frame at source_vals and the target frame at target_vals, for a constraint on two states
+        """
 
     def calcJacobianBlock(self, joint_vals: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> scipy.sparse.csr_matrix:
         """
@@ -338,7 +367,7 @@ class CartPosConstraint(ConstraintSet):
 
     @property
     def use_numeric_differentiation(self) -> bool:
-        """If true, use numeric differentiation (default: true)"""
+        """If true, use numeric differentiation (default: false)"""
 
     @use_numeric_differentiation.setter
     def use_numeric_differentiation(self, arg: bool, /) -> None: ...
@@ -875,7 +904,7 @@ class CartLineConstraint(ConstraintSet):
 
     @property
     def use_numeric_differentiation(self) -> bool:
-        """If true, use numeric differentiation (default: true)"""
+        """If true, use numeric differentiation (default: false)"""
 
     @use_numeric_differentiation.setter
     def use_numeric_differentiation(self, arg: bool, /) -> None: ...

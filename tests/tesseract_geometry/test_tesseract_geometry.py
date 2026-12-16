@@ -947,3 +947,22 @@ def test_point_cloud_add_point_makes_a_nested_point():
     pc = tesseract_geometry.PointCloud()
     pc.addPoint(1.0, 2.0, 3.0)
     assert type(pc.points[0]) is tesseract_geometry.PointCloud.Point
+
+
+def test_distance_lower_bound_tells_far_from_unknown():
+    dense = tesseract_geometry.SignedDistanceField(
+        SDF_MIN, SDF_MAX, SDF_DIMS, _sphere_grid().ravel(order="F")
+    )
+    sparse = tesseract_geometry.SignedDistanceField(_sphere_nvdb(17), 0.0)
+    inside, outside = np.array([0.75, 0.0, 0.0]), np.array([5.0, 5.0, 5.0])
+    for field in (dense, sparse):
+        bound, answered = field.getDistanceLowerBound(inside)
+        assert answered is True
+        assert bound == field.getDistance(inside)
+        assert field.getDistanceLowerBound(outside) == (-np.inf, False)
+
+
+def test_may_answer_in_a_box():
+    sparse = tesseract_geometry.SignedDistanceField(_sphere_nvdb(17), 0.0)
+    assert sparse.mayAnswerIn(np.full(3, -0.5), np.full(3, 0.5)) is True
+    assert sparse.mayAnswerIn(box_min=np.full(3, 5.0), box_max=np.full(3, 6.0)) is False

@@ -50,6 +50,27 @@
     },
     "tesseract/collision/utils.h": {
       "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
+    },
+    "ImplicitSDFCollisionConfig.stop_at_first_contact": {
+      "wont_fix": "Read by `collideTrianglesSDF` only, which is not bound; `collideImplicitSDF` ignores it."
+    },
+    "LazySDFTriangleTree": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
+    },
+    "SDFTriangleTree": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
+    },
+    "SDFTriangleTreeCache": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
+    },
+    "collideTrianglesSDF": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
+    },
+    "makeSDFTriangleTree": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
+    },
+    "triangulateFaces": {
+      "wont_fix": "Triangle search the contact managers run for a mesh against a `SignedDistanceField`; Python reads its contacts from a contact manager."
     }
   },
   "command_language": {
@@ -487,6 +508,21 @@
     },
     "readSparseSignedDistanceFieldNVDB": {
       "wont_fix": "`bytes` is the Python form of the `std::vector<std::uint8_t>` overload."
+    },
+    "SignedDistanceField.mayAnswerIn": {
+      "wont_fix": "`Eigen::AlignedBox3d` has no Python class: the binding takes `box_min` and `box_max`."
+    },
+    "extractMeshMaterialAndTextures": {
+      "wont_fix": "Takes an assimp `aiScene`; assimp is never exposed to Python."
+    },
+    "loadTextureImage": {
+      "wont_fix": "Takes an assimp `aiScene`; assimp is never exposed to Python."
+    },
+    "toMeshTextureFilter": {
+      "wont_fix": "Converts an OpenGL enum while a mesh file is loaded; Python reads the result from `MeshTexture`."
+    },
+    "toMeshTextureWrapMode": {
+      "wont_fix": "Converts an assimp enum while a mesh file is loaded; Python reads the result from `MeshTexture`."
     }
   },
   "kinematics": {
@@ -656,6 +692,9 @@
     },
     "splitRangeBounds": {
       "wont_fix": "Internal to the `bounds` constructors of `JointVelConstraint`, `JointAccelConstraint` and `JointJerkConstraint` (#290): with `RangeBoundHandling.kSplitToTwoInequalities` they split each range bound into two rows (`splitRangeBounds`) and pick the Jacobian rows to match (`selectRows`); Python constructs those constraints."
+    },
+    "removeInvalidContactResults": {
+      "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
     }
   },
   "trajopt_sqp": {
