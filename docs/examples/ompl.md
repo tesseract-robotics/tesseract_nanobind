@@ -135,7 +135,7 @@ No seed is involved, so the outcome does not depend on the standard library's ra
 ```mermaid
 flowchart TD
     A[planning_time starts] --> B[RRTConnect solves: returns at a path, or at the deadline]
-    B --> P[price the shortest exact path found so far]
+    B --> P[price the cheapest exact path found so far]
     P --> C{"objective.isSatisfied(cost)? cost < threshold"}
     C -->|yes| R1[OBJECTIVE_SATISFIED]
     C -->|no| V{"cost_convergence set and converged?"}
@@ -206,11 +206,13 @@ coloured by reason. Seed 1, one planner. Source: `scripts/ompl_docs_figures.py`.
     search instead: run with `max_solutions = 7` it ends `MAX_SOLUTIONS`, with 8 it ends
     `OBJECTIVE_SATISFIED`. The times are one run's, at a 1-minute load of 17 to 58.
 
-### Clearance decides when to stop, not which path
+### Clearance picks among the paths found, it does not steer the search
 
-RRTConnect adds solutions without an objective, so OMPL ranks them by length. The loop prices only
-the shortest path found so far and returns it. The clearance term changes when the loop stops. It
-does not steer which path comes back.
+RRTConnect searches without the objective. Since 2.0.2 OMPL prices every path a planner files in the
+problem definition and ranks the paths by that cost (1.7.0 ranked RRTConnect's by length). So the
+loop judges and returns the cheapest path found so far: on seed 1 with one planner, the cost it judged
+after each of 20 solves was the lowest filed up to then. The clearance term decides when the loop
+stops and which of the paths found comes back, not where RRTConnect looks for them.
 
 ![Raw cube distance along each case's OMPL path, and each path's price](../assets/ompl/ompl-clearance.png)
 
@@ -221,12 +223,20 @@ to the 10 mm collision margin, the closest a valid state may come. Right: each p
 returned (3.4487 rad). The objective bought an early stop, not a better path. Seed 1, one
 planner. Source: `scripts/ompl_docs_figures.py`.*
 
-!!! warning "With RRTConnect the clearance term decides when to stop, not which path comes back"
-    A longer path with more clearance that would meet the threshold is never priced. The term is
-    a sum of per-motion minima, not a max-min. Its weight is scaled by the planner range: the
-    threshold holds for RRTConnect at range 0.01 rad only.
+!!! warning "The clearance term is not a max-min"
+    It is a sum of per-motion minima. Its weight is scaled by the planner range: the threshold
+    holds for RRTConnect at range 0.01 rad only.
 
 ### The threshold is one sample, the miss rate is measured
+
+!!! note "Measured with OMPL 1.7.0"
+    `COST_THRESHOLD`, its miss rates, the per-seed table and the figures on this page were measured
+    with OMPL 1.7.0. The wheels now build OMPL 2.0.3, whose RRTConnect extends its connect step
+    from the state it just added instead of the nearest one, so a seed could return another path.
+    It did not on the `threshold` case's first path: seeds 1 to 10 with one planner give the same
+    length, state count and price, to the last digit, under both versions
+    (`scripts/ompl_first_path_probe.py --mode first`). Nothing else has been measured again, and
+    the costs the loop held at its cap were those of the shortest path, not of the cheapest.
 
 This section and the per-seed table measure the fixed opt-in, `run(cost_threshold=COST_THRESHOLD)`,
 on libc++ (macOS arm64). The shipped first-path threshold has no miss rate: its first path meets it

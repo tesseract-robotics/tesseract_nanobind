@@ -36,7 +36,6 @@ DECLARATIONS = REPO / "scripts" / "native_stack.toml"
 WORKFLOWS = REPO / ".github" / "workflows"
 TRIPLET_OVERLAYS = WORKFLOWS / "vcpkg_triplets"
 PORT_OVERLAYS = WORKFLOWS / "vcpkg_overlays"
-PORT_OVERLAYS_WINDOWS = WORKFLOWS / "vcpkg_overlays_windows"
 # Ports every platform overrides, searched before the platform's own overlays.
 PORT_OVERLAYS_COMMON = WORKFLOWS / "vcpkg_overlays_common"
 IDENTITY_FILE = ".native-stack-identity.json"
@@ -317,12 +316,9 @@ def sources_identity() -> dict[str, str]:
 
 
 def vcpkg_identity(stack: Stack) -> dict[str, str]:
-    overlays = [
-        PORT_OVERLAYS_COMMON,
-        PORT_OVERLAYS_WINDOWS if stack.host.name == "windows" else PORT_OVERLAYS,
-    ]
+    overlays = [PORT_OVERLAYS_COMMON]
     if stack.host.name != "windows":
-        overlays.append(TRIPLET_OVERLAYS)
+        overlays += [PORT_OVERLAYS, TRIPLET_OVERLAYS]
     return {
         **sources_identity(),
         "triplet": stack.triplet,
@@ -395,12 +391,15 @@ def build_vcpkg(stack: Stack) -> None:
     if not stack.planning_port_overlays().is_dir():
         raise MissingInputError(f"{stack.planning_port_overlays()}: run the sources stage first")
     ensure_vcpkg(stack, config["revision"], config["repository"])
+    # vcpkg install skips a port that is already installed, at any version: a tree from other
+    # inputs would keep its old libraries. Unchanged ports come back from the binary cache.
+    installed = stack.vcpkg_prefix.parent
+    if installed.exists():
+        shutil.rmtree(installed)
     stack.binary_cache.mkdir(parents=True, exist_ok=True)
     args = [str(stack.vcpkg_exe()), "install", "--triplet", stack.triplet, "--clean-after-build"]
     args.append(f"--overlay-ports={PORT_OVERLAYS_COMMON}")
-    if stack.host.name == "windows":
-        args.append(f"--overlay-ports={PORT_OVERLAYS_WINDOWS}")
-    else:
+    if stack.host.name != "windows":
         args += [f"--overlay-triplets={TRIPLET_OVERLAYS}", f"--overlay-ports={PORT_OVERLAYS}"]
     args.append(f"--overlay-ports={stack.planning_port_overlays()}")
     args += config["packages"]

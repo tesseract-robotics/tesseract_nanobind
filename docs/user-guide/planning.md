@@ -47,7 +47,7 @@ On one freespace problem, measured:
 <figure markdown>
 ![Strip plots of 20 seeds per planner (OMPL, OMPL + TrajOpt, TrajOpt, TrajOptIfopt) with median bars, for joint path length, TCP path length, minimum clearance, planner-task time (log scale) and whole-pipeline time. OMPL is spread wide and long; the TrajOpt variants are tight; pipeline times all sit near 500–600 ms.](../assets/figures/planner_comparison.svg#only-light)
 ![Strip plots of 20 seeds per planner (OMPL, OMPL + TrajOpt, TrajOpt, TrajOptIfopt) with median bars, for joint path length, TCP path length, minimum clearance, planner-task time (log scale) and whole-pipeline time. OMPL is spread wide and long; the TrajOpt variants are tight; pipeline times all sit near 500–600 ms.](../assets/figures/planner_comparison-dark.svg#only-dark)
-<figcaption markdown="span">On upstream's freespace example (IIWA 14, joint_a1 −0.4 → 0.4 rad past a 0.15 m sphere), TrajOpt and OMPL + TrajOpt find the same short path (median 0.86 rad, 0.46 m of TCP travel, 5 mm clearance: TrajOpt's safety margin); raw OMPL (first RRTConnect solution, no smoothing) travels 5.8 rad and keeps 25 mm; TrajOptIfopt converges to a longer path (1.75 rad). Planner-node times differ by 10×, from 5 ms (TrajOptIfopt) to 65 ms (OMPL + TrajOpt), but each whole pipeline takes about 0.5 s, dominated by its other tasks. N = 20 seeds, one process each, first plan after `TaskComposer.warmup`, OMPL with one planner thread; Apple M1 Max (10 logical CPUs), macOS 15.3.2, 1-min load 20 during the run (other work on the host: absolute times are pessimistic). Descartes is not compared: it follows Cartesian paths and has no joint-to-joint query. Data: `docs/assets/figures/data/planner_comparison.json` (hardware, OS, library build, git commit, seeds, raw rows). Re-measure: `pixi run docs-figures-measure planner_comparison`, then `pixi run docs-figures planner_comparison`.</figcaption>
+<figcaption markdown="span">On upstream's freespace example (IIWA 14, joint_a1 −0.4 → 0.4 rad past a 0.15 m sphere), TrajOpt and OMPL + TrajOpt find the same short path (median 0.86 rad, 0.46 m of TCP travel, 5 mm clearance: TrajOpt's safety margin); raw OMPL (first RRTConnect solution, no smoothing) travels 5.8 rad and keeps 25 mm; TrajOptIfopt converges to a longer path (1.75 rad). Planner-node times differ by 10×, from 5 ms (TrajOptIfopt) to 65 ms (OMPL + TrajOpt), but each whole pipeline takes about 0.5 s, dominated by its other tasks. N = 20 seeds, one process each, first plan after `TaskComposer.warmup`, OMPL 1.7.0 with one planner thread; Apple M1 Max (10 logical CPUs), macOS 15.3.2, 1-min load 20 during the run (other work on the host: absolute times are pessimistic). Descartes is not compared: it follows Cartesian paths and has no joint-to-joint query. Data: `docs/assets/figures/data/planner_comparison.json` (hardware, OS, library build, git commit, seeds, raw rows). Re-measure: `pixi run docs-figures-measure planner_comparison`, then `pixi run docs-figures planner_comparison`.</figcaption>
 </figure>
 
 ## Plan with the high-level calls
@@ -327,10 +327,12 @@ threshold from the first cost the planner judges ([OMPL examples](../examples/om
 | `OMPLIsSatisfiedReturnTypeError` (a `TypeError`), from `solve` | an `isSatisfied` override returned something other than a `bool` |
 
 !!! note "Who calls `isSatisfied`, and with what"
-    RRTConnect never calls it inside its solve: the optimize loop calls it once per solve with
-    its price of the best exact path. BIT\*, AIT\* and EIT\* also call it inside their solve,
-    first with `+inf`, before they hold a path; each call from Python is one GIL round-trip
-    (`test_plans_six_cube_sweep` records their verdicts).
+    OMPL calls it on the planner's thread with the cost of each path a planner files as a
+    solution (since OMPL 2.0.2; 1.7.0 did not), then the optimize loop calls it once per solve with
+    its price of the best exact path. So one solve of N RRTConnect planners makes up to N + 1
+    calls, and the first cost judged need not be the best. BIT\*, AIT\* and EIT\* also call it
+    while they search, first with `+inf`, before they hold a path; each call from Python is one GIL
+    round-trip (`test_plans_six_cube_sweep` records their verdicts).
 
 The planner reports, per planned segment, which criterion the returned solution meets and,
 separately, whether its solve reached `planning_time`. The message holds one entry per segment,
@@ -361,7 +363,7 @@ Measured on `freespace_clearance_objective_example.py` (the KUKA IIWA sweeps joi
 from -1.2 to 1.2 rad through six rotated cubes; `FreespaceIfoptOMPLOutputPipeline`, the report's copy of
 `FreespaceIfoptPipeline` that also keeps OMPL's program; two RRTConnect
 planners, no solution-count exit, `planning_time = 10`, the profile helpers' default;
-osx-arm64, one run of 10 seeds, all three cases at the helpers' 10 mm OMPL collision margin,
+osx-arm64, OMPL 1.7.0, one run of 10 seeds, all three cases at the helpers' 10 mm OMPL collision margin,
 [per-seed table](../examples/ompl.md#per-seed); timings are load-sensitive, load rose from 100
 to 293 during the run): the default objective reported `TIME_LIMIT` on all 10 seeds after
 10.61 to 13.12 s of OMPL, 12.57 to 18.53 s end to end. The `threshold` case, path length plus a
@@ -384,9 +386,9 @@ that an infinite threshold returns in under 2 s at `planning_time = 10.0`.
     path length alone. At solve, a negative or non-finite value raises
     `ClearanceDistanceOutOfRangeError`, and a value above 0 with a `collision_check_config.type`
     other than `DISCRETE` or `LVS_DISCRETE` raises `ClearanceCollisionTypeError`. Inside a `MultiOptimizationObjective` the term is not a
-    max-min: each motion contributes its minimum and the sum runs over the path. With RRTConnect
-    the loop prices only the shortest path found so far, so the term decides when the loop
-    stops, not which path comes back.
+    max-min: each motion contributes its minimum and the sum runs over the path. RRTConnect
+    searches without the objective; the term decides when the loop stops and which of the paths
+    found comes back, the cheapest (OMPL 1.7.0 returned the shortest).
 
 #### A per-state cost in Python
 

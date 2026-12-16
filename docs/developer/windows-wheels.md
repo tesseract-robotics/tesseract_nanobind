@@ -119,18 +119,21 @@ real cause.
 
 ## Shared OMPL state
 
-vcpkg's standard OMPL 1.7 port builds a static library with MSVC. Linking that
+vcpkg's standard OMPL port builds a static library with MSVC. Linking that
 library into both the binding and the native planner duplicates OMPL's global
 RNG seed generator. `RNG_setSeed` then seeds the binding's copy while the native
 planner continues using a separate seed. A repeatable seed is not effective
 across that DLL boundary.
 
-The Windows-only overlay keeps OMPL's planner library static and moves its RNG
+On MSVC the overlay port (`vcpkg_overlays_common/ompl`, OMPL 2.0.3 on every
+platform) keeps OMPL's planner library static and moves its RNG
 implementation into `ompl_runtime.dll`, together with its logging, hyperspheroid
 and geometric-equation dependencies. Keeping these together avoids a circular
 link dependency. Automatically exporting all of OMPL exceeds
 MSVC's 65,535-symbol limit; automatic exports cover only this small runtime.
-Linux/macOS retain their existing port. The wheel workflow compiles
+The port therefore passes `OMPL_BUILD_SHARED=OFF` although the Windows triplet
+links dynamically. Linux and macOS build one shared `libompl`; there the patch
+does nothing. The wheel workflow compiles
 two small DLL consumers and checks that setting the seed through one is visible
 through the other; the ordinary planning tests still run on the repaired wheel.
 The source-download checksum in the overlay is the upstream vcpkg port's required
