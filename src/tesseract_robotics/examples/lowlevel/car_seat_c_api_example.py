@@ -415,7 +415,7 @@ def run():
     TrajOpt configuration (from C++):
     - Collision constraint: margin=0, buffer=0.005m, coeff=10
     - Collision cost: margin=0.005m, buffer=0.01m, coeff=50
-    - Solver: BPMPD, max_iter=200, min_approx_improve=1e-3
+    - Solver: OSQP, max_iter=200, min_approx_improve=1e-3
 
     Returns:
         dict: {pick_result, place_result, env, joint_names} for testing/visualization
