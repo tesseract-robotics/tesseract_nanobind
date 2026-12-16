@@ -1,8 +1,8 @@
 """The GIL releases added for #124 (scripts/nogil_entry_points.yaml).
 
 scripts/audit_gil.py checks statically that every listed binding releases the GIL; these tests
-check it at run time for the entry points #124 added and for `calcManipulabilityVolume_each`,
-and that each still returns the right result with the GIL released.
+check it at run time for the entry points #124 added, for `calcManipulabilityVolume_each` and
+for `QPSolver.solve` (#539), and that each still returns the right result with the GIL released.
 
 The oracle: with a switch interval far above the test's run time, the main thread can only run
 while the worker is still busy if the worker drops the GIL. The worker repeats the call until the
@@ -22,6 +22,7 @@ from tesseract_robotics import (
     environment,
     get_tesseract_support_path,
     kinematics,
+    trajopt_sqp,
 )
 from tesseract_robotics import urdf as urdf_api  # `urdf` is a local in the tests below
 from tesseract_robotics.common import Isometry3d, ResourceLocator
@@ -31,6 +32,7 @@ from .tesseract_time_parameterization.test_time_parameterization import (
     _abb_program,
     abb_env,  # noqa: F401  (fixture)
 )
+from .trajopt_sqp.trajectory_qp import loaded, trajectory_qp
 
 LONG_SWITCH_INTERVAL = 100.0
 # [s] A fast call opens only a short window for the main thread to wake into, and a loaded runner
@@ -266,3 +268,15 @@ def test_set_collision_objects_transform_stack_releases_gil(contact_manager):
     np.testing.assert_array_equal(
         manager.getCollisionObjectsTransform(names[-1]).matrix, stacks[0, -1]
     )
+
+
+# 360 variables: a solve of milliseconds, a window the main thread can wake into.
+QP_WAYPOINTS = 40
+
+
+@pytest.mark.parametrize("solver_type", [trajopt_sqp.PIQPSolver, trajopt_sqp.OSQPEigenSolver])
+def test_qp_solver_solve_releases_gil(solver_type):
+    solver = loaded(solver_type, trajectory_qp(QP_WAYPOINTS, seed=0))
+
+    assert_releases_gil(lambda: solver.solve())
+    assert solver.getSolverStatus() == trajopt_sqp.QPSolverStatus.INITIALIZED
