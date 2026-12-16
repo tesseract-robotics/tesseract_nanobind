@@ -385,7 +385,7 @@ class Robot:
         Returns:
             Dictionary mapping joint name to {lower, upper, velocity, acceleration}
         """
-        group = self.env.getKinematicGroup(group_name)
+        group = self.env.getJointGroup(group_name)
         limits = group.getLimits()
 
         result = {}
@@ -415,10 +415,13 @@ class Robot:
 
         Returns:
             Pose of the tip link in the scene graph's root frame (what
-            `KinematicGroup.calcFwdKin` reports, not relative to the group's base link; the
+            `JointGroup.calcFwdKin` reports, not relative to the group's base link; the
             two coincide when the base link is the root)
+
+        Raises:
+            ValueError: `joint_positions` does not have one value per joint of the group.
         """
-        group = self.env.getKinematicGroup(group_name)
+        group = self.env.getJointGroup(group_name)
         joint_positions = np.asarray(joint_positions, dtype=np.float64)
 
         poses = group.calcFwdKin(joint_positions)
@@ -469,6 +472,7 @@ class Robot:
 
         Raises:
             IKNoSolutionError: The pose is unreachable from the group.
+            ValueError: `seed` does not have one value per joint of the group.
         """
         group = self.env.getKinematicGroup(group_name)
 
