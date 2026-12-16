@@ -738,6 +738,7 @@ jobs:
       with:
         name: python-wheels-support-any
         path: test-wheels
+      id: wheels
     - name: fetch the TWC workcell the rail tests load
       run: git -C tesseract_nanobind submodule update --init --depth 1 ws/src/tesseract_ros_workcell
     - uses: ./tesseract_nanobind/.github/actions/test_python_ver
@@ -760,6 +761,13 @@ jobs:
         assert support[0].marker is None, support  # a plain install brings it, not an extra
         assert version(name + "-support") == version(name)
         EOF
+    # On this runner, not in a job of its own: hosted macOS runners are scarce. It runs after a
+    # failed suite too, so one failure does not hide the other.
+    - name: one OpenMP runtime in a conda environment
+      if: ${{ !cancelled() && runner.os == 'macOS' && steps.wheels.outcome == 'success' }}
+      uses: ./tesseract_nanobind/.github/actions/test_wheel_openmp
+      with:
+        wheel_dir: ${{ github.workspace }}/test-wheels
 
   test-wheel-openmp:
     needs: [build-macos, build-ubuntu]
