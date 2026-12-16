@@ -70,11 +70,8 @@ from tesseract_robotics.planning.profiles import (
     create_trajopt_default_profiles,
 )
 
-# OSQP iteration cap for the collision-aware plan, 8 x OSQP's default 8192. Each voxel near
-# the arm adds QP rows; at the default cap the first QP of a fine octree ends "maximum
-# iterations reached" and TrajOpt reports OPT_FAILED. Measured to convergence on sample.ply:
-# 6.7k at 0.04 m, 19k at 0.02 m, 42k at 0.01 m.
-COLLISION_AWARE_OSQP_MAX_ITER = 65536
+# QP iteration cap for the collision-aware plan. Each voxel near the arm adds QP rows
+COLLISION_AWARE_QP_MAX_ITER = 65536
 
 # Labels of the viewer's trajectory dropdown.
 COLLIDING_LABEL = "colliding (red)"
@@ -165,14 +162,14 @@ def _count_traj_contacts(robot, manager, joint_names, planning_result) -> int:
 
 
 def _trajopt_profiles_with_collision():
-    """Default TrajOpt profiles with an OSQP budget that fits a fine octree's QPs."""
+    """Default TrajOpt profiles with a QP iteration budget that fits a fine octree's QPs."""
     from tesseract_robotics.motion_planners_trajopt import (
-        TrajOptOSQPSolverProfile,
+        TrajOptPIQPSolverProfile,
     )
 
     profiles = create_trajopt_default_profiles()
-    solver = TrajOptOSQPSolverProfile()
-    solver.settings.max_iter = COLLISION_AWARE_OSQP_MAX_ITER
+    solver = TrajOptPIQPSolverProfile()
+    solver.settings.max_iter = COLLISION_AWARE_QP_MAX_ITER
     for name in STANDARD_PROFILE_NAMES:
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, name, solver)
     return profiles

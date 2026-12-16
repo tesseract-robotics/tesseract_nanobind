@@ -27,7 +27,7 @@ C++ Reference:
    - JointVelConstraint for smoothness (squared cost, weighted per joint)
    - CollisionConstraint for safety (constraint; no CollisionCache — now internal)
 
-2. Create TrustRegionSQPSolver with OSQPEigenSolver
+2. Create TrustRegionSQPSolver with PIQPSolver
 
 3. Loop, one tick per `TICK_S`:
    - Move the person one step along its walk (online_planning_scene)
@@ -276,7 +276,7 @@ def initial_solve(problem, verbose=False):
     Raises:
         SolverDidNotConvergeError: the solve did not end in `SQPStatus.CONVERGED`.
     """
-    qp_solver = tsqp.OSQPEigenSolver()
+    qp_solver = tsqp.PIQPSolver()
     solver = tsqp.TrustRegionSQPSolver(qp_solver)
     solver.verbose = verbose
     solver.params.initial_trust_box_size = TRUST_BOX_SIZE

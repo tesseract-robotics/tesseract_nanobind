@@ -45,6 +45,7 @@ from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
     TrajOptMotionPlanner,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.planning.errors import EnvironmentInitError, ResourceNotFoundError
 from tesseract_robotics.time_parameterization import (
@@ -173,6 +174,7 @@ def run():
     trajopt_profiles = ProfileDictionary()
     trajopt_profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "DEFAULT", trajopt_plan_profile)
     trajopt_profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "DEFAULT", trajopt_composite_profile)
+    trajopt_profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "DEFAULT", TrajOptPIQPSolverProfile())
 
     trajopt_planner = TrajOptMotionPlanner(TRAJOPT_DEFAULT_NAMESPACE)
 

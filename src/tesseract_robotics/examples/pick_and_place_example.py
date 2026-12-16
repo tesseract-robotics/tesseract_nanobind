@@ -92,7 +92,10 @@ from tesseract_robotics.planning import (
     create_fixed_joint,
     create_obstacle,
 )
-from tesseract_robotics.planning.profiles import create_freespace_pipeline_profiles
+from tesseract_robotics.planning.profiles import (
+    create_freespace_pipeline_profiles,
+    create_trajopt_solver_profile,
+)
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
 
 TRAJOPT_NS = "TrajOptMotionPlannerTask"
@@ -141,7 +144,8 @@ def create_profiles():
         - collision_cost: margin=0.005, coeff=50, LVS_DISCRETE, lvs=0.05, buffer=0.01
 
     Returns:
-        ProfileDictionary with TrajOpt composite profile for collision handling.
+        ProfileDictionary with the TrajOpt composite profile for collision handling and a PIQP
+        solver profile.
     """
     profiles = ProfileDictionary()
     composite = TrajOptDefaultCompositeProfile()
@@ -169,6 +173,7 @@ def create_profiles():
     composite.collision_cost_config.collision_margin_buffer = COST_BUFFER_M
 
     profiles.addProfile(TRAJOPT_NS, "DEFAULT", composite)
+    profiles.addProfile(TRAJOPT_NS, "DEFAULT", create_trajopt_solver_profile())
     return profiles
 
 

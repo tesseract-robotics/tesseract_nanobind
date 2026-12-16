@@ -395,7 +395,7 @@ def test_solve_drives_a_base_around_a_corner_without_slipping():
     no_slip = DiffDriveNoSlip(vars_)
     problem.addConstraintSet(no_slip)
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
     solver.solve(problem)
 
     assert solver.getStatus() == tsqp.SQPStatus.CONVERGED

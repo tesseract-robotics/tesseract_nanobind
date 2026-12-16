@@ -1014,7 +1014,7 @@ def test_pointcloud_octree_collision_example():
 @pytest.mark.basic
 @pytest.mark.parametrize("resolution", [0.02, 0.01], ids=["cli-default", "documented-fine"])
 def test_pointcloud_octree_fine_resolutions_plan(resolution):
-    """More voxels, more QP rows: OSQP needs ~19k / ~42k iterations here, past its default 8192."""
+    """More voxels, more QP rows: the plan still succeeds at the finer resolutions."""
     from pathlib import Path
 
     cloud = Path(__file__).resolve().parents[2] / "docs" / "assets" / "sample.ply"

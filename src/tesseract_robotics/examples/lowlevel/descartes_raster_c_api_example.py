@@ -67,7 +67,7 @@ from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
     TrajOptMotionPlanner,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 
 DESCARTES_DEFAULT_NAMESPACE = "DescartesMotionPlannerTask"
@@ -222,7 +222,7 @@ def run():
     descartes_move_profile = DescartesDefaultMoveProfileD()
     trajopt_move_profile = TrajOptDefaultMoveProfile()
     trajopt_composite_profile = TrajOptDefaultCompositeProfile()
-    trajopt_solver_profile = TrajOptOSQPSolverProfile()
+    trajopt_solver_profile = TrajOptPIQPSolverProfile()
 
     profiles = ProfileDictionary()
     profiles.addProfile(

@@ -317,6 +317,9 @@ class TestTrajOptPlanning:
         profiles = ProfileDictionary()
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "COLLISION_TEST", plan_profile)
         profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, "COLLISION_TEST", composite_profile)
+        profiles.addProfile(
+            TRAJOPT_DEFAULT_NAMESPACE, "COLLISION_TEST", trajopt.TrajOptPIQPSolverProfile()
+        )
 
         test_planner = TrajOptMotionPlanner(TRAJOPT_DEFAULT_NAMESPACE)
 
@@ -346,6 +349,9 @@ def _joint_request(env, manip_info, joint_names, profile_name):
 
 
 def _trajopt_profiles(profile_name, solver_profile=None):
+    """Default move and composite profiles; the solver is `solver_profile`, else PIQP."""
+    if solver_profile is None:
+        solver_profile = trajopt.TrajOptPIQPSolverProfile()
     profiles = ProfileDictionary()
     profiles.addProfile(
         TRAJOPT_DEFAULT_NAMESPACE, profile_name, trajopt.TrajOptDefaultMoveProfile()
@@ -353,8 +359,7 @@ def _trajopt_profiles(profile_name, solver_profile=None):
     profiles.addProfile(
         TRAJOPT_DEFAULT_NAMESPACE, profile_name, trajopt.TrajOptDefaultCompositeProfile()
     )
-    if solver_profile is not None:
-        profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, profile_name, solver_profile)
+    profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, profile_name, solver_profile)
     return profiles
 
 

@@ -104,7 +104,7 @@ def test_velocity_band_solves_in_qp_problem(cls, order):
         tsqp.CostPenaltyType.SQUARED,
     )
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
 
     solver.solve(problem)
 

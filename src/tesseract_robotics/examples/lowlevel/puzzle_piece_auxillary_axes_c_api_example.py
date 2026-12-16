@@ -56,12 +56,12 @@ from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
     TrajOptDefaultMoveProfile,
-    TrajOptOSQPSolverProfile,
+    TrajOptPIQPSolverProfile,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,
     TrajOptIfoptDefaultMoveProfile,
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
 
@@ -78,13 +78,12 @@ def create_profiles(ifopt: bool = False) -> ProfileDictionary:
     if ifopt:
         move_profile = TrajOptIfoptDefaultMoveProfile()
         composite_profile = TrajOptIfoptDefaultCompositeProfile()
-        solver_profile = TrajOptIfoptOSQPSolverProfile()
+        solver_profile = TrajOptIfoptPIQPSolverProfile()
         namespace = TRAJOPT_IFOPT_DEFAULT_NAMESPACE
     else:
         move_profile = TrajOptDefaultMoveProfile()
         composite_profile = TrajOptDefaultCompositeProfile()
-        solver_profile = TrajOptOSQPSolverProfile()
-        solver_profile.settings.adaptive_rho = 0
+        solver_profile = TrajOptPIQPSolverProfile()
         namespace = TRAJOPT_DEFAULT_NAMESPACE
 
     move_profile.joint_cost_config.enabled = False

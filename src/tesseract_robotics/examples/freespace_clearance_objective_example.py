@@ -68,7 +68,7 @@ from tesseract_robotics.motion_planners_ompl.termination import (
     parse_segment_terminations,
 )
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
-    TrajOptIfoptOSQPSolverProfile,
+    TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import (
     MotionProgram,
@@ -546,9 +546,9 @@ def _profiles(
     )
     add_ifopt_profiles(profiles)
     if sqp_callback is not None:
-        # The profile helpers' solver profile is a default TrajOptIfoptOSQPSolverProfile; this
+        # The profile helpers' solver profile is a default TrajOptIfoptPIQPSolverProfile; this
         # one differs from it only in the callback.
-        solver = TrajOptIfoptOSQPSolverProfile()
+        solver = TrajOptIfoptPIQPSolverProfile()
         solver.callbacks = [sqp_callback]
         profiles.addProfile(TRAJOPT_IFOPT_DEFAULT_NAMESPACE, PROFILE, solver)
     if ompl_profile is not None:

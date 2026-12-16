@@ -38,6 +38,7 @@ from tesseract_robotics.planning import (
 )
 from tesseract_robotics.planning.profiles.trajopt import (
     TRAJOPT_DEFAULT_NAMESPACE,
+    create_trajopt_solver_profile,
     create_trajopt_upright_profile_pair,
 )
 
@@ -95,6 +96,7 @@ def _profiles(evaluator: CollisionEvaluatorType | None) -> ProfileDictionary:
     profiles = ProfileDictionary()
     profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, PROFILE, composite)
     profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, PROFILE, move)
+    profiles.addProfile(TRAJOPT_DEFAULT_NAMESPACE, PROFILE, create_trajopt_solver_profile())
     return profiles
 
 

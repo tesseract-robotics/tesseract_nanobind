@@ -173,7 +173,7 @@ def sqp_scene(robot) -> dict:  # noqa: ANN001 - the SQP types are imported lazil
 
     collision_config = ti.TrajOptCollisionConfig(SQP_COLLISION_MARGIN_M, SQP_COLLISION_COEFF)
     evaluator = ti.SingleTimestepCollisionEvaluator(manip, robot.env, collision_config)
-    qp_solver = tsqp.OSQPEigenSolver()
+    qp_solver = tsqp.PIQPSolver()
     solver = tsqp.TrustRegionSQPSolver(qp_solver)
     solver.init(problem)
     return {

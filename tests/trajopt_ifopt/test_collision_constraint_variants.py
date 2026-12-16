@@ -57,7 +57,7 @@ def test_discrete_d_solves_collision_free(two_boxes: TwoBoxes):
     problem.addCostSet(stay, tsqp.CostPenaltyType.SQUARED)
     problem.setup()
 
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
     solver.solve(problem)
 
     assert solver.getStatus() == tsqp.SQPStatus.CONVERGED

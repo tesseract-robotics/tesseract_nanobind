@@ -115,7 +115,7 @@ def create_freespace_ifopt_pipeline_profiles(
 ) -> ProfileDictionary:
     """Create profiles for FreespaceIfoptPipeline (OMPL + TrajOptIfopt).
 
-    Same two-stage approach as FreespacePipeline but uses TrajOptIfopt (SQP/OSQP)
+    Same two-stage approach as FreespacePipeline but uses TrajOptIfopt (SQP/PIQP)
     instead of TrajOpt (SCO) for the optimization step.
 
     Args:

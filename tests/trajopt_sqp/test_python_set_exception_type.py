@@ -63,11 +63,11 @@ def _problem():
 
 
 def _solve(problem):
-    tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver()).solve(problem)
+    tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver()).solve(problem)
 
 
 def _init(problem):
-    tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver()).init(problem)
+    tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver()).init(problem)
 
 
 @pytest.mark.parametrize(

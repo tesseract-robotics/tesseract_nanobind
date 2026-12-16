@@ -72,7 +72,7 @@ def solve_tick(manip, joint_names, limits, q_prev, pose, target, axis_world):
         HoldAxis(var, manip, TCP, pose.rotation.T @ axis_world, AXIS_TOL, coeff=RULE_COEFF)
     )
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
     solver.solve(problem)
     return np.asarray(var.value())
 

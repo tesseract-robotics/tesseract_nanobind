@@ -51,7 +51,7 @@ pin = ti.JointPosConstraint(
 qp = tsqp.TrajOptQPProblem(nodes)
 qp.addCostSet(pin, tsqp.CostPenaltyType.SQUARED)
 qp.setup()
-solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
 """
 
 _TRIVIAL_CALLBACK = (

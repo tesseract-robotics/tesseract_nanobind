@@ -1,6 +1,6 @@
 """Profile helpers for the planning pipelines, split by planner.
 
-- `trajopt`: TrajOpt (SCO) and TrajOptIfopt (SQP/OSQP) profiles
+- `trajopt`: TrajOpt (SCO) and TrajOptIfopt (SQP) profiles, solving their QPs with PIQP
 - `ompl`: OMPL move profiles and planner configurators
 - `descartes`: Descartes move and solver profiles
 - `time_param`: TOTG and ISP constructors
@@ -81,7 +81,13 @@ from tesseract_robotics.planning.profiles.trajopt import (
     create_trajopt_ifopt_default_profiles as create_trajopt_ifopt_default_profiles,
 )
 from tesseract_robotics.planning.profiles.trajopt import (
+    create_trajopt_ifopt_solver_profile as create_trajopt_ifopt_solver_profile,
+)
+from tesseract_robotics.planning.profiles.trajopt import (
     create_trajopt_profile_pair as create_trajopt_profile_pair,
+)
+from tesseract_robotics.planning.profiles.trajopt import (
+    create_trajopt_solver_profile as create_trajopt_solver_profile,
 )
 from tesseract_robotics.planning.profiles.trajopt import (
     create_trajopt_upright_profile_pair as create_trajopt_upright_profile_pair,

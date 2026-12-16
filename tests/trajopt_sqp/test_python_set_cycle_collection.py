@@ -26,7 +26,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptOSQPSolverProfile
+from tesseract_robotics.motion_planners_trajopt_ifopt import TrajOptIfoptPIQPSolverProfile
 from tesseract_robotics.trajopt_ifopt import (
     Bounds,
     ConstraintSet,
@@ -35,7 +35,7 @@ from tesseract_robotics.trajopt_ifopt import (
 )
 from tesseract_robotics.trajopt_sqp import (
     CostPenaltyType,
-    OSQPEigenSolver,
+    PIQPSolver,
     SQPCallback,
     TrajOptQPProblem,
     TrustRegionSQPSolver,
@@ -51,7 +51,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from tesseract_robotics.trajopt_ifopt import Bounds, ConstraintSet, createNodesVariables
 from tesseract_robotics.trajopt_sqp import (
-    CostPenaltyType, OSQPEigenSolver, SQPCallback, TrajOptQPProblem, TrustRegionSQPSolver,
+    CostPenaltyType, PIQPSolver, SQPCallback, TrajOptQPProblem, TrustRegionSQPSolver,
 )
 
 class Residual(ConstraintSet):
@@ -93,7 +93,7 @@ problem.setup()
 problem = TrajOptQPProblem(variables)
 problem.addCostSet(Residual(), CostPenaltyType.SQUARED)
 problem.setup()
-solver = TrustRegionSQPSolver(OSQPEigenSolver())
+solver = TrustRegionSQPSolver(PIQPSolver())
 solver.registerCallback(Continue())
 solver.init(problem)
 solver.stepSQPSolver()
@@ -172,7 +172,7 @@ def test_cycle_through_a_solver_is_collected() -> None:
     residual = _Residual()
     problem.addCostSet(residual, CostPenaltyType.SQUARED)
     problem.setup()
-    solver = TrustRegionSQPSolver(OSQPEigenSolver())
+    solver = TrustRegionSQPSolver(PIQPSolver())
     callback = _Continue()
     solver.registerCallback(callback)
     solver.init(problem)
@@ -194,7 +194,7 @@ def test_a_callback_a_profile_still_lists_is_not_cleared() -> None:
     GC would judge the callback unreachable with the solver and clear its `__dict__` while the
     profile still hands it to every solver it creates.
     """
-    profile = TrajOptIfoptOSQPSolverProfile()
+    profile = TrajOptIfoptPIQPSolverProfile()
     callback = _Continue()
     profile.callbacks = [callback]
     solver = profile.create()
@@ -227,7 +227,7 @@ def test_a_solve_that_raises_leaves_its_cycle_collectable() -> None:
     residual = _Residual()
     problem.addCostSet(residual, CostPenaltyType.SQUARED)
     problem.setup()
-    solver = TrustRegionSQPSolver(OSQPEigenSolver())
+    solver = TrustRegionSQPSolver(PIQPSolver())
     solver.registerCallback(_Raising())
     with pytest.raises(_Boom):
         solver.solve(problem)
@@ -254,7 +254,7 @@ def test_gc_collect_inside_a_callback_during_solve() -> None:
     problem = TrajOptQPProblem(_variables())
     problem.addCostSet(_Residual(), CostPenaltyType.SQUARED)
     problem.setup()
-    solver = TrustRegionSQPSolver(OSQPEigenSolver())
+    solver = TrustRegionSQPSolver(PIQPSolver())
     collecting = _Collecting()
     solver.registerCallback(collecting)
     solver.solve(problem)

@@ -115,7 +115,7 @@ def test_sqp_aligns_the_tool_axis(axes: AxisFixture):
     problem = tsqp.TrajOptQPProblem(axes.nodes)
     problem.addConstraintSet(align)
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
 
     solver.solve(problem)
 
@@ -208,7 +208,7 @@ def test_sqp_brings_the_tool_axis_into_the_cone(axes: AxisFixture):
     problem = tsqp.TrajOptQPProblem(axes.nodes)
     problem.addConstraintSet(cone)
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.OSQPEigenSolver())
+    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
 
     solver.solve(problem)
 
