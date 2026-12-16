@@ -87,7 +87,7 @@ REACHABLE_COST_THRESHOLD = 1000.0
 TEST_SEED = 1
 # Solutions; OMPLCostConvergence's default window, spelled out for the Python monitor's use.
 CONVERGENCE_WINDOW = 10
-# Dimensionless; OMPLCostConvergence's default, OMPL 1.7 CostConvergenceTerminationCondition.h:59.
+# Dimensionless; OMPLCostConvergence's default, OMPL 2.0.3 CostConvergenceTerminationCondition.h:59.
 DEFAULT_CONVERGENCE_EPSILON = 0.1
 # A config's values in the round trip: any window (solutions) and epsilon (dimensionless) that
 # differ from the defaults and from each other.

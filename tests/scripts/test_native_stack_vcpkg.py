@@ -14,6 +14,7 @@ native_stack = importlib.util.module_from_spec(_spec)
 sys.modules["native_stack"] = native_stack
 _spec.loader.exec_module(native_stack)
 
+OMPL_PORT = native_stack.PORT_OVERLAYS_COMMON / "ompl"
 TRIPLETS = ["arm64-osx-dynamic-release", "x64-linux-dynamic-release", "x64-windows-release"]
 
 
@@ -72,3 +73,64 @@ def test_kubazip_overlay_pins_its_source_by_commit():
     assert re.fullmatch(r"[0-9a-f]{128}", sha512), sha512
     manifest = json.loads((port / "vcpkg.json").read_text())
     assert manifest["name"] == "kubazip"
+
+
+def test_vcpkg_stage_installs_into_a_fresh_tree(tmp_path, monkeypatch):
+    """A tree installed from other inputs is dropped before `vcpkg install`.
+
+    vcpkg install leaves an installed port as it is, whatever version the overlays now declare:
+    on a tree with OMPL 1.7.0 it reports "already installed", and the stage would then record the
+    identity of the new inputs over the old library.
+    """
+    stack = _stack(tmp_path, TRIPLETS[0], monkeypatch)
+    stale = stack.vcpkg_prefix / "lib" / "libompl.1.7.0.dylib"
+    stale.parent.mkdir(parents=True)
+    stale.touch()
+    present_at_install = []
+    monkeypatch.setattr(native_stack, "ensure_vcpkg", lambda stack, revision, repository: None)
+    monkeypatch.setattr(
+        native_stack,
+        "run",
+        lambda args, env=None, cwd=None: present_at_install.append(stale.exists()),
+    )
+    native_stack.build_vcpkg(stack)
+    assert present_at_install == [False]
+
+
+def test_one_ompl_2_port_serves_every_platform():
+    """The common overlay is the only ompl port, so no platform can stay behind on another one."""
+    ports = sorted(native_stack.WORKFLOWS.glob("vcpkg_overlays*/ompl"))
+    assert ports == [OMPL_PORT]
+    assert json.loads((OMPL_PORT / "vcpkg.json").read_text())["version"] == "2.0.3"
+    portfile = (OMPL_PORT / "portfile.cmake").read_text()
+    assert re.search(r'^\s*REF\s+"\$\{VERSION\}"\s*$', portfile, re.MULTILINE)
+
+
+def test_ompl_port_builds_neither_vamp_nor_the_python_module():
+    """Both are ON by default in OMPL 2 and need submodules a release archive does not carry."""
+    portfile = (OMPL_PORT / "portfile.cmake").read_text()
+    assert "-DOMPL_BUILD_VAMP=OFF" in portfile
+    assert "-DOMPL_BUILD_PYTHON_BINDINGS=OFF" in portfile
+
+
+def test_ompl_port_shares_the_rng_state_on_msvc():
+    """MSVC gets a static planner library and the shared ompl_runtime DLL.
+
+    x64-windows-release links dynamically, so OMPL 2's OMPL_BUILD_SHARED has to be forced off:
+    a shared ompl.dll exports no symbols. The runtime patch adds its DLL in the static branch.
+    """
+    portfile = (OMPL_PORT / "portfile.cmake").read_text()
+    (msvc,) = re.findall(
+        r"if\(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW\)\n(.*?)\nendif\(\)",
+        portfile,
+        re.DOTALL,
+    )
+    assert "vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)" in msvc
+    assert "set(OMPL_BUILD_SHARED OFF)" in msvc
+    # The computed value must not be assigned again after the MSVC override.
+    assert portfile.index("string(COMPARE EQUAL") < portfile.index("set(OMPL_BUILD_SHARED OFF)")
+    for patch in ("0001-disable-pkgconfig.patch", "0002-msvc-shared.patch"):
+        assert re.search(rf"^\s*{re.escape(patch)}\s*$", portfile, re.MULTILINE), patch
+    runtime = (OMPL_PORT / "0002-msvc-shared.patch").read_text()
+    for source in ("RandomNumbers", "ProlateHyperspheroid", "GeometricEquations", "Console"):
+        assert f"/util/src/{source}.cpp" in runtime, source

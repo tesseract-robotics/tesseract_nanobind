@@ -44,6 +44,11 @@ SHA-256 of the rosinstall, `scripts/native_stack.toml`, the overlays and triplet
 the compiler and cmake versions, and for `colcon` the identity of the `vcpkg` stage. A stage whose
 recorded identity equals the current one is skipped; any input change rebuilds it.
 
+The `vcpkg` stage drops `vcpkg/installed` before it installs. `vcpkg install` leaves a port that is
+already installed as it is, whatever version the overlays now declare: on a tree with OMPL 1.7.0 and
+an overlay at 2.0.3 it answers "already installed". Ports whose inputs did not change come back from
+the binary cache (`vcpkg_cache`).
+
 ## macOS deployment target
 
 `OSX_DEPLOYMENT_TARGET` in `scripts/native_stack.py` is the macOS the stack and the bindings are
@@ -103,7 +108,22 @@ job's `timeout-minutes`.
 - A different upstream commit: edit `dependencies.rosinstall`.
 - A vcpkg package or revision: edit `scripts/native_stack.toml`.
 - A vcpkg port every platform overrides: `.github/workflows/vcpkg_overlays_common/<port>`, searched
-  before the platform's own overlays (`vcpkg_overlays`, `vcpkg_overlays_windows`).
+  before the Linux and macOS overlays (`vcpkg_overlays`), so a port there shadows one of the same
+  name. A patch for one platform goes in the common port; its CMake condition limits it.
+- Compiler flags and per-platform colcon arguments: `colcon_command` in `scripts/native_stack.py`.
+
+### OMPL 2 comes from an overlay
+
+Every platform builds OMPL 2.0.3 from `vcpkg_overlays_common/ompl`. The declared vcpkg release,
+2026.10.16, is the newest one and ships OMPL 1.7.0; the 2.0.3 port is on vcpkg's `master` only.
+Moving the revision to a `master` commit would move every third-party library with it, so the
+overlay carries that port's files instead, with one addition: `0002-msvc-shared.patch`, which gives
+MSVC a shared `ompl_runtime` DLL ([Windows wheels](windows-wheels.md#shared-ompl-state)).
+
+OMPL 2 adds no dependency. Its two new build options are ON by default and the port turns both off:
+`OMPL_BUILD_VAMP` (the VAMP submodule, whose SIMD flags would reach everything that links OMPL) and
+`OMPL_BUILD_PYTHON_BINDINGS` (OMPL's own nanobind module). Once the declared vcpkg release ships
+OMPL 2.0.3 or newer, the overlay is needed for MSVC only.
 
 ### kubazip is fetched by commit
 
@@ -116,4 +136,3 @@ SHA-512 changed, and the port's download fails with "unexpected hash"
 kubazip from the vcpkg binary cache never downloads it; any change to the vcpkg ABI (overlays,
 script, a new runner image's tools) rebuilds it from source and hit the failure. A commit's archive
 cannot be moved by a tag. Drop the overlay when the declared vcpkg release ships a fixed port.
-- Compiler flags and per-platform colcon arguments: `colcon_command` in `scripts/native_stack.py`.

@@ -1,7 +1,7 @@
 """Python price of an OMPL path under the clearance example's objective (#362).
 
 `path_cost` recomputes what `MultiOptimizationObjective(PathLength x 1, MaximizeMinClearance x w)`
-gives a path, in OMPL 1.7.0's own order of operations:
+gives a path, in OMPL 2.0.3's own order of operations (1.7.0's too):
 
     C = sum over motions i of [ d(x_{i-1}, x_i) + w * m_i ]
     m_i = min over j in 1..nd_i of clearance(interp(x_{i-1}, x_i, j / nd_i)), nd_i = ceil(d / LVS)
