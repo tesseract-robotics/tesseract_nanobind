@@ -10,6 +10,9 @@
 #include "osqp_settings_bindings.h"
 #include "python_gc.h"
 
+#include <array>
+#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 // OsqpEigen - must be included BEFORE trajopt_sqp headers to complete forward declaration
@@ -84,11 +87,97 @@ struct QPSizeError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
+// A QP solver touched while another thread is inside it
+struct QPSolverBusyError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+using PIQPSparseSolver = piqp::SparseSolver<double>;
+using PIQPSparseMatrix = piqp::SparseMat<double, int>;
+
+// The QP solvers a thread is inside of. solve(), jvp() and vjp() release the GIL, so the GIL no
+// longer keeps a second thread out of the solver they run on; this does. Each entry is the address
+// of what the call works on -> the thread in it and how deep it is nested (an SQPCallback may use
+// the QP solver of its own solve). Read and written with the GIL held, so it needs no lock; never
+// freed, as a solve may still be running at shutdown.
+struct Occupancy {
+    std::thread::id thread;
+    int depth;
+};
+std::unordered_map<const void*, Occupancy>& qp_solvers_in_use() {
+    static auto* in_use = new std::unordered_map<const void*, Occupancy>;
+    return *in_use;
+}
+
+void require_not_in_use(const void* key, const char* what) {
+    const auto& in_use = qp_solvers_in_use();
+    const auto it = in_use.find(key);
+    if (it != in_use.end() && it->second.thread != std::this_thread::get_id())
+        throw QPSolverBusyError(std::string(what) +
+                                ": another thread is inside this QP solver; use one solver per thread");
+}
+
+// What a call on a solver works on. A PIQPSolver is known by the piqp::SparseSolver inside it,
+// which solver() hands to Python: a call on either finds the same entry. Its settings are public
+// and solve() reads them in place, so a PIQPSettings reference taken earlier has an entry too.
+using SolverKeys = std::array<const void*, 2>;
+SolverKeys solver_keys(const tsqp::QPSolver& solver) {
+    if (const auto* piqp = dynamic_cast<const tsqp::PIQPSolver*>(&solver))
+        return { &piqp->solver(), &piqp->settings };
+    return { &solver, nullptr };
+}
+SolverKeys solver_keys(const PIQPSparseSolver& solver) { return { &solver, nullptr }; }
+
+// The solver, if no other thread is inside it. Every binding reaches a solver through this or
+// QPSolverUse; it stays valid for a binding that keeps the GIL, since entering takes the GIL.
+template <typename Solver>
+Solver& idle(Solver& solver) {
+    require_not_in_use(solver_keys(solver)[0], "QPSolver");
+    return solver;
+}
+
+// This thread is inside the solver for the lifetime of the object. Construct it before releasing
+// the GIL: it then leaves after the GIL is back, also when the call raises.
+class QPSolverUse {
+public:
+    template <typename Solver>
+    explicit QPSolverUse(const Solver& solver) : keys_(solver_keys(solver)) {
+        for (const void* key : keys_)
+            if (key != nullptr)
+                require_not_in_use(key, "QPSolver");
+        for (const void* key : keys_)
+            if (key != nullptr)
+                ++qp_solvers_in_use().try_emplace(key, Occupancy{ std::this_thread::get_id(), 0 }).first->second.depth;
+    }
+    ~QPSolverUse() {
+        auto& in_use = qp_solvers_in_use();
+        for (const void* key : keys_) {
+            if (key == nullptr)
+                continue;
+            const auto it = in_use.find(key);
+            if (--it->second.depth == 0)
+                in_use.erase(it);
+        }
+    }
+    QPSolverUse(const QPSolverUse&) = delete;
+    QPSolverUse& operator=(const QPSolverUse&) = delete;
+
+private:
+    SolverKeys keys_;
+};
+
+bool solve_without_gil(tsqp::QPSolver& self) {
+    const QPSolverUse use(self);
+    nb::gil_scoped_release release;
+    return self.solve();
+}
+
 // (num_vars, num_cnts) from the last init(). OSQPEigenSolver keeps them private; its OSQP data
 // holds the same two numbers. PIQPSolver returns them (numVars(), numConstraints(), trajopt#638);
 // its update methods take the size of their data on trust as well. These are the only two
 // QPSolvers: QPSolver has no Python trampoline.
 std::pair<Eigen::Index, Eigen::Index> qp_solver_size(const tsqp::QPSolver& self) {
+    idle(self);
     if (const auto* osqp = dynamic_cast<const tsqp::OSQPEigenSolver*>(&self)) {
         const auto* data = osqp->solver_->data()->getData();
         return { static_cast<Eigen::Index>(data->n), static_cast<Eigen::Index>(data->m) };
@@ -125,15 +214,12 @@ struct PIQPNotRunError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-using PIQPSparseSolver = piqp::SparseSolver<double>;
-using PIQPSparseMatrix = piqp::SparseMat<double, int>;
-
 // A copy of the last solve's result. PIQP sizes the result's vectors at its first setup and
 // writes its info at a solve: before the first setup the vectors are empty and the info is
 // uninitialized memory, and after a solve PIQP refused (unsolved, invalid settings) the vectors
 // are allocated but unset. Neither is handed to Python.
 piqp::Result<double> piqp_result(const PIQPSparseSolver& solver) {
-    const piqp::Result<double>& result = solver.result();
+    const piqp::Result<double>& result = idle(solver).result();
     if (result.x.size() == 0)
         throw PIQPNotRunError("PIQP has no result: no solve has reached it");
     const piqp::Status status = result.info.status;
@@ -154,6 +240,20 @@ piqp::optional<piqp::CSparseMatRef<double, int>> piqp_ref(const std::optional<PI
     if (!matrix.has_value())
         return piqp::nullopt;
     return piqp::CSparseMatRef<double, int>(*matrix);
+}
+
+// A PIQPSettings field. PIQPSolver::solve() reads the settings it is given in place and never writes
+// them, so reading one during the solve is safe and writing it is refused.
+template <typename Value>
+auto piqp_setting_getter(Value piqp::Settings<double>::* field) {
+    return [field](const piqp::Settings<double>& self) { return self.*field; };
+}
+template <typename Value>
+auto piqp_setting_setter(Value piqp::Settings<double>::* field) {
+    return [field](piqp::Settings<double>& self, Value value) {
+        require_not_in_use(&self, "PIQPSettings");
+        self.*field = value;
+    };
 }
 
 // The primal, dual and slack vectors of piqp::Variables<double>, as copies: PIQP resizes and
@@ -433,6 +533,8 @@ NB_MODULE(trajopt_sqp, m) {
         .attr("__doc__") = "QPProblem.setVariables with a vector that is not getNumNLPVars() long.";
     nb::exception<QPSizeError>(m, "QPSizeError", PyExc_ValueError)
         .attr("__doc__") = "QPSolver input whose size is not the (num_vars, num_cnts) of its init().";
+    nb::exception<QPSolverBusyError>(m, "QPSolverBusyError", PyExc_RuntimeError)
+        .attr("__doc__") = "A QP solver used while another thread is inside it. Use one solver per thread.";
     nb::exception<PIQPNotRunError>(m, "PIQPNotRunError", PyExc_RuntimeError)
         .attr("__doc__") = "PIQP's result read before a solve reached PIQP, or after one it refused to run.";
     nb::exception<QPSolutionSizeError>(m, "QPSolutionSizeError", PyExc_ValueError)
@@ -574,13 +676,21 @@ NB_MODULE(trajopt_sqp, m) {
     // ========== QPSolver (abstract base) ==========
 
     nb::class_<tsqp::QPSolver>(m, "QPSolver",
-        "Abstract base class for QP solvers")
-        .def("init", &tsqp::QPSolver::init, "num_vars"_a, "num_cnts"_a,
-             "Initialize the QP solver")
-        .def("clear", &tsqp::QPSolver::clear, "Clear the QP solver")
-        .def("solve", &tsqp::QPSolver::solve, "Solve the QP")
-        .def("getSolution", &tsqp::QPSolver::getSolution, "Get the solution vector")
-        .def("getSolverStatus", &tsqp::QPSolver::getSolverStatus, "Get solver status")
+        "Abstract base class for QP solvers.\n\n"
+        "solve() releases the GIL, so a thread pool solves independent QPs in parallel, one solver\n"
+        "per thread. A solver that another thread is inside of, in its own solve() or in a\n"
+        "TrustRegionSQPSolver's, raises QPSolverBusyError on any use.")
+        .def("init",
+             [](tsqp::QPSolver& self, Eigen::Index num_vars, Eigen::Index num_cnts) {
+                 return idle(self).init(num_vars, num_cnts);
+             },
+             "num_vars"_a, "num_cnts"_a, "Initialize the QP solver")
+        .def("clear", [](tsqp::QPSolver& self) { return idle(self).clear(); }, "Clear the QP solver")
+        .def("solve", &solve_without_gil, "Solve the QP. Releases the GIL.")
+        .def("getSolution", [](tsqp::QPSolver& self) { return idle(self).getSolution(); },
+             "Get the solution vector")
+        .def("getSolverStatus", [](const tsqp::QPSolver& self) { return idle(self).getSolverStatus(); },
+             "Get solver status")
         // The QP: minimise x'Hx + g'x s.t. lower <= A x <= upper. Each update checks its size
         // against init(num_vars, num_cnts) and raises QPSizeError otherwise.
         .def("updateHessianMatrix",
@@ -632,18 +742,25 @@ NB_MODULE(trajopt_sqp, m) {
         .def("setWarmStart", &set_warm_start_checked, "qp_problem"_a,
              "Seed the next solve from the problem's variables (and its slacks); a no-op while "
              "the solver's warm-start option is off")
-        .def_rw("verbosity", &tsqp::QPSolver::verbosity, "Verbosity level (0 = silent)");
+        .def_prop_rw("verbosity", [](const tsqp::QPSolver& self) { return idle(self).verbosity; },
+                     [](tsqp::QPSolver& self, int verbosity) { idle(self).verbosity = verbosity; },
+                     "Verbosity level (0 = silent)");
 
     // ========== OSQPEigenSolver ==========
     auto osqp_eigen_solver = nb::class_<tsqp::OSQPEigenSolver, tsqp::QPSolver>(
         m, "OSQPEigenSolver", "OSQP-based QP solver");
     osqp_eigen_solver
         .def(nb::init<>())
-        .def("init", &tsqp::OSQPEigenSolver::init, "num_vars"_a, "num_cnts"_a)
-        .def("clear", &tsqp::OSQPEigenSolver::clear)
-        .def("solve", &tsqp::OSQPEigenSolver::solve)
-        .def("getSolution", &tsqp::OSQPEigenSolver::getSolution)
-        .def("getSolverStatus", &tsqp::OSQPEigenSolver::getSolverStatus)
+        .def("init",
+             [](tsqp::OSQPEigenSolver& self, Eigen::Index num_vars, Eigen::Index num_cnts) {
+                 return idle(self).init(num_vars, num_cnts);
+             },
+             "num_vars"_a, "num_cnts"_a)
+        .def("clear", [](tsqp::OSQPEigenSolver& self) { return idle(self).clear(); })
+        .def("solve", [](tsqp::OSQPEigenSolver& self) { return solve_without_gil(self); },
+             "Solve the QP. Releases the GIL.")
+        .def("getSolution", [](tsqp::OSQPEigenSolver& self) { return idle(self).getSolution(); })
+        .def("getSolverStatus", [](const tsqp::OSQPEigenSolver& self) { return idle(self).getSolverStatus(); })
         // The bool forwarder setWarmStart (osqp_settings_bindings.h) hides QPSolver.setWarmStart(problem);
         // bind it here too
         .def("setWarmStart", &set_warm_start_checked, "qp_problem"_a,
@@ -652,7 +769,7 @@ NB_MODULE(trajopt_sqp, m) {
     // OSQP settings, forwarded to solver_->settings() (osqp_settings_bindings.h, shared with
     // TrajOptIfoptOSQPSolverProfile).
     bind_osqp_settings(osqp_eigen_solver,
-                       [](tsqp::OSQPEigenSolver& self) -> OsqpEigen::Settings& { return *self.solver_->settings(); });
+                       [](tsqp::OSQPEigenSolver& self) -> OsqpEigen::Settings& { return *idle(self).solver_->settings(); });
 
     // ========== QPProblem (abstract base) ==========
 
@@ -841,44 +958,44 @@ NB_MODULE(trajopt_sqp, m) {
     auto piqp_settings = nb::class_<piqp::Settings<double>>(m, "PIQPSettings", "PIQP solver settings (piqp::Settings<double>)");
     piqp_settings
         .def(nb::init<>(), "PIQP's own defaults")
-        .def_rw("rho_init", &piqp::Settings<double>::rho_init, "Initial primal proximal penalty")
-        .def_rw("delta_init", &piqp::Settings<double>::delta_init, "Initial augmented Lagrangian penalty")
-        .def_rw("eps_abs", &piqp::Settings<double>::eps_abs, "Absolute tolerance")
-        .def_rw("eps_rel", &piqp::Settings<double>::eps_rel, "Relative tolerance")
-        .def_rw("check_duality_gap", &piqp::Settings<double>::check_duality_gap, "Also stop on the duality gap")
-        .def_rw("eps_duality_gap_abs", &piqp::Settings<double>::eps_duality_gap_abs, "Absolute duality gap tolerance")
-        .def_rw("eps_duality_gap_rel", &piqp::Settings<double>::eps_duality_gap_rel, "Relative duality gap tolerance")
-        .def_rw("infeasibility_threshold", &piqp::Settings<double>::infeasibility_threshold, "Threshold for the infeasibility detection")
-        .def_rw("reg_lower_limit", &piqp::Settings<double>::reg_lower_limit, "Lower limit of the regularization")
-        .def_rw("reg_finetune_lower_limit", &piqp::Settings<double>::reg_finetune_lower_limit, "Fine-tune lower limit of the regularization")
-        .def_rw("reg_finetune_primal_update_threshold", &piqp::Settings<double>::reg_finetune_primal_update_threshold, "Primal updates before fine-tuning the regularization")
-        .def_rw("reg_finetune_dual_update_threshold", &piqp::Settings<double>::reg_finetune_dual_update_threshold, "Dual updates before fine-tuning the regularization")
-        .def_rw("max_iter", &piqp::Settings<double>::max_iter, "Maximum number of iterations")
-        .def_rw("max_factor_retires", &piqp::Settings<double>::max_factor_retires, "Maximum number of factorization retries")
-        .def_rw("preconditioner_scale_cost", &piqp::Settings<double>::preconditioner_scale_cost, "Scale the cost in the preconditioner")
-        .def_rw("preconditioner_reuse_on_update", &piqp::Settings<double>::preconditioner_reuse_on_update, "Reuse the preconditioner when the problem is updated")
-        .def_rw("preconditioner_iter", &piqp::Settings<double>::preconditioner_iter, "Preconditioner iterations")
-        .def_rw("tau", &piqp::Settings<double>::tau, "Maximum step size fraction to the boundary")
-        .def_rw("kkt_solver", &piqp::Settings<double>::kkt_solver, "KKT system solver")
-        .def_rw("iterative_refinement_always_enabled", &piqp::Settings<double>::iterative_refinement_always_enabled, "Always run iterative refinement")
-        .def_rw("iterative_refinement_eps_abs", &piqp::Settings<double>::iterative_refinement_eps_abs, "Iterative refinement absolute tolerance")
-        .def_rw("iterative_refinement_eps_rel", &piqp::Settings<double>::iterative_refinement_eps_rel, "Iterative refinement relative tolerance")
-        .def_rw("iterative_refinement_max_iter", &piqp::Settings<double>::iterative_refinement_max_iter, "Iterative refinement maximum iterations")
-        .def_rw("iterative_refinement_min_improvement_rate", &piqp::Settings<double>::iterative_refinement_min_improvement_rate, "Iterative refinement minimum improvement rate")
-        .def_rw("iterative_refinement_static_regularization_eps", &piqp::Settings<double>::iterative_refinement_static_regularization_eps, "Iterative refinement static regularization")
-        .def_rw("iterative_refinement_static_regularization_rel", &piqp::Settings<double>::iterative_refinement_static_regularization_rel, "Iterative refinement relative static regularization")
-        .def_rw("verbose", &piqp::Settings<double>::verbose, "Print solver progress")
-        .def_rw("compute_timings", &piqp::Settings<double>::compute_timings, "Measure the solver timings")
+        .def_prop_rw("rho_init", piqp_setting_getter(&piqp::Settings<double>::rho_init), piqp_setting_setter(&piqp::Settings<double>::rho_init), "Initial primal proximal penalty")
+        .def_prop_rw("delta_init", piqp_setting_getter(&piqp::Settings<double>::delta_init), piqp_setting_setter(&piqp::Settings<double>::delta_init), "Initial augmented Lagrangian penalty")
+        .def_prop_rw("eps_abs", piqp_setting_getter(&piqp::Settings<double>::eps_abs), piqp_setting_setter(&piqp::Settings<double>::eps_abs), "Absolute tolerance")
+        .def_prop_rw("eps_rel", piqp_setting_getter(&piqp::Settings<double>::eps_rel), piqp_setting_setter(&piqp::Settings<double>::eps_rel), "Relative tolerance")
+        .def_prop_rw("check_duality_gap", piqp_setting_getter(&piqp::Settings<double>::check_duality_gap), piqp_setting_setter(&piqp::Settings<double>::check_duality_gap), "Also stop on the duality gap")
+        .def_prop_rw("eps_duality_gap_abs", piqp_setting_getter(&piqp::Settings<double>::eps_duality_gap_abs), piqp_setting_setter(&piqp::Settings<double>::eps_duality_gap_abs), "Absolute duality gap tolerance")
+        .def_prop_rw("eps_duality_gap_rel", piqp_setting_getter(&piqp::Settings<double>::eps_duality_gap_rel), piqp_setting_setter(&piqp::Settings<double>::eps_duality_gap_rel), "Relative duality gap tolerance")
+        .def_prop_rw("infeasibility_threshold", piqp_setting_getter(&piqp::Settings<double>::infeasibility_threshold), piqp_setting_setter(&piqp::Settings<double>::infeasibility_threshold), "Threshold for the infeasibility detection")
+        .def_prop_rw("reg_lower_limit", piqp_setting_getter(&piqp::Settings<double>::reg_lower_limit), piqp_setting_setter(&piqp::Settings<double>::reg_lower_limit), "Lower limit of the regularization")
+        .def_prop_rw("reg_finetune_lower_limit", piqp_setting_getter(&piqp::Settings<double>::reg_finetune_lower_limit), piqp_setting_setter(&piqp::Settings<double>::reg_finetune_lower_limit), "Fine-tune lower limit of the regularization")
+        .def_prop_rw("reg_finetune_primal_update_threshold", piqp_setting_getter(&piqp::Settings<double>::reg_finetune_primal_update_threshold), piqp_setting_setter(&piqp::Settings<double>::reg_finetune_primal_update_threshold), "Primal updates before fine-tuning the regularization")
+        .def_prop_rw("reg_finetune_dual_update_threshold", piqp_setting_getter(&piqp::Settings<double>::reg_finetune_dual_update_threshold), piqp_setting_setter(&piqp::Settings<double>::reg_finetune_dual_update_threshold), "Dual updates before fine-tuning the regularization")
+        .def_prop_rw("max_iter", piqp_setting_getter(&piqp::Settings<double>::max_iter), piqp_setting_setter(&piqp::Settings<double>::max_iter), "Maximum number of iterations")
+        .def_prop_rw("max_factor_retires", piqp_setting_getter(&piqp::Settings<double>::max_factor_retires), piqp_setting_setter(&piqp::Settings<double>::max_factor_retires), "Maximum number of factorization retries")
+        .def_prop_rw("preconditioner_scale_cost", piqp_setting_getter(&piqp::Settings<double>::preconditioner_scale_cost), piqp_setting_setter(&piqp::Settings<double>::preconditioner_scale_cost), "Scale the cost in the preconditioner")
+        .def_prop_rw("preconditioner_reuse_on_update", piqp_setting_getter(&piqp::Settings<double>::preconditioner_reuse_on_update), piqp_setting_setter(&piqp::Settings<double>::preconditioner_reuse_on_update), "Reuse the preconditioner when the problem is updated")
+        .def_prop_rw("preconditioner_iter", piqp_setting_getter(&piqp::Settings<double>::preconditioner_iter), piqp_setting_setter(&piqp::Settings<double>::preconditioner_iter), "Preconditioner iterations")
+        .def_prop_rw("tau", piqp_setting_getter(&piqp::Settings<double>::tau), piqp_setting_setter(&piqp::Settings<double>::tau), "Maximum step size fraction to the boundary")
+        .def_prop_rw("kkt_solver", piqp_setting_getter(&piqp::Settings<double>::kkt_solver), piqp_setting_setter(&piqp::Settings<double>::kkt_solver), "KKT system solver")
+        .def_prop_rw("iterative_refinement_always_enabled", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_always_enabled), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_always_enabled), "Always run iterative refinement")
+        .def_prop_rw("iterative_refinement_eps_abs", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_eps_abs), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_eps_abs), "Iterative refinement absolute tolerance")
+        .def_prop_rw("iterative_refinement_eps_rel", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_eps_rel), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_eps_rel), "Iterative refinement relative tolerance")
+        .def_prop_rw("iterative_refinement_max_iter", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_max_iter), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_max_iter), "Iterative refinement maximum iterations")
+        .def_prop_rw("iterative_refinement_min_improvement_rate", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_min_improvement_rate), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_min_improvement_rate), "Iterative refinement minimum improvement rate")
+        .def_prop_rw("iterative_refinement_static_regularization_eps", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_static_regularization_eps), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_static_regularization_eps), "Iterative refinement static regularization")
+        .def_prop_rw("iterative_refinement_static_regularization_rel", piqp_setting_getter(&piqp::Settings<double>::iterative_refinement_static_regularization_rel), piqp_setting_setter(&piqp::Settings<double>::iterative_refinement_static_regularization_rel), "Iterative refinement relative static regularization")
+        .def_prop_rw("verbose", piqp_setting_getter(&piqp::Settings<double>::verbose), piqp_setting_setter(&piqp::Settings<double>::verbose), "Print solver progress")
+        .def_prop_rw("compute_timings", piqp_setting_getter(&piqp::Settings<double>::compute_timings), piqp_setting_setter(&piqp::Settings<double>::compute_timings), "Measure the solver timings")
         // PIQP 0.8's derivatives. __eq__ below does not compare these four until
         // tesseract_planning's settings_utils.h does (trajopt#638).
-        .def_rw("enable_derivatives", &piqp::Settings<double>::enable_derivatives,
+        .def_prop_rw("enable_derivatives", piqp_setting_getter(&piqp::Settings<double>::enable_derivatives), piqp_setting_setter(&piqp::Settings<double>::enable_derivatives),
                 "Allocate the workspace jvp() and vjp() need; read when PIQP is set up")
-        .def_rw("derivative_smoothing", &piqp::Settings<double>::derivative_smoothing,
+        .def_prop_rw("derivative_smoothing", piqp_setting_getter(&piqp::Settings<double>::derivative_smoothing), piqp_setting_setter(&piqp::Settings<double>::derivative_smoothing),
                 "Differentiate at the nearby point whose slacks times duals equal derivative_smoothing_mu, "
                 "not at the solution: smooth across active-set changes, at the cost of a bias")
-        .def_rw("derivative_smoothing_mu", &piqp::Settings<double>::derivative_smoothing_mu,
+        .def_prop_rw("derivative_smoothing_mu", piqp_setting_getter(&piqp::Settings<double>::derivative_smoothing_mu), piqp_setting_setter(&piqp::Settings<double>::derivative_smoothing_mu),
                 "The smoothing parameter mu")
-        .def_rw("derivative_smoothing_max_iter", &piqp::Settings<double>::derivative_smoothing_max_iter,
+        .def_prop_rw("derivative_smoothing_max_iter", piqp_setting_getter(&piqp::Settings<double>::derivative_smoothing_max_iter), piqp_setting_setter(&piqp::Settings<double>::derivative_smoothing_max_iter),
                 "Maximum Newton iterations to find the smoothed point");
     // tesseract::motion_planners::operator== (piqp/settings_utils.h): relative tolerance of float
     // epsilon (no absolute floor) on the floating-point fields, exact on the rest. ADL does not
@@ -989,17 +1106,19 @@ NB_MODULE(trajopt_sqp, m) {
                 const std::optional<Eigen::VectorXd>& db, const std::optional<PIQPSparseMatrix>& dG,
                 const std::optional<Eigen::VectorXd>& dh_l, const std::optional<Eigen::VectorXd>& dh_u,
                 const std::optional<Eigen::VectorXd>& dx_l, const std::optional<Eigen::VectorXd>& dx_u) {
+                 const QPSolverUse use(self);
+                 nb::gil_scoped_release release;
                  return self.jvp(piqp_ref(dP), piqp_ref(dc), piqp_ref(dA), piqp_ref(db), piqp_ref(dG),
                                  piqp_ref(dh_l), piqp_ref(dh_u), piqp_ref(dx_l), piqp_ref(dx_u));
              },
              "dP"_a = nb::none(), "dc"_a = nb::none(), "dA"_a = nb::none(), "db"_a = nb::none(),
              "dG"_a = nb::none(), "dh_l"_a = nb::none(), "dh_u"_a = nb::none(), "dx_l"_a = nb::none(),
              "dx_u"_a = nb::none(),
-             "Forward mode: the tangent of the solution along a perturbation of the QP data, read "
+             "Forward mode (releases the GIL): the tangent of the solution along a perturbation of the QP data, read "
              "with jvp_result(). dP is symmetric and only its upper triangle is read. Returns "
              "PIQP_SOLVED when the tangent is valid; PIQP reports a perturbation of the wrong size "
              "as PIQP_INVALID_SETTINGS.")
-        .def("jvp_result", [](const PIQPSparseSolver& self) { return self.jvp_result(); },
+        .def("jvp_result", [](const PIQPSparseSolver& self) { return idle(self).jvp_result(); },
              "The tangent of the last jvp(), as a copy")
         .def("vjp",
              [](PIQPSparseSolver& self, const std::optional<Eigen::VectorXd>& grad_x,
@@ -1008,6 +1127,8 @@ NB_MODULE(trajopt_sqp, m) {
                 const std::optional<Eigen::VectorXd>& grad_z_bu, const std::optional<Eigen::VectorXd>& grad_s_l,
                 const std::optional<Eigen::VectorXd>& grad_s_u, const std::optional<Eigen::VectorXd>& grad_s_bl,
                 const std::optional<Eigen::VectorXd>& grad_s_bu) {
+                 const QPSolverUse use(self);
+                 nb::gil_scoped_release release;
                  return self.vjp(piqp_ref(grad_x), piqp_ref(grad_y), piqp_ref(grad_z_l), piqp_ref(grad_z_u),
                                  piqp_ref(grad_z_bl), piqp_ref(grad_z_bu), piqp_ref(grad_s_l),
                                  piqp_ref(grad_s_u), piqp_ref(grad_s_bl), piqp_ref(grad_s_bu));
@@ -1016,11 +1137,11 @@ NB_MODULE(trajopt_sqp, m) {
              "grad_z_u"_a = nb::none(), "grad_z_bl"_a = nb::none(), "grad_z_bu"_a = nb::none(),
              "grad_s_l"_a = nb::none(), "grad_s_u"_a = nb::none(), "grad_s_bl"_a = nb::none(),
              "grad_s_bu"_a = nb::none(),
-             "Reverse mode: from the gradient of a scalar loss with respect to the solution, the "
+             "Reverse mode (releases the GIL): from the gradient of a scalar loss with respect to the solution, the "
              "gradient of the loss with respect to the QP data, read with vjp_result(). Returns "
              "PIQP_SOLVED when the gradient is valid; PIQP reports a gradient of the wrong size as "
              "PIQP_INVALID_SETTINGS.")
-        .def("vjp_result", [](const PIQPSparseSolver& self) { return self.vjp_result(); },
+        .def("vjp_result", [](const PIQPSparseSolver& self) { return idle(self).vjp_result(); },
              "The gradient of the last vjp(), as a copy");
 
     nb::class_<tsqp::PIQPSolver, tsqp::QPSolver>(
@@ -1033,25 +1154,31 @@ NB_MODULE(trajopt_sqp, m) {
         "other rows are the inequalities (inequalityRows()); rows unbounded on both sides are\n"
         "dropped.")
         .def(nb::init<>(), "With trajopt's default PIQP settings")
-        .def_rw("settings", &tsqp::PIQPSolver::settings, "PIQP settings, applied when the solver is next set up")
+        .def_prop_rw("settings",
+                     [](tsqp::PIQPSolver& self) -> piqp::Settings<double>& { return idle(self).settings; },
+                     [](tsqp::PIQPSolver& self, const piqp::Settings<double>& settings) {
+                         idle(self).settings = settings;
+                     },
+                     nb::for_getter(nb::rv_policy::reference_internal),
+                     "PIQP settings, applied when the solver is next set up")
         .def_static("defaultSettings", [] {
             piqp::Settings<double> settings;
             tsqp::PIQPSolver::setDefaultPIQPSettings(settings);
             return settings;
         }, "The PIQP settings trajopt uses by default")
-        .def("reusedSetup", &tsqp::PIQPSolver::reusedSetup,
+        .def("reusedSetup", [](const tsqp::PIQPSolver& self) { return idle(self).reusedSetup(); },
              "Whether the last solve reused the previous setup (only the vectors changed)")
-        .def("solver", [](tsqp::PIQPSolver& self) -> PIQPSparseSolver& { return self.solver(); },
+        .def("solver", [](tsqp::PIQPSolver& self) -> PIQPSparseSolver& { return idle(self).solver(); },
              nb::rv_policy::reference_internal,
              "The PIQP solver: the result of the last solve (solution, duals, info) and its derivatives")
-        .def("equalityRows", &tsqp::PIQPSolver::equalityRows,
+        .def("equalityRows", [](const tsqp::PIQPSolver& self) { return idle(self).equalityRows(); },
              "The constraint rows passed to PIQP as equalities at its last setup, in the order of "
              "PIQPResult.y")
-        .def("inequalityRows", &tsqp::PIQPSolver::inequalityRows,
+        .def("inequalityRows", [](const tsqp::PIQPSolver& self) { return idle(self).inequalityRows(); },
              "The constraint rows passed to PIQP as two-sided inequalities at its last setup, in the "
              "order of PIQPResult.z_l and z_u")
-        .def("numVars", &tsqp::PIQPSolver::numVars, "num_vars of the last init(); 0 before it")
-        .def("numConstraints", &tsqp::PIQPSolver::numConstraints, "num_cnts of the last init(); 0 before it");
+        .def("numVars", [](const tsqp::PIQPSolver& self) { return idle(self).numVars(); }, "num_vars of the last init(); 0 before it")
+        .def("numConstraints", [](const tsqp::PIQPSolver& self) { return idle(self).numConstraints(); }, "num_cnts of the last init(); 0 before it");
 
     // ========== TrustRegionSQPSolver ==========
 
@@ -1070,6 +1197,7 @@ NB_MODULE(trajopt_sqp, m) {
              "Initialize the solver with a QP problem for incremental solving")
         .def("solve",
              [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {
+                 const QPSolverUse use(*self.qp_solver);
                  auto& in_solve = solvers_in_solve();
                  in_solve.insert(&self);
                  struct Leave {  // after the GIL is back; also when solve raises
@@ -1081,7 +1209,11 @@ NB_MODULE(trajopt_sqp, m) {
                  self.solve(qp_prob);
              },
              "qp_prob"_a, "Run complete SQP optimization")
-        .def("stepSQPSolver", &tsqp::TrustRegionSQPSolver::stepSQPSolver,
+        .def("stepSQPSolver",
+             [](tsqp::TrustRegionSQPSolver& self) {
+                 const QPSolverUse use(*self.qp_solver);
+                 return self.stepSQPSolver();
+             },
              "Run a SINGLE SQP convexification step.\n\n"
              "Used for online planning, where the caller updates the problem between steps.\n\n"
              "Returns True when no further step should follow at the current penalty: the step\n"
@@ -1098,9 +1230,17 @@ NB_MODULE(trajopt_sqp, m) {
              "Check if SQP constraints are satisfied")
         .def("adjustPenalty", &tsqp::TrustRegionSQPSolver::adjustPenalty,
              "Increase penalty on constraints when SQP reports convergence but constraints violated")
-        .def("runTrustRegionLoop", &tsqp::TrustRegionSQPSolver::runTrustRegionLoop,
+        .def("runTrustRegionLoop",
+             [](tsqp::TrustRegionSQPSolver& self) {
+                 const QPSolverUse use(*self.qp_solver);
+                 return self.runTrustRegionLoop();
+             },
              "Run trust region loop (adjusts box size)")
-        .def("solveQPProblem", &tsqp::TrustRegionSQPSolver::solveQPProblem,
+        .def("solveQPProblem",
+             [](tsqp::TrustRegionSQPSolver& self) {
+                 const QPSolverUse use(*self.qp_solver);
+                 return self.solveQPProblem();
+             },
              "Solve current QP problem, store results, call callbacks")
         .def("setBoxSize", &tsqp::TrustRegionSQPSolver::setBoxSize, "box_size"_a,
              "Set trust region box size (for online planning control)")

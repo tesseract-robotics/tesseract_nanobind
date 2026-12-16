@@ -24,6 +24,11 @@ class QPSizeError(ValueError):
     QPSolver input whose size is not the (num_vars, num_cnts) of its init().
     """
 
+class QPSolverBusyError(RuntimeError):
+    """
+    A QP solver used while another thread is inside it. Use one solver per thread.
+    """
+
 class PIQPNotRunError(RuntimeError):
     """
     PIQP's result read before a solve reached PIQP, or after one it refused to run.
@@ -438,7 +443,13 @@ class SQPResults:
         """Print results to console"""
 
 class QPSolver:
-    """Abstract base class for QP solvers"""
+    """
+    Abstract base class for QP solvers.
+
+    solve() releases the GIL, so a thread pool solves independent QPs in parallel, one solver
+    per thread. A solver that another thread is inside of, in its own solve() or in a
+    TrustRegionSQPSolver's, raises QPSolverBusyError on any use.
+    """
 
     def init(self, num_vars: int, num_cnts: int) -> bool:
         """Initialize the QP solver"""
@@ -447,7 +458,7 @@ class QPSolver:
         """Clear the QP solver"""
 
     def solve(self) -> bool:
-        """Solve the QP"""
+        """Solve the QP. Releases the GIL."""
 
     def getSolution(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Get the solution vector"""
@@ -496,7 +507,8 @@ class OSQPEigenSolver(QPSolver):
 
     def clear(self) -> bool: ...
 
-    def solve(self) -> bool: ...
+    def solve(self) -> bool:
+        """Solve the QP. Releases the GIL."""
 
     def getSolution(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]: ...
 
@@ -1304,7 +1316,7 @@ class PIQPSparseSolver:
 
     def jvp(self, dP: scipy.sparse.csc_matrix | None = None, dc: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dA: scipy.sparse.csc_matrix | None = None, db: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dG: scipy.sparse.csc_matrix | None = None, dh_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dh_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dx_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dx_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None) -> PIQPStatus:
         """
-        Forward mode: the tangent of the solution along a perturbation of the QP data, read with jvp_result(). dP is symmetric and only its upper triangle is read. Returns PIQP_SOLVED when the tangent is valid; PIQP reports a perturbation of the wrong size as PIQP_INVALID_SETTINGS.
+        Forward mode (releases the GIL): the tangent of the solution along a perturbation of the QP data, read with jvp_result(). dP is symmetric and only its upper triangle is read. Returns PIQP_SOLVED when the tangent is valid; PIQP reports a perturbation of the wrong size as PIQP_INVALID_SETTINGS.
         """
 
     def jvp_result(self) -> PIQPJVPResult:
@@ -1312,7 +1324,7 @@ class PIQPSparseSolver:
 
     def vjp(self, grad_x: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_y: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_bl: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_bu: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_bl: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_bu: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None) -> PIQPStatus:
         """
-        Reverse mode: from the gradient of a scalar loss with respect to the solution, the gradient of the loss with respect to the QP data, read with vjp_result(). Returns PIQP_SOLVED when the gradient is valid; PIQP reports a gradient of the wrong size as PIQP_INVALID_SETTINGS.
+        Reverse mode (releases the GIL): from the gradient of a scalar loss with respect to the solution, the gradient of the loss with respect to the QP data, read with vjp_result(). Returns PIQP_SOLVED when the gradient is valid; PIQP reports a gradient of the wrong size as PIQP_INVALID_SETTINGS.
         """
 
     def vjp_result(self) -> PIQPVJPResult:
