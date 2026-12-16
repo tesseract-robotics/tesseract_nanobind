@@ -115,6 +115,59 @@ option, and `setWarmStart(problem)` seeds the next solve from a convexified prob
 and slacks (a no-op while the option is off; the solver must be `init()`-ed at the problem's QP
 size, else `QPSizeError`).
 
+### Solving QPs from threads
+
+`solve()` of `OSQPEigenSolver` and `PIQPSolver` releases the GIL (#539), so independent solvers,
+each loaded with its own QP, solve in parallel from a thread pool:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+import scipy.sparse
+
+from tesseract_robotics import trajopt_sqp as tsqp
+
+
+def loaded(gradient):
+    solver = tsqp.PIQPSolver()
+    solver.init(2, 2)
+    solver.updateHessianMatrix(scipy.sparse.identity(2, format="csr"))
+    solver.updateGradient(gradient)
+    solver.updateLinearConstraintsMatrix(scipy.sparse.identity(2, format="csr"))
+    solver.updateBounds([-10.0, -10.0], [0.5, 10.0])
+    return solver
+
+
+solvers = [loaded([-2.0, -float(k)]) for k in range(16)]
+with ThreadPoolExecutor(8) as pool:
+    ok = list(pool.map(lambda solver: solver.solve(), solvers))
+assert all(ok)
+solvers[4].getSolution()  # [0.5, 2.0]
+```
+
+Every solution is bitwise the one a serial loop gives. A solver serves one thread at a time: any
+call into a solver while another thread is in its `solve()` (`solve()` itself, an update method,
+`getSolution()`, `getSolverStatus()`, the settings, `verbosity`) raises `QPSolverBusyError`, a
+`RuntimeError`, instead of racing the solve. A `PIQPSolver.settings` object read before a solve
+is a reference into the solver: don't write to it while the solver solves.
+
+Measured with `tests/benchmarks/test_qp_solver_threads.py`: M independent solvers, each with a
+trajectory QP of 9 variables per waypoint and its own gradient, solved from a pool against a serial
+loop, best of 5 batches per mode (Apple M5 Pro, macOS 27.2, 2026-12-16, other work running):
+
+| Solver | QP variables | M | Time per QP | Pool, 4 threads | Pool, 8 threads |
+| --- | --- | --- | --- | --- | --- |
+| PIQPSolver | 207 | 256 | 0.29 ms | 3.8x | 6.6x |
+| PIQPSolver | 684 | 128 | 1.1 ms | 3.8x | 6.7x |
+| PIQPSolver | 1701 | 64 | 3.1 ms | 3.9x | 7.2x |
+| PIQPSolver | 17001 | 16 | 44 ms | 3.7x | 5.6x |
+| OSQPEigenSolver | 207 | 256 | 1.2 ms | 3.9x | 6.9x |
+| OSQPEigenSolver | 684 | 128 | 5.3 ms | 3.9x | 6.3x |
+| OSQPEigenSolver | 1701 | 64 | 16 ms | 3.7x | 5.5x |
+| OSQPEigenSolver | 17001 | 16 | 220 ms | 3.0x | 4.4x |
+
+Every mode gave bitwise the serial solutions. OSQP scales least at the largest size.
+
 ## Parameters and Results
 
 - `SQPParameters` — configure iteration limits, trust region, penalty
