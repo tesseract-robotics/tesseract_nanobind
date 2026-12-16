@@ -227,6 +227,40 @@ The tolerance pair of `applyTolerances` and of the tolerance overloads of
 size (6 for the error diff); anything else raises `ToleranceSizeMismatchError`, a
 `ValueError`.
 
+## Splines
+
+`SplineFunction` fits a one-dimensional B-spline through `(x, y)` (Eigen's `SplineFitting`,
+`tesseract/common/interpolators.h`); `interpolateCubicSpline` resamples every column of a
+trajectory with one.
+
+```python
+import numpy as np
+from tesseract_robotics.common import SplineFunction, interpolateCubicSpline
+
+x = np.linspace(0.0, 2.0, 5)                 # strictly increasing, at least two points
+spline = SplineFunction(x, x**3)             # cubic by default; SplineFunction(x, y, 5) for quintic
+assert spline.degree() == 3
+assert abs(spline(1.5) - 1.5**3) < 1e-9      # a cubic spline reproduces a cubic exactly
+spline(np.array([0.25, 0.75]))               # values at many x, as a new array
+spline.derivative(1.5, 1)                    # dy/dx = 3 x^2, in the units of x and y
+spline.derivative(x, 2)                      # d2y/dx2 at each x
+
+# Impose dy/dx at chosen points: here zero slope at both ends
+clamped = SplineFunction(x, np.sin(x), [0.0, 0.0], [0, 4])
+
+# Each column over t = 0, 1, ..., rows - 1, sampled at 9 evenly spaced t
+traj = np.column_stack([x, x**2])            # rows = waypoints, columns = joints
+dense = interpolateCubicSpline(traj, 9)      # 9 = 2 * (rows - 1) + 1 keeps the input rows
+assert dense.shape == (9, 2)
+assert np.allclose(dense[::2], traj)
+```
+
+The degree is lowered to `len(x) - 1` for short inputs, and derivatives of an order above the
+degree are 0. Inputs that cannot define a spline raise `SplineInputError`, a `ValueError`:
+sizes that differ, fewer than two points, a NaN or infinite value, `x` not strictly increasing,
+a derivative index out of range, degree 0, a negative derivative order or a negative
+`result_length`.
+
 ## Ids
 
 Links and joints are addressed by id (upstream `IDENTITY_DESIGN.md`). An id is

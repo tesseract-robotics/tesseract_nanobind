@@ -7,7 +7,10 @@ import numpy
 from numpy.typing import NDArray
 
 import tesseract_robotics.command_language
+import tesseract_robotics.common
 import tesseract_robotics.environment
+import tesseract_robotics.scene_graph
+import tesseract_robotics.state_solver
 
 
 class StaleTrajectoryError(RuntimeError):
@@ -690,6 +693,71 @@ class ToppraParameterization(TimeParameterization):
     def computeWithReport(self, composite_instruction: tesseract_robotics.command_language.CompositeInstruction, env: tesseract_robotics.environment.Environment, profiles: tesseract_robotics.command_language.ProfileDictionary) -> ToppraParameterizationReport:
         """
         As compute, and reports how far the limits are used along the resulting motion.
+        """
+
+class JointVectorSizeError(ValueError):
+    """A joint vector is not numJoints() long."""
+
+class Payload:
+    """A rigid body carried by a link, in addition to the link's own inertia."""
+
+    @overload
+    def __init__(self) -> None: ...
+
+    @overload
+    def __init__(self, link: tesseract_robotics.common.LinkId | str, mass: float, center_of_mass: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float] = ..., inertia: Annotated[NDArray[numpy.float64], dict(shape=(3, 3), order='F')] | Sequence[Sequence[float]] = ...) -> None: ...
+
+    @property
+    def link(self) -> tesseract_robotics.common.LinkId:
+        """The link that carries the body."""
+
+    @link.setter
+    def link(self, arg: tesseract_robotics.common.LinkId | str, /) -> None: ...
+
+    @property
+    def mass(self) -> float:
+        """The mass [kg]; a payload is ignored unless it is positive."""
+
+    @mass.setter
+    def mass(self, arg: float, /) -> None: ...
+
+    @property
+    def center_of_mass(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')]:
+        """The centre of mass in the frame of the link [m]."""
+
+    @center_of_mass.setter
+    def center_of_mass(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], /) -> None: ...
+
+    @property
+    def inertia(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3, 3), order='F')]:
+        """
+        The rotational inertia about the centre of mass, in the axes of the link frame [kg m²].
+        """
+
+    @inertia.setter
+    def inertia(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(3, 3), order='F')] | Sequence[Sequence[float]], /) -> None: ...
+
+class RigidBodyDynamics:
+    """
+    The rigid-body dynamics of a joint group, computed with Pinocchio: the model behind the torque limits of ToppraParameterization. Every link below the base link contributes its inertia; joints outside the group keep the value they have in `state`. Gravity acts along -z of the world frame. Friction is not included.
+    """
+
+    def __init__(self, scene_graph: tesseract_robotics.scene_graph.SceneGraph, state: tesseract_robotics.state_solver.SceneState, joint_ids: Sequence[tesseract_robotics.common.JointId | str], base_link: tesseract_robotics.common.LinkId | str, payloads: Sequence[Payload] = []) -> None:
+        """
+        Build the model; `scene_graph` and `state` are read here and not kept. Raises RuntimeError if a joint is not below `base_link` or is neither revolute, continuous nor prismatic, or if a payload's link is not below `base_link`.
+        """
+
+    def numJoints(self) -> int:
+        """The number of joints of the group."""
+
+    def inverseDynamics(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], v: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], a: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        The joint torques [Nm] or forces [N] that produce the acceleration: M(q) a + C(q, v) v + g(q). Raises JointVectorSizeError unless each vector is numJoints() long.
+        """
+
+    def gravity(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        The joint torques [Nm] or forces [N] that hold the group still against gravity: g(q).
         """
 
 class ScalingsLengthError(ValueError):

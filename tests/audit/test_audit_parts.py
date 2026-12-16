@@ -110,6 +110,7 @@ def test_binding_sources_list_the_primary_first():
         own.BINDINGS_DIR / "common.cpp",
         own.BINDINGS_DIR / "common_eigen.cpp",
         own.BINDINGS_DIR / "common_logging.cpp",
+        own.BINDINGS_DIR / "common_interpolators.cpp",
     )
     assert own.primary_source("collision") == own.BINDINGS_DIR / "collision.cpp"
     assert own.binding_sources("collision") == (own.BINDINGS_DIR / "collision.cpp",)

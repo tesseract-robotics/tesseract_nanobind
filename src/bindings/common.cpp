@@ -881,6 +881,8 @@ NB_MODULE(_common, m) {
 
     bind_logging(m);  // common_logging.cpp
 
+    bind_interpolators(m);  // common_interpolators.cpp
+
     // ========== STL containers ==========
     // VectorVector3d and VectorIsometry3d (aligned std::vectors) convert to and from Python lists
     // of arrays / Isometry3d through nanobind's stl/vector caster, in every module alike.

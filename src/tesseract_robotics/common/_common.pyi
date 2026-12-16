@@ -1434,3 +1434,51 @@ def addLogRecordHandler(handler: Callable) -> int:
 
 def removeLogRecordHandler(handler_id: int) -> bool:
     """Unregister a handler by id; False if the id is not registered"""
+
+class SplineInputError(ValueError):
+    """
+    The inputs cannot define a spline: sizes differ, fewer than two points, a NaN or infinite value, x not strictly increasing, a derivative index out of range, degree 0, a negative derivative order or a negative result_length.
+    """
+
+class SplineFunction:
+    """
+    One-dimensional B-spline through (x, y), fit with Eigen's SplineFitting over x scaled to [0, 1]. Values and derivatives are in the units of x and y.
+    """
+
+    @overload
+    def __init__(self, x_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], y_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], degree: int = 3) -> None:
+        """
+        Interpolate y_vec over x_vec (strictly increasing, at least two points) with a B-spline of `degree` (at least 1), lowered to len(x_vec) - 1 for short inputs.
+        """
+
+    @overload
+    def __init__(self, x_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], y_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], derivatives: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], indices: Annotated[NDArray[numpy.int32], dict(shape=(None,), order='C')] | Sequence[int]) -> None:
+        """
+        Interpolate with a cubic B-spline (lower for fewer than four points) whose slope dy/dx at x_vec[indices[i]] is derivatives[i], in the units of x_vec and y_vec.
+        """
+
+    @overload
+    def __call__(self, x: float) -> float:
+        """The spline's value at x."""
+
+    @overload
+    def __call__(self, x_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """The spline's value at each x, as a new array."""
+
+    @overload
+    def derivative(self, x: float, order: int) -> float:
+        """
+        d^order y / dx^order at x; order 0 is the value, orders above degree() are 0.
+        """
+
+    @overload
+    def derivative(self, x_vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], order: int) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """d^order y / dx^order at each x, as a new array."""
+
+    def degree(self) -> int:
+        """Degree of the fitted B-spline: lower than requested for short inputs."""
+
+def interpolateCubicSpline(input_traj: Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')] | Sequence[Sequence[float]], result_length: int) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')]:
+    """
+    Fit each column of input_traj (rows = waypoints, at least two) with a cubic spline over t = 0, 1, ..., rows - 1 and sample it at result_length evenly spaced t. The output holds the input rows only when result_length = n * (rows - 1) + 1.
+    """
