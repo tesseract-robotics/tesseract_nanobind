@@ -1,0 +1,34 @@
+name: test_wheel_openmp
+description: >-
+  Install the macOS wheels into the `wheel-openmp` pixi env, whose `llvm-openmp` the bindings must
+  share instead of loading their bundled copy, and run Descartes' parallel planning there. The env
+  is separate from the venv of test_python_ver, so both can run on one runner.
+inputs:
+  wheel_dir:
+    description: Directory holding the bindings wheel and the support data wheel
+    required: true
+
+runs:
+  using: composite
+  steps:
+  - uses: prefix-dev/setup-pixi@v0.8.0
+    with:
+      pixi-version: v0.70.1
+      manifest-path: tesseract_nanobind/pyproject.toml
+      environments: wheel-openmp
+      locked: true
+      cache: true
+  - name: install wheel in conda OpenMP consumer
+    shell: bash
+    working-directory: tesseract_nanobind
+    run: pixi run -e wheel-openmp uv pip install "${{ inputs.wheel_dir }}"/*.whl pytest pytest-xdist pytest-timeout
+  - name: one OpenMP runtime in both import orders
+    shell: bash
+    working-directory: tesseract_nanobind
+    run: |
+      pixi run -e wheel-openmp python scripts/check_wheel_openmp.py --expected environment --order consumer-first
+      pixi run -e wheel-openmp python scripts/check_wheel_openmp.py --expected environment --order bindings-first
+  - name: exercise Descartes parallel planning
+    shell: bash
+    working-directory: tesseract_nanobind
+    run: pixi run -e wheel-openmp python -m pytest -n auto tests/tesseract_motion_planners/test_descartes_planner.py tests/tesseract_motion_planners/test_descartes_openmp.py
