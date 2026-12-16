@@ -122,6 +122,14 @@ trajopt_ifopt:
 trajopt_sqp:
   TrustRegionSQPSolver:
     solve: Runs the full SQP optimization.
+  QPSolver:
+    solve: >-
+      One QP, milliseconds and up (#539), on data the solver owns: the update methods copy their
+      input and QPSolver has no Python trampoline. Independent solvers run in parallel from
+      threads. Rule 3: a solver is never shared across a solve; any call into one that another
+      thread is solving, solve() included, raises QPSolverBusyError (checked with the GIL held).
+  OSQPEigenSolver:
+    solve: Re-exposed QPSolver.solve; same reason.
 
 kinematics:
   InverseKinematics:

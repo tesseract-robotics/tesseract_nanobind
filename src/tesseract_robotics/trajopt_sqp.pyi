@@ -24,6 +24,9 @@ class QPSizeError(ValueError):
     QPSolver input whose size is not the (num_vars, num_cnts) of its init().
     """
 
+class QPSolverBusyError(RuntimeError):
+    """A call into a QPSolver while another thread is inside its solve()."""
+
 class QPSolutionSizeError(ValueError):
     """A convex evaluator's var_vals that is not getNumQPVars() long."""
 
@@ -442,7 +445,9 @@ class QPSolver:
         """Clear the QP solver"""
 
     def solve(self) -> bool:
-        """Solve the QP"""
+        """
+        Solve the QP. Releases the GIL: independent solvers solve in parallel from threads. A solver serves one thread at a time; any call into it while another thread is in its solve() raises QPSolverBusyError.
+        """
 
     def getSolution(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Get the solution vector"""

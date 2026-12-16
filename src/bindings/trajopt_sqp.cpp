@@ -77,6 +77,82 @@ struct VariablesSizeError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
+// A call into a QPSolver while another thread is inside its solve(), which runs without the GIL
+// (#539). trajopt's solvers are not thread-safe: the call would race the solve.
+struct QPSolverBusyError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// The QPSolvers inside solve() with the GIL released. Read and written with the GIL held; never
+// freed, as a solve may still be running on a C++ thread at shutdown.
+std::unordered_set<const tsqp::QPSolver*>& qp_solvers_in_solve() {
+    static auto* solvers = new std::unordered_set<const tsqp::QPSolver*>;
+    return *solvers;
+}
+
+// With the GIL held: every QPSolver binding calls this before it touches the solver.
+void require_idle(const tsqp::QPSolver& self, const char* method) {
+    if (qp_solvers_in_solve().count(&self) != 0)
+        throw QPSolverBusyError(std::string(method) +
+                                ": another thread is inside this solver's solve(); a QPSolver serves one "
+                                "thread at a time, give each thread its own");
+}
+
+// QPSolver::solve() without the GIL. The released region reads only data the solver owns: the
+// update methods copy their input (OSQPEigenSolver into OSQP's workspace, PIQPSolver into its
+// members), settings are values, and QPSolver has no Python trampoline, so solve() is always
+// trajopt's. Its log messages reach a Python sink only through common_logging's, which takes
+// the GIL itself; verbose output goes to the C stdout. Another thread's call into the same solver
+// meanwhile raises QPSolverBusyError (require_idle) instead of racing the solve.
+bool solve_without_gil(tsqp::QPSolver& self) {
+    require_idle(self, "solve");
+    auto& in_solve = qp_solvers_in_solve();
+    in_solve.insert(&self);
+    struct Leave {  // after the GIL is back; also when solve throws
+        std::unordered_set<const tsqp::QPSolver*>& in_solve;
+        const tsqp::QPSolver* solver;
+        ~Leave() { in_solve.erase(solver); }
+    } leave{ in_solve, &self };
+    nb::gil_scoped_release release;
+    return self.solve();
+}
+
+// `fn` bound so that it first refuses a solver another thread is solving (require_idle)
+template <typename Solver, typename R, typename... Args>
+auto when_idle(const char* method, R (Solver::*fn)(Args...)) {
+    return [method, fn](Solver& self, Args... args) -> R {
+        require_idle(self, method);
+        return (self.*fn)(std::forward<Args>(args)...);
+    };
+}
+
+template <typename Solver, typename R, typename... Args>
+auto when_idle(const char* method, R (Solver::*fn)(Args...) const) {
+    return [method, fn](const Solver& self, Args... args) -> R {
+        require_idle(self, method);
+        return (self.*fn)(std::forward<Args>(args)...);
+    };
+}
+
+// A public data member of a QPSolver as a property that refuses a solver another thread is
+// solving. The getter returns a reference into the solver, as def_rw's does: a reference taken
+// before a solve must not be written to during it.
+template <typename Solver, typename T>
+auto idle_getter(const char* name, T Solver::*member) {
+    return [name, member](Solver& self) -> T& {
+        require_idle(self, name);
+        return self.*member;
+    };
+}
+
+template <typename Solver, typename T>
+auto idle_setter(const char* name, T Solver::*member) {
+    return [name, member](Solver& self, const T& value) {
+        require_idle(self, name);
+        self.*member = value;
+    };
+}
+
 // OSQPEigenSolver's update methods size their input against init()'s (num_vars, num_cnts) with
 // assert() only, or not at all (osqp_eigen_solver.cpp, trajopt 0.35.0), and setWarmStart writes
 // the problem's variables into an init()-sized vector: a mismatch reads or writes out of range.
@@ -106,6 +182,7 @@ void require_size(const char* method, const char* what, Eigen::Index size, const
 }
 
 bool set_warm_start_checked(tsqp::QPSolver& self, const tsqp::QPProblem& qp_problem) {
+    require_idle(self, "setWarmStart");
     const auto [n_vars, n_cnts] = qp_solver_size(self);
     require_size("setWarmStart", "the problem's getNumQPVars()", qp_problem.getNumQPVars(), "num_vars", n_vars);
     require_size("setWarmStart", "the problem's getNumQPConstraints()", qp_problem.getNumQPConstraints(),
@@ -369,6 +446,8 @@ NB_MODULE(trajopt_sqp, m) {
         .attr("__doc__") = "QPProblem.setVariables with a vector that is not getNumNLPVars() long.";
     nb::exception<QPSizeError>(m, "QPSizeError", PyExc_ValueError)
         .attr("__doc__") = "QPSolver input whose size is not the (num_vars, num_cnts) of its init().";
+    nb::exception<QPSolverBusyError>(m, "QPSolverBusyError", PyExc_RuntimeError)
+        .attr("__doc__") = "A call into a QPSolver while another thread is inside its solve().";
     nb::exception<QPSolutionSizeError>(m, "QPSolutionSizeError", PyExc_ValueError)
         .attr("__doc__") = "A convex evaluator's var_vals that is not getNumQPVars() long.";
     nb::exception<NotConvexifiedError>(m, "NotConvexifiedError", PyExc_ValueError)
@@ -509,16 +588,20 @@ NB_MODULE(trajopt_sqp, m) {
 
     nb::class_<tsqp::QPSolver>(m, "QPSolver",
         "Abstract base class for QP solvers")
-        .def("init", &tsqp::QPSolver::init, "num_vars"_a, "num_cnts"_a,
+        .def("init", when_idle("init", &tsqp::QPSolver::init), "num_vars"_a, "num_cnts"_a,
              "Initialize the QP solver")
-        .def("clear", &tsqp::QPSolver::clear, "Clear the QP solver")
-        .def("solve", &tsqp::QPSolver::solve, "Solve the QP")
-        .def("getSolution", &tsqp::QPSolver::getSolution, "Get the solution vector")
-        .def("getSolverStatus", &tsqp::QPSolver::getSolverStatus, "Get solver status")
+        .def("clear", when_idle("clear", &tsqp::QPSolver::clear), "Clear the QP solver")
+        .def("solve", &solve_without_gil,
+             "Solve the QP. Releases the GIL: independent solvers solve in parallel from threads. "
+             "A solver serves one thread at a time; any call into it while another thread is in "
+             "its solve() raises QPSolverBusyError.")
+        .def("getSolution", when_idle("getSolution", &tsqp::QPSolver::getSolution), "Get the solution vector")
+        .def("getSolverStatus", when_idle("getSolverStatus", &tsqp::QPSolver::getSolverStatus), "Get solver status")
         // The QP: minimise x'Hx + g'x s.t. lower <= A x <= upper. Each update checks its size
         // against init(num_vars, num_cnts) and raises QPSizeError otherwise.
         .def("updateHessianMatrix",
              [](tsqp::QPSolver& self, const trajopt_ifopt::Jacobian& hessian) {
+                 require_idle(self, "updateHessianMatrix");
                  const auto [n_vars, n_cnts] = qp_solver_size(self);
                  require_size("updateHessianMatrix", "hessian rows", hessian.rows(), "num_vars", n_vars);
                  require_size("updateHessianMatrix", "hessian columns", hessian.cols(), "num_vars", n_vars);
@@ -527,6 +610,7 @@ NB_MODULE(trajopt_sqp, m) {
              "hessian"_a, "Set the Hessian H (sparse, num_vars square) of the objective x'Hx + g'x")
         .def("updateGradient",
              [](tsqp::QPSolver& self, const Eigen::Ref<const Eigen::VectorXd>& gradient) {
+                 require_idle(self, "updateGradient");
                  require_size("updateGradient", "gradient", gradient.size(), "num_vars",
                               qp_solver_size(self).first);
                  return self.updateGradient(gradient);
@@ -534,6 +618,7 @@ NB_MODULE(trajopt_sqp, m) {
              "gradient"_a, "Set the gradient g (num_vars)")
         .def("updateLowerBound",
              [](tsqp::QPSolver& self, const Eigen::Ref<const Eigen::VectorXd>& lower_bound) {
+                 require_idle(self, "updateLowerBound");
                  require_size("updateLowerBound", "lower_bound", lower_bound.size(), "num_cnts",
                               qp_solver_size(self).second);
                  return self.updateLowerBound(lower_bound);
@@ -541,6 +626,7 @@ NB_MODULE(trajopt_sqp, m) {
              "lower_bound"_a, "Set the constraint lower bounds (num_cnts)")
         .def("updateUpperBound",
              [](tsqp::QPSolver& self, const Eigen::Ref<const Eigen::VectorXd>& upper_bound) {
+                 require_idle(self, "updateUpperBound");
                  require_size("updateUpperBound", "upper_bound", upper_bound.size(), "num_cnts",
                               qp_solver_size(self).second);
                  return self.updateUpperBound(upper_bound);
@@ -549,6 +635,7 @@ NB_MODULE(trajopt_sqp, m) {
         .def("updateBounds",
              [](tsqp::QPSolver& self, const Eigen::Ref<const Eigen::VectorXd>& lower_bound,
                 const Eigen::Ref<const Eigen::VectorXd>& upper_bound) {
+                 require_idle(self, "updateBounds");
                  const Eigen::Index n_cnts = qp_solver_size(self).second;
                  require_size("updateBounds", "lower_bound", lower_bound.size(), "num_cnts", n_cnts);
                  require_size("updateBounds", "upper_bound", upper_bound.size(), "num_cnts", n_cnts);
@@ -557,6 +644,7 @@ NB_MODULE(trajopt_sqp, m) {
              "lower_bound"_a, "upper_bound"_a, "Set both constraint bounds (num_cnts each)")
         .def("updateLinearConstraintsMatrix",
              [](tsqp::QPSolver& self, const trajopt_ifopt::Jacobian& matrix) {
+                 require_idle(self, "updateLinearConstraintsMatrix");
                  const auto [n_vars, n_cnts] = qp_solver_size(self);
                  require_size("updateLinearConstraintsMatrix", "matrix rows", matrix.rows(), "num_cnts", n_cnts);
                  require_size("updateLinearConstraintsMatrix", "matrix columns", matrix.cols(), "num_vars", n_vars);
@@ -566,27 +654,30 @@ NB_MODULE(trajopt_sqp, m) {
         .def("setWarmStart", &set_warm_start_checked, "qp_problem"_a,
              "Seed the next solve from the problem's variables (and its slacks); a no-op while "
              "the solver's warm-start option is off")
-        .def_rw("verbosity", &tsqp::QPSolver::verbosity, "Verbosity level (0 = silent)");
+        .def_prop_rw("verbosity", idle_getter("verbosity", &tsqp::QPSolver::verbosity),
+                     idle_setter("verbosity", &tsqp::QPSolver::verbosity), "Verbosity level (0 = silent)");
 
     // ========== OSQPEigenSolver ==========
     auto osqp_eigen_solver = nb::class_<tsqp::OSQPEigenSolver, tsqp::QPSolver>(
         m, "OSQPEigenSolver", "OSQP-based QP solver");
     osqp_eigen_solver
         .def(nb::init<>())
-        .def("init", &tsqp::OSQPEigenSolver::init, "num_vars"_a, "num_cnts"_a)
-        .def("clear", &tsqp::OSQPEigenSolver::clear)
-        .def("solve", &tsqp::OSQPEigenSolver::solve)
-        .def("getSolution", &tsqp::OSQPEigenSolver::getSolution)
-        .def("getSolverStatus", &tsqp::OSQPEigenSolver::getSolverStatus)
+        .def("init", when_idle("init", &tsqp::OSQPEigenSolver::init), "num_vars"_a, "num_cnts"_a)
+        .def("clear", when_idle("clear", &tsqp::OSQPEigenSolver::clear))
+        .def("solve", &solve_without_gil)
+        .def("getSolution", when_idle("getSolution", &tsqp::OSQPEigenSolver::getSolution))
+        .def("getSolverStatus", when_idle("getSolverStatus", &tsqp::OSQPEigenSolver::getSolverStatus))
         // The bool forwarder setWarmStart (osqp_settings_bindings.h) hides QPSolver.setWarmStart(problem);
         // bind it here too
         .def("setWarmStart", &set_warm_start_checked, "qp_problem"_a,
              "Seed the next solve from the problem's variables (and its slacks); a no-op while "
              "warm-starting is off");
     // OSQP settings, forwarded to solver_->settings() (osqp_settings_bindings.h, shared with
-    // TrajOptIfoptOSQPSolverProfile).
-    bind_osqp_settings(osqp_eigen_solver,
-                       [](tsqp::OSQPEigenSolver& self) -> OsqpEigen::Settings& { return *self.solver_->settings(); });
+    // TrajOptIfoptOSQPSolverProfile). Every setter and getter goes through this accessor.
+    bind_osqp_settings(osqp_eigen_solver, [](tsqp::OSQPEigenSolver& self) -> OsqpEigen::Settings& {
+        require_idle(self, "OSQP settings");
+        return *self.solver_->settings();
+    });
 
     // ========== QPProblem (abstract base) ==========
 
@@ -805,18 +896,20 @@ NB_MODULE(trajopt_sqp, m) {
 
     nb::class_<tsqp::PIQPSolver, tsqp::QPSolver>(m, "PIQPSolver", "PIQP-based (interior point) QP solver")
         .def(nb::init<>(), "With trajopt's default PIQP settings")
-        .def_rw("settings", &tsqp::PIQPSolver::settings, "PIQP settings, applied when the solver is next set up")
+        .def_prop_rw("settings", idle_getter("settings", &tsqp::PIQPSolver::settings),
+                     idle_setter("settings", &tsqp::PIQPSolver::settings), nb::rv_policy::reference_internal,
+                     "PIQP settings, applied when the solver is next set up")
         .def_static("defaultSettings", [] {
             piqp::Settings<double> settings;
             tsqp::PIQPSolver::setDefaultPIQPSettings(settings);
             return settings;
         }, "The PIQP settings trajopt uses by default")
-        .def("reusedSetup", &tsqp::PIQPSolver::reusedSetup,
+        .def("reusedSetup", when_idle("reusedSetup", &tsqp::PIQPSolver::reusedSetup),
              "Whether the last solve reused the previous setup (only the vectors changed)")
-        .def("equalityRows", &tsqp::PIQPSolver::equalityRows, "Rows passed as equalities at the last setup")
-        .def("inequalityRows", &tsqp::PIQPSolver::inequalityRows, "Rows passed as inequalities at the last setup")
-        .def("numVars", &tsqp::PIQPSolver::numVars, "num_vars of the last init(); 0 before it")
-        .def("numConstraints", &tsqp::PIQPSolver::numConstraints, "num_cnts of the last init(); 0 before it");
+        .def("equalityRows", when_idle("equalityRows", &tsqp::PIQPSolver::equalityRows), "Rows passed as equalities at the last setup")
+        .def("inequalityRows", when_idle("inequalityRows", &tsqp::PIQPSolver::inequalityRows), "Rows passed as inequalities at the last setup")
+        .def("numVars", when_idle("numVars", &tsqp::PIQPSolver::numVars), "num_vars of the last init(); 0 before it")
+        .def("numConstraints", when_idle("numConstraints", &tsqp::PIQPSolver::numConstraints), "num_cnts of the last init(); 0 before it");
 
     // ========== TrustRegionSQPSolver ==========
 

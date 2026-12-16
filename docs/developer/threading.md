@@ -15,7 +15,7 @@ callback deadlock against a writer on another thread (see
 until upstream synchronises their caches (see [Upstream](#upstream-plugin-factory-caches)).
 
 !!! success "Confirmed"
-    `audit-gil`: 64 releases, all listed (macOS arm64, 2026-11-08). The audit's contract tests (`pixi run -e audit
+    `audit-gil`: 142 releases, all listed (macOS arm64, 2026-12-16). The audit's contract tests (`pixi run -e audit
     audit-test`), the run-time release tests and the full test suite passed at 47 releases
     (macOS arm64, Python 3.14, 2026-10-24).
 
@@ -192,6 +192,10 @@ re-ranks a recording, for instance after the list changed.
   is inside the call if the call dropped the GIL. The worker repeats the call until the main
   thread has run, so a fast call is still caught. A call that holds the GIL fails
   deterministically.
+- `tests/trajopt_sqp/test_qp_solver_threads.py`: independent `PIQPSolver`s and `OSQPEigenSolver`s
+  solved from a thread pool are faster than the serial loop and bitwise equal to it, and a solver
+  another thread is solving refuses every call with `QPSolverBusyError` (#539). The release itself
+  is checked by the oracle in `tests/test_gil_entry_points.py`.
 - `tests/test_gil_hotspots.py`: the hotspot report's attribution rules on py-spy's raw format,
   and the call counter on a real binding.
 - `tests/tesseract_motion_planners/test_trajopt_ifopt_planner.py` (`_TASK_COMPOSER_RELEASE`): a
