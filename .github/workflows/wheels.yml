@@ -222,7 +222,9 @@ jobs:
 
   build-win:
     name: native-win-${{ matrix.config.arch }}
-    timeout-minutes: 180
+    # A new runner image can miss every cached vcpkg package: 2.8 h to compile them, then about 1 h
+    # for colcon, the wheel and the tests of three Pythons.
+    timeout-minutes: 300
     runs-on: windows-2022
     strategy:
       fail-fast: false
