@@ -11,3 +11,6 @@ void bind_eigen_geometry(nb::module_& m);
 
 // spdlog-backed tesseract logging: Logger, the sinks, log records and handlers (common_logging.cpp).
 void bind_logging(nb::module_& m);
+
+// SplineFunction, SplineInputError and interpolateCubicSpline (common_interpolators.cpp).
+void bind_interpolators(nb::module_& m);

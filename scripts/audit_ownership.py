@@ -27,9 +27,10 @@ BINDING_GLOB = "*.cpp"
 MODULE_ENTRY = re.compile(r"^NB_MODULE\(\s*(\w+)\s*,", re.MULTILINE)
 # Module -> its parts in registration order (the order NB_MODULE calls their `bind_*`).
 MODULE_PARTS: dict[str, tuple[str, ...]] = {
-    "common": ("common_eigen", "common_logging"),
+    "common": ("common_eigen", "common_logging", "common_interpolators"),
     "environment": ("environment_commands",),
     "task_composer": ("task_composer_plugin_factory", "task_composer_anypoly"),
+    "time_parameterization": ("time_parameterization_dynamics",),
     "trajopt_ifopt": ("trajopt_ifopt_collision",),
 }
 # Sources in src/bindings/ that are linked into a module but bind nothing (no `nb::`): no part.

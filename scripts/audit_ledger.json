@@ -193,6 +193,12 @@
     "StderrSink": {
       "wont_fix": "Binds `spdlog::sinks::stderr_color_sink_mt`, the sink tesseract's default logger starts with; no tesseract header declares it."
     },
+    "SplineInputError(ValueError)": {
+      "wont_fix": "The C++ base, `std::invalid_argument`, is not a bound type; the Python exception takes its standard Python counterpart, `ValueError`."
+    },
+    "SplineInputError.__init__": {
+      "wont_fix": "The Python exception is bound (`SplineInputError(ValueError)`); the C++ constructor is how the spline raises it, not API."
+    },
     "StringAttribute": {
       "wont_fix": "tinyxml2 helper; tinyxml2 is never exposed to Python."
     },
@@ -321,9 +327,6 @@
     },
     "tesseract/common/clone_cache.h": {
       "wont_fix": "No reason recorded (phaseB PE-M13)."
-    },
-    "tesseract/common/interpolators.h": {
-      "issue": "#522"
     },
     "tesseract/common/ply_io.h": {
       "wont_fix": "`createMeshFromPath` reads PLY files."
@@ -628,8 +631,8 @@
     }
   },
   "time_parameterization": {
-    "tesseract/time_parameterization/toppra/rigid_body_dynamics.h": {
-      "issue": "#522"
+    "Payload.__init__": {
+      "wont_fix": "Spells the C++ aggregate initialization `{link, mass, center_of_mass, inertia}`; the last two default to zero, as their members do."
     }
   },
   "trajopt_ifopt": {

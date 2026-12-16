@@ -3,7 +3,7 @@
  * @brief nanobind bindings for tesseract_time_parameterization
  */
 
-#include "tesseract_nb.h"
+#include "time_parameterization_bindings.h"
 
 #include <utility>
 
@@ -95,6 +95,9 @@ NB_MODULE(time_parameterization, m) {
     nb::module_::import_("tesseract_robotics.command_language");
     // Import Environment so TimeParameterization.compute's signature names the Python type
     nb::module_::import_("tesseract_robotics.environment");
+    // Import SceneGraph and SceneState so RigidBodyDynamics' signature names the Python types
+    nb::module_::import_("tesseract_robotics.scene_graph");
+    nb::module_::import_("tesseract_robotics.state_solver");
 
     // ========== InstructionsTrajectory ==========
     nb::exception<StaleTrajectoryError>(m, "StaleTrajectoryError", PyExc_RuntimeError)
@@ -287,6 +290,8 @@ NB_MODULE(time_parameterization, m) {
         .def("computeWithReport", &tp::ToppraParameterization::computeWithReport,
              "composite_instruction"_a, "env"_a, "profiles"_a, nb::call_guard<nb::gil_scoped_release>(),
              "As compute, and reports how far the limits are used along the resulting motion.");
+
+    bind_rigid_body_dynamics(m);  // time_parameterization_dynamics.cpp
 
     // ========== Utilities ==========
     nb::exception<ScalingsLengthError>(m, "ScalingsLengthError", PyExc_ValueError)
