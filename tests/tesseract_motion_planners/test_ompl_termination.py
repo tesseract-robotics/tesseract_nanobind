@@ -5,6 +5,7 @@ otherwise. A seeded plan runs in a fresh process (`run_child`): `RNG_setSeed` mu
 planning starts in that process.
 """
 
+import itertools
 import math
 import time
 
@@ -753,6 +754,19 @@ def _solves_until_converged(lengths: list[float], window: int, epsilon: float) -
     return None
 
 
+def _judged_by_the_loop(lengths: list[float]) -> list[float]:
+    """The pricings the optimize loop made, which are what feeds the monitor.
+
+    Since 2.0.2 OMPL also prices each path when the planner files it. With one planner the two
+    alternate: the path just filed, then the loop's price of the shortest one filed so far.
+    """
+    filed, judged = lengths[0::2], lengths[1::2]
+    assert len(filed) == len(judged), f"a path was filed and not judged: {lengths}"
+    shortest = list(itertools.accumulate(filed, min))
+    assert judged == shortest, f"the loop judged {judged}, the shortest filed were {shortest}"
+    return judged
+
+
 def _child_recorded_convergence(seed: int) -> dict:
     RNG_setSeed(seed)
     robot, joint_names = sphere_scene()
@@ -781,7 +795,7 @@ def test_cost_convergence_discriminates():
         assert parse_segment_terminations(child["message"]) == [
             SEGMENT(R.COST_CONVERGED, deadline_reached=False)
         ]
-        lengths = child["lengths"]
+        lengths = _judged_by_the_loop(child["lengths"])
         assert _solves_until_converged(lengths, CONVERGENCE_WINDOW, DISCRIMINATING_EPSILON) == len(
             lengths
         ), f"seed {seed}: priced {len(lengths)} solves of lengths {lengths}"

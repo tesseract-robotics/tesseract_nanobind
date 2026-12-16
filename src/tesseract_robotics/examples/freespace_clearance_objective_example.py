@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import math
 import sys
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -223,7 +224,7 @@ class FirstPathNotPricedError(LookupError):
 
 
 class ThresholdNotFromFirstPathError(RuntimeError):
-    """The `threshold` case's objective did not judge exactly one cost at a threshold from it."""
+    """The `threshold` case's threshold is not the one its first judged cost sets."""
 
 
 class NodeInfoMissingError(LookupError):
@@ -389,11 +390,15 @@ def closest_approaches(robot: Robot, result: PlanningResult) -> list[Clearance]:
 class FirstPathThreshold(MultiOptimizationObjective):
     """A weighted objective whose cost threshold comes from the first cost the planner judges.
 
-    The planner prices its best exact path in C++ and asks `isSatisfied`. On the first finite cost
-    this sets the threshold to `threshold_for` that cost, one double above it, so OMPL's strict
-    test holds for that same path: the loop ends at the first solution, whatever the draw. An
-    anytime planner (BIT*, AIT*, EIT*) asks at +inf before it holds a path; such a cost sets
-    nothing and is judged against the threshold as it stands.
+    OMPL prices each path a planner files and asks `isSatisfied`; the optimize loop then asks
+    again with the cheapest path's cost. The first finite cost sets the threshold to
+    `threshold_for` that cost, one double above it, so OMPL's strict test holds for that path and
+    for any cheaper one: the loop ends at the first solution, whatever the draw. An anytime
+    planner (BIT*, AIT*, EIT*) asks at +inf before it holds a path; such a cost sets nothing and
+    is judged against the threshold as it stands.
+
+    Parallel planners ask from their own threads, so a lock makes each call one step: only one
+    cost is ever the first.
 
     Attributes:
         verdicts: Per call, the planner's cost (rad) and the verdict returned, in call order.
@@ -401,6 +406,7 @@ class FirstPathThreshold(MultiOptimizationObjective):
 
     def __init__(self, si) -> None:
         super().__init__(si)
+        self._judging = threading.Lock()
         self.verdicts: list[tuple[float, bool]] = []
 
     def threshold_for(self, first_cost_rad: float) -> float:
@@ -421,12 +427,13 @@ class FirstPathThreshold(MultiOptimizationObjective):
 
     def isSatisfied(self, cost: Cost) -> bool:
         """OMPL's strict cost < threshold, the threshold set from the first finite cost judged."""
-        if math.isfinite(cost.value()) and not any(
-            math.isfinite(cost_rad) for cost_rad, _verdict in self.verdicts
-        ):
-            self.setCostThreshold(Cost(self.threshold_for(cost.value())))
-        verdict = super().isSatisfied(cost)
-        self.verdicts.append((cost.value(), verdict))
+        with self._judging:
+            if math.isfinite(cost.value()) and not any(
+                math.isfinite(cost_rad) for cost_rad, _verdict in self.verdicts
+            ):
+                self.setCostThreshold(Cost(self.threshold_for(cost.value())))
+            verdict = super().isSatisfied(cost)
+            self.verdicts.append((cost.value(), verdict))
         return verdict
 
 
@@ -625,22 +632,21 @@ def run_case(
 
 
 def check_first_path_threshold(objective: FirstPathThreshold) -> None:
-    """Check that the `threshold` case's objective judged one cost, at a threshold from it.
+    """Check that the `threshold` case's threshold is the one its first judged cost sets.
 
-    The loop's first `isSatisfied` call prices the first exact path; at one double above that
-    cost the strict test holds, so the loop asks no more.
+    How often OMPL asks is its own affair: 1.7.0 asked once per solve, 2.0.2 and later also ask
+    for each path a planner files. That the loop ended on this threshold is the termination
+    reason's to say (`check_termination_reasons`).
 
     Args:
         objective: The `threshold` profile's `FirstPathThreshold`, after its plan.
 
     Raises:
-        ThresholdNotFromFirstPathError: it judged no cost or more than one, or its threshold is
-            not `threshold_for` the first.
+        ThresholdNotFromFirstPathError: it judged no cost, or its threshold is not
+            `threshold_for` the first.
     """
-    if len(objective.verdicts) != 1:
-        raise ThresholdNotFromFirstPathError(
-            f"the objective judged {len(objective.verdicts)} costs, expected 1: {objective.verdicts}"
-        )
+    if not objective.verdicts:
+        raise ThresholdNotFromFirstPathError("the objective judged no cost")
     first = objective.first_path_cost_rad
     threshold = objective.getCostThreshold().value()
     if threshold != objective.threshold_for(first):
@@ -678,8 +684,8 @@ def run(
     Raises:
         PlanningFailedError: a case did not plan.
         ObjectiveNotUsedError: the Python objective was not built exactly once.
-        ThresholdNotFromFirstPathError: with `cost_threshold=None`, the objective did not judge
-            exactly one cost at the threshold that cost sets.
+        ThresholdNotFromFirstPathError: with `cost_threshold=None`, the objective judged no cost,
+            or its threshold is not the one the first cost sets.
         NodeInfoMissingError: a plan has not exactly one OMPL node info.
         TerminationReasonError: a case's OMPL solve ended for another reason than
             `EXPECTED_TERMINATION`'s.

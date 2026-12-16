@@ -1207,7 +1207,7 @@ def _child_clearance_run() -> dict:
 FIRST_SOLUTION = 1
 
 
-def _child_first_path(exact: bool) -> dict:
+def _child_first_path(exact: bool, num_planners: int) -> dict:
     """The `threshold` case's first path, judged at its own cost (`exact`) or one double above.
 
     Returns the reason tokens, the objective's verdicts, and whether `first_path_cost_rad` raised
@@ -1237,7 +1237,7 @@ def _child_first_path(exact: bool) -> dict:
         profile,
         ex.PLANNING_TIME_S,
         composer=composer,
-        num_planners=ex.NUM_PLANNERS,
+        num_planners=num_planners,
         max_solutions=FIRST_SOLUTION,
     )
     return {
@@ -1247,22 +1247,29 @@ def _child_first_path(exact: bool) -> dict:
     }
 
 
-def _first_path(exact: bool) -> dict:
+def _first_path(exact: bool, num_planners: int) -> dict:
     from tests.tesseract_motion_planners.ompl_helpers import run_child
 
     return run_child(
-        __name__, "_child_first_path", exact, timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S
+        __name__,
+        "_child_first_path",
+        exact,
+        num_planners,
+        timeout_s=_seed_report().SEED_CHILD_TIMEOUT_S,
     )
 
 
 @pytest.mark.ompl
 @pytest.mark.planning
 def test_first_path_threshold_is_met_one_double_above_the_path():
-    """One double above the first path's own cost, the planner's strict test holds for it."""
-    judged = _first_path(exact=False)
+    """One double above the first path's own cost, the planner's strict test holds for it.
+
+    With the example's planners: OMPL 2 judges each path they file, and the first one counts.
+    """
+    judged = _first_path(exact=False, num_planners=_clearance_example().NUM_PLANNERS)
     assert judged["unpriced_raised"]
     assert judged["termination"] == ["OBJECTIVE_SATISFIED"]
-    ((cost, verdict),) = judged["verdicts"]
+    cost, verdict = judged["verdicts"][0]
     assert cost > 0
     assert verdict is True
 
@@ -1270,10 +1277,14 @@ def test_first_path_threshold_is_met_one_double_above_the_path():
 @pytest.mark.ompl
 @pytest.mark.planning
 def test_first_path_threshold_at_the_paths_own_cost_is_not_met():
-    """At the first path's own cost the strict test fails: the threshold must sit above it."""
-    judged = _first_path(exact=True)
+    """At the first path's own cost the strict test fails: the threshold must sit above it.
+
+    One planner: a second one may file a cheaper path, which meets the threshold.
+    """
+    judged = _first_path(exact=True, num_planners=1)
     assert judged["termination"] == ["MAX_SOLUTIONS"]
-    ((cost, verdict),) = judged["verdicts"]
+    # One path, so one cost, however often OMPL asks about it.
+    ((cost, verdict),) = {tuple(judgement) for judgement in judged["verdicts"]}
     assert cost > 0
     assert verdict is False
 
@@ -1405,10 +1416,10 @@ def test_clearance_run_races_only_when_asked(monkeypatch):
     [
         pytest.param(
             lambda: _JudgedStandIn(
-                [(CANNED_FIRST_PATH_COST_RAD, False), (CANNED_FIRST_PATH_COST_RAD - 1.0, True)],
-                math.nextafter(CANNED_FIRST_PATH_COST_RAD, math.inf),
+                [(CANNED_FIRST_PATH_COST_RAD, True), (CANNED_FIRST_PATH_COST_RAD + 1.0, True)],
+                math.nextafter(CANNED_FIRST_PATH_COST_RAD + 1.0, math.inf),
             ),
-            id="two costs judged",
+            id="threshold from the second cost",
         ),
         pytest.param(
             lambda: _JudgedStandIn([(CANNED_FIRST_PATH_COST_RAD, True)], math.inf),
@@ -1421,6 +1432,20 @@ def test_clearance_run_refuses_a_threshold_not_from_the_first_path(monkeypatch, 
     ex = _clearance_example()
     with pytest.raises(ex.ThresholdNotFromFirstPathError):
         _canned_run(monkeypatch, REASONS_AS_BUILT, judged=judged)
+
+
+@pytest.mark.ompl
+def test_clearance_run_accepts_every_path_its_planners_file(monkeypatch):
+    """OMPL 2 judges each path a planner files, then the cheapest: only the first sets the threshold."""
+    first = CANNED_FIRST_PATH_COST_RAD
+
+    def judged():
+        return _JudgedStandIn(
+            [(first, True), (first + 1.0, False), (first, True)], math.nextafter(first, math.inf)
+        )
+
+    cases = _canned_run(monkeypatch, REASONS_AS_BUILT, judged=judged)
+    assert cases["threshold"]["first_path_cost_rad"] == first
 
 
 @pytest.mark.ompl

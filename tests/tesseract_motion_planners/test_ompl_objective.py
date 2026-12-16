@@ -7,6 +7,7 @@ Scene: the KUKA IIWA sweep around the sphere of `freespace_hybrid_example.py`.
 """
 
 import math
+import threading
 import time
 
 import pytest
@@ -47,6 +48,8 @@ pytestmark = pytest.mark.ompl
 LONG_PLANNING_TIME_S = 10.0
 # A threshold-satisfied solve on this scene takes well under 1 s; 2 s is the bound.
 THRESHOLD_SOLVE_BOUND_S = 2.0
+# How long the first thread stays inside `threshold_for`, so an unguarded second one gets in.
+SECOND_THREAD_WINDOW_S = 1.0
 CLEARANCE_WEIGHT = 0.5
 # Joint count of the IIWA's manipulator group: the length of every state stateCost sees.
 IIWA_DOF = 7
@@ -287,9 +290,10 @@ def test_python_is_satisfied_ends_the_loop(iiwa_sphere_env):  # noqa: F811
     assert parse_segment_terminations(response.message) == [
         SegmentTermination(OMPLTerminationReason.OBJECTIVE_SATISFIED, deadline_reached=False)
     ]
-    assert len(profile.objective.costs) == 1
-    assert math.isfinite(profile.objective.costs[0])
-    assert profile.objective.costs[0] > 0
+    # One planner and one solution: one cost, however often OMPL asks about it.
+    (cost,) = set(profile.objective.costs)
+    assert math.isfinite(cost)
+    assert cost > 0
 
 
 def test_python_is_satisfied_false_runs_to_the_count(iiwa_sphere_env):  # noqa: F811
@@ -302,7 +306,8 @@ def test_python_is_satisfied_false_runs_to_the_count(iiwa_sphere_env):  # noqa: 
     assert parse_segment_terminations(response.message) == [
         SegmentTermination(OMPLTerminationReason.MAX_SOLUTIONS, deadline_reached=False)
     ]
-    assert len(profile.objective.costs) == DEFAULT_MAX_SOLUTIONS
+    # Every solution was judged; since 2.0.2 OMPL asks more than once about each.
+    assert len(profile.objective.costs) >= DEFAULT_MAX_SOLUTIONS
 
 
 def test_python_is_satisfied_wrong_type(iiwa_sphere_env):  # noqa: F811
@@ -400,4 +405,55 @@ def test_first_path_threshold_skips_costs_before_a_path(iiwa_sphere_env):  # noq
         "verdicts": [False, True],
         "first_path_cost_rad": STRICT_COMPARE_COST,
         "threshold": math.nextafter(STRICT_COMPARE_COST, math.inf),
+    }
+
+
+def test_first_path_threshold_is_set_once_by_two_planner_threads(iiwa_sphere_env):  # noqa: F811
+    """Planner threads judge at once (OMPL 2 prices each path they file): one cost sets the threshold.
+
+    The first thread is held while it computes the threshold, and the second judges its own cost
+    meanwhile: it must wait, not set the threshold again.
+    """
+    from tesseract_robotics.examples.freespace_clearance_objective_example import (
+        FirstPathThreshold,
+    )
+
+    first_cost, second_cost = STRICT_COMPARE_COST, 2.0 * STRICT_COMPARE_COST
+
+    class HeldThreshold(FirstPathThreshold):
+        def __init__(self, si):
+            super().__init__(si)
+            self.set_from: list[float] = []
+            self.computing = threading.Event()
+            self.second_judged = threading.Event()
+
+        def threshold_for(self, first_cost_rad):
+            self.set_from.append(first_cost_rad)
+            self.computing.set()
+            self.second_judged.wait(SECOND_THREAD_WINDOW_S)
+            return super().threshold_for(first_cost_rad)
+
+    def check(si):
+        objective = HeldThreshold(si)
+        objective.addObjective(PathLengthOptimizationObjective(si), 1.0)
+
+        def second():
+            objective.computing.wait()
+            objective.isSatisfied(Cost(second_cost))
+            objective.second_judged.set()
+
+        thread = threading.Thread(target=second)
+        thread.start()
+        objective.isSatisfied(Cost(first_cost))
+        thread.join()
+        return {
+            "set_from": objective.set_from,
+            "verdicts": objective.verdicts,
+            "threshold": objective.getCostThreshold().value(),
+        }
+
+    assert _probe(iiwa_sphere_env, check) == {
+        "set_from": [first_cost],
+        "verdicts": [(first_cost, True), (second_cost, False)],
+        "threshold": math.nextafter(first_cost, math.inf),
     }
