@@ -54,7 +54,7 @@ LINUX_CXXFLAGS = "-include stdexcept"
 # Coal and its tesseract contact-manager plugin, as the 0.36 reference build: no
 # Python interface, tests, docs or qhull; no hpp-fcl compatibility headers; no plugin benchmarks.
 # Traversal statistics on: the plugin reads coal's BV-test counters (coal/traversal_stats.h,
-# coal-library/coal#919) and refuses to build against a coal that does not count.
+# coal-library/coal#920) and refuses to build against a coal that does not count.
 # Coal finds its jrl-cmakemodules as the colcon package of that name (dependencies.rosinstall).
 # Per package, through a colcon meta file (colcon appends a package's meta cmake-args to the
 # command line's), so the other packages configure exactly as on public main.
