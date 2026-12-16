@@ -338,17 +338,22 @@ for the bound API.
 `run()` raises a named error when one of its claims fails.
 
 `run()` as shipped does not leave the `threshold` case to chance. Its objective records every
-cost the planner judges and the verdict returned. The loop's first `isSatisfied` call prices the
-first exact path, sets the threshold one double above that cost, and holds. So the loop ends at the
-first solution however fast the machine is (`deadline_reached=false`). After planning, `run()`
-checks that the objective judged exactly one cost and that its threshold is the one that cost sets
-(`check_first_path_threshold`); otherwise it raises `ThresholdNotFromFirstPathError`.
+cost the planner judges and the verdict returned. The first `isSatisfied` call has the cost of the
+first path a planner files, sets the threshold one double above it, and holds. Two planners run, so
+the second may file a path too; the loop then judges the cheapest, which meets the threshold
+whichever it is. So the loop ends at the first solution however fast the machine is
+(`deadline_reached=false`). Both planners call from their own thread, so a lock keeps the second
+from setting the threshold again. After planning, `run()` checks that the threshold is the one the
+first cost sets (`check_first_path_threshold`); otherwise it raises
+`ThresholdNotFromFirstPathError`. It does not count the calls: how often OMPL asks changed between
+1.7.0 and 2.0.2.
 
 Two tests pin the strict test at the first path's own cost, with no seed. Each plans the
 `threshold` case to its first solution in a fresh process.
 `test_first_path_threshold_is_met_one_double_above_the_path` ends `OBJECTIVE_SATISFIED`;
 `test_first_path_threshold_at_the_paths_own_cost_is_not_met`, whose threshold is the cost itself,
-ends `MAX_SOLUTIONS`. `cost_threshold=COST_THRESHOLD` asks for the fixed-threshold race
+ends `MAX_SOLUTIONS`. It plans with one planner: a second could file a cheaper path, which meets
+that threshold. `cost_threshold=COST_THRESHOLD` asks for the fixed-threshold race
 explicitly, and the miss rates above then apply. The test
 (`test_freespace_clearance_objective_example_reports_reasons`) runs `run()` with its defaults in a
 fresh process. The checks:
@@ -368,7 +373,7 @@ Each case's reason is the OMPL node's own report, read from its status message
 |---|---|
 | `PlanningFailedError` | a case did not plan |
 | `ObjectiveNotUsedError` | the Python objective was not built exactly once |
-| `ThresholdNotFromFirstPathError` | the `threshold` case's objective judged no cost or more than one, or its threshold is not the one its first cost sets |
+| `ThresholdNotFromFirstPathError` | the `threshold` case's objective judged no cost, or its threshold is not the one its first cost sets |
 | `FirstPathNotPricedError` | a `FirstPathThreshold` is asked for its first path's cost before the planner judged one |
 | `NodeInfoMissingError` | a plan has not exactly one OMPL node info |
 | `TerminationReasonError` | a case's OMPL solve ended for another reason than the one it is built to end on |
@@ -511,7 +516,7 @@ Every number on this page, traced to its source. "Figure run" is one run of
 | How often a first path meets the threshold | two planners: 7 of 30 first paths cost 3.482 rad or more; one planner: 16 of 30, of which seeds 1, 5, 6, 10, 12, 17, 25, 26, 27 improved below it; at the cap with no threshold 7 of 30 one-planner loops ended at or above it | `COST_THRESHOLD`'s comment; `scripts/ompl_cost_distribution.py` batches F2, F1, B1 |
 | The Python price is the planner's cost | thresholds 0.1 % above and below a path's Python price flip which path ends the loop, on 5 seeds | `test_path_cost_matches_cpp`; `scripts/ompl_cost_distribution.py` |
 | The loop improves on a first path that misses the threshold | one planner: the first `PROBE_SEEDS` seed whose `optimize = False` path costs at least 3.482 rad; the threshold case returns another path below it | `test_threshold_improves_on_a_first_path_that_misses_it` |
-| `run()` as shipped ends the threshold case at the first solution | no seed, two planners: the objective judges one cost and its threshold is the next double up; the planner's strict test fails at a path's own cost and holds one double above it; the default run ends `OBJECTIVE_SATISFIED deadline_reached=false` | `FirstPathThreshold`, `check_first_path_threshold`; `test_first_path_threshold_is_met_one_double_above_the_path`, `test_first_path_threshold_at_the_paths_own_cost_is_not_met`, `test_freespace_clearance_objective_example_reports_reasons` |
+| `run()` as shipped ends the threshold case at the first solution | no seed, two planners: the objective's threshold is the next double above the first cost it judges, also when two planner threads judge at once; the planner's strict test fails at a path's own cost and holds one double above it; the default run ends `OBJECTIVE_SATISFIED deadline_reached=false` | `FirstPathThreshold`, `check_first_path_threshold`; `test_first_path_threshold_is_met_one_double_above_the_path`, `test_first_path_threshold_at_the_paths_own_cost_is_not_met`, `test_first_path_threshold_is_set_once_by_two_planner_threads`, `test_freespace_clearance_objective_example_reports_reasons` |
 | Seed 1's first path misses the threshold | `FIRST_SOLUTION` after 0.043 s, price 3.5413 rad, length 3.7016 rad; ladder rungs 1 to 7 hold the same path | figure run; Figure 3 |
 | The threshold case stops at the first path below the threshold | `OBJECTIVE_SATISFIED` after 0.655 s at 3.4487 rad; search probes with `max_solutions` 1, 2, 4, 6, 7 ended `MAX_SOLUTIONS`, 8 ended `OBJECTIVE_SATISFIED`, so k = 8; its path equals rungs 8, 10 and 20 | figure run (`first_true`, `check_ladder_consistency`); Figure 3 |
 | The solver's threshold stops at the same path | `COST_THRESHOLD` after 0.761 s at 3.4487 rad; path equals rungs 8, 10 and 20 | figure run; Figure 3 |
