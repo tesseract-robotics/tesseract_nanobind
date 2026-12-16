@@ -446,6 +446,20 @@ class TestRobot:
         assert j1["lower"] > -4.0
         assert j1["upper"] < 4.0
 
+    def test_fk_and_joint_limits_need_no_ik_solver(self):
+        """Neither uses IK, so a group that is only a list of joints has both (#529)."""
+        robot = Robot.from_tesseract_support(
+            "lbr_iiwa_14_r820", GeneralResourceLocator(paths=[get_tesseract_resource_path()])
+        )
+        joints = [0.1, -0.2, 0.3, -1.2, 0.5, 0.6, 0.7]
+        assert_pose_close(
+            robot.fk("manipulator_joint_group", joints, "tool0"),
+            robot.fk("manipulator", joints, "tool0"),
+        )
+        assert robot.get_joint_limits("manipulator_joint_group") == robot.get_joint_limits(
+            "manipulator"
+        )
+
     def test_ik_basic(self, robot):
         """Test basic inverse kinematics computation."""
         # First do FK to get a known reachable pose
