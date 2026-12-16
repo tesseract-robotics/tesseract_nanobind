@@ -93,6 +93,7 @@ weighted by its coefficients (see [the QP problem](trajopt_sqp.md#the-qp-problem
 | `JointJerkConstraint` (bounds) | Per-joint jerk band | a range splits into two one-sided rows (the default) |
 | `CartPosConstraint` (pose) | TCP pose at a waypoint | equality |
 | `CartPosConstraint` (per-axis) | TCP pose with free axes and bands | per axis |
+| `CartPosConstraint` (two states) | One frame at a state relative to another frame at another state | equality or per axis |
 | `CartLineConstraint` | TCP on a line segment between two poses | equality |
 | `CartAxisConeConstraint` | A link axis within a half angle of a target axis; rotation about it free | one-sided (upper), in radians |
 | `CartAxisAlignConstraint` | A link axis along a target axis; rotation about it free | equality (two rows), in radians |

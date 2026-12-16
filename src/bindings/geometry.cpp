@@ -387,6 +387,12 @@ NB_MODULE(geometry, m) {
                    std::to_string(self.getD()) + ")";
         });
 
+    nb::enum_<tg::MeshMaterialAlphaMode>(m, "MeshMaterialAlphaMode",
+                                         "How the alpha of the base color is read (glTF 2.0 material.alphaMode)")
+        .value("OPAQUE", tg::MeshMaterialAlphaMode::OPAQUE, "Alpha is ignored")
+        .value("MASK", tg::MeshMaterialAlphaMode::MASK, "Alpha below the cutoff is discarded, the rest is opaque")
+        .value("BLEND", tg::MeshMaterialAlphaMode::BLEND, "Alpha blends the mesh with the background");
+
     // MeshMaterial - PBR material properties
     nb::class_<tg::MeshMaterial>(m, "MeshMaterial")
         .def(nb::init<>())
@@ -395,7 +401,36 @@ NB_MODULE(geometry, m) {
         .def("getBaseColorFactor", &tg::MeshMaterial::getBaseColorFactor, "Get base color (RGBA)")
         .def("getMetallicFactor", &tg::MeshMaterial::getMetallicFactor, "Get metallic factor (0-1)")
         .def("getRoughnessFactor", &tg::MeshMaterial::getRoughnessFactor, "Get roughness factor (0-1)")
-        .def("getEmissiveFactor", &tg::MeshMaterial::getEmissiveFactor, "Get emissive factor (RGBA)");
+        .def("getEmissiveFactor", &tg::MeshMaterial::getEmissiveFactor, "Get emissive factor (RGBA)")
+        .def("getAlphaMode", &tg::MeshMaterial::getAlphaMode, "Get how the base color's alpha is read")
+        .def("getAlphaCutoff", &tg::MeshMaterial::getAlphaCutoff, "Get the alpha cutoff, used in alpha mode MASK")
+        .def("getDoubleSided", &tg::MeshMaterial::getDoubleSided, "Whether both sides of a face are rendered")
+        .def("getEmissiveStrength", &tg::MeshMaterial::getEmissiveStrength, "Get the emissive factor's multiplier")
+        .def("getNormalScale", &tg::MeshMaterial::getNormalScale, "Get the scale of the normal texture's X and Y")
+        .def("getOcclusionStrength", &tg::MeshMaterial::getOcclusionStrength,
+             "Get the occlusion texture's strength (0-1)")
+        .def("setBaseColorFactor", &tg::MeshMaterial::setBaseColorFactor, "base_color_factor"_a,
+             "Set base color (RGBA)")
+        .def("setMetallicFactor", &tg::MeshMaterial::setMetallicFactor, "metallic_factor"_a,
+             "Set metallic factor (0-1)")
+        .def("setRoughnessFactor", &tg::MeshMaterial::setRoughnessFactor, "roughness_factor"_a,
+             "Set roughness factor (0-1)")
+        .def("setEmissiveFactor", &tg::MeshMaterial::setEmissiveFactor, "emissive_factor"_a,
+             "Set emissive factor (RGBA)")
+        .def("setAlphaMode", &tg::MeshMaterial::setAlphaMode, "alpha_mode"_a,
+             "Set how the base color's alpha is read")
+        .def("setAlphaCutoff", &tg::MeshMaterial::setAlphaCutoff, "alpha_cutoff"_a,
+             "Set the alpha cutoff, used in alpha mode MASK")
+        .def("setDoubleSided", &tg::MeshMaterial::setDoubleSided, "double_sided"_a,
+             "Set whether both sides of a face are rendered")
+        .def("setEmissiveStrength", &tg::MeshMaterial::setEmissiveStrength, "emissive_strength"_a,
+             "Set the emissive factor's multiplier")
+        .def("setNormalScale", &tg::MeshMaterial::setNormalScale, "normal_scale"_a,
+             "Set the scale of the normal texture's X and Y")
+        .def("setOcclusionStrength", &tg::MeshMaterial::setOcclusionStrength, "occlusion_strength"_a,
+             "Set the occlusion texture's strength (0-1)")
+        .def("__eq__", &tg::MeshMaterial::operator==, TNB_EQ_ATTRS)
+        .def("__ne__", &tg::MeshMaterial::operator!=, TNB_NE_ATTRS);
 
     nb::enum_<tg::MeshTextureType>(m, "MeshTextureType", "The material slot a MeshTexture is applied to (glTF 2.0)")
         .value("BASE_COLOR", tg::MeshTextureType::BASE_COLOR)
@@ -404,14 +439,31 @@ NB_MODULE(geometry, m) {
         .value("OCCLUSION", tg::MeshTextureType::OCCLUSION)
         .value("EMISSIVE", tg::MeshTextureType::EMISSIVE);
 
+    nb::enum_<tg::MeshTextureWrapMode>(m, "MeshTextureWrapMode",
+                                       "Texture coordinates outside 0 to 1 (glTF 2.0 sampler.wrapS / wrapT)")
+        .value("REPEAT", tg::MeshTextureWrapMode::REPEAT)
+        .value("CLAMP_TO_EDGE", tg::MeshTextureWrapMode::CLAMP_TO_EDGE)
+        .value("MIRRORED_REPEAT", tg::MeshTextureWrapMode::MIRRORED_REPEAT);
+
+    nb::enum_<tg::MeshTextureFilter>(m, "MeshTextureFilter",
+                                     "Texture filtering (glTF 2.0 sampler.magFilter / minFilter)")
+        .value("DEFAULT", tg::MeshTextureFilter::DEFAULT, "Not given in the mesh file; the renderer chooses")
+        .value("NEAREST", tg::MeshTextureFilter::NEAREST)
+        .value("LINEAR", tg::MeshTextureFilter::LINEAR)
+        .value("NEAREST_MIPMAP_NEAREST", tg::MeshTextureFilter::NEAREST_MIPMAP_NEAREST)
+        .value("LINEAR_MIPMAP_NEAREST", tg::MeshTextureFilter::LINEAR_MIPMAP_NEAREST)
+        .value("NEAREST_MIPMAP_LINEAR", tg::MeshTextureFilter::NEAREST_MIPMAP_LINEAR)
+        .value("LINEAR_MIPMAP_LINEAR", tg::MeshTextureFilter::LINEAR_MIPMAP_LINEAR);
+
     // MeshTexture - texture with UV coordinates
     nb::class_<tg::MeshTexture>(m, "MeshTexture")
         // Neither argument takes None: upstream stores both unchecked (mesh_material.cpp), but a
         // texture without an image or UVs is never valid. texture_image must be a jpg or png (mesh_material.h).
         .def("__init__", [](tg::MeshTexture* self, tc::Resource::Ptr texture_image, const tc::VectorVector2d& uvs,
-                            tg::MeshTextureType type) {
-            new (self) tg::MeshTexture(std::move(texture_image), std::make_shared<const tc::VectorVector2d>(uvs), type);
-        }, "texture_image"_a, "uvs"_a, "type"_a = tg::MeshTextureType::BASE_COLOR,
+                            tg::MeshTextureType type, unsigned uv_channel) {
+            new (self) tg::MeshTexture(std::move(texture_image), std::make_shared<const tc::VectorVector2d>(uvs), type,
+                                       uv_channel);
+        }, "texture_image"_a, "uvs"_a, "type"_a = tg::MeshTextureType::BASE_COLOR, "uv_channel"_a = 0U,
            "Create a texture from a jpg or png image resource and per-vertex UVs, for one material slot")
         .def("getType", &tg::MeshTexture::getType, "Get the material slot the texture is applied to")
         .def("getTextureImage", &tg::MeshTexture::getTextureImage, "Get the texture image resource")
@@ -419,7 +471,17 @@ NB_MODULE(geometry, m) {
             auto uvs = self.getUVs();
             if (!uvs) return tc::VectorVector2d();
             return *uvs;
-        }, "Get UV coordinates");
+        }, "Get UV coordinates")
+        .def("getUVChannel", &tg::MeshTexture::getUVChannel, "Get the mesh's UV channel the coordinates come from")
+        .def("getWrapU", &tg::MeshTexture::getWrapU, "Get the wrap mode along U")
+        .def("getWrapV", &tg::MeshTexture::getWrapV, "Get the wrap mode along V")
+        .def("getMagFilter", &tg::MeshTexture::getMagFilter, "Get the magnification filter")
+        .def("getMinFilter", &tg::MeshTexture::getMinFilter, "Get the minification filter")
+        .def("setWrap", &tg::MeshTexture::setWrap, "wrap_u"_a, "wrap_v"_a, "Set the wrap modes along U and V")
+        .def("setFilters", &tg::MeshTexture::setFilters, "mag_filter"_a, "min_filter"_a,
+             "Set the magnification and minification filters")
+        .def("__eq__", &tg::MeshTexture::operator==, TNB_EQ_ATTRS)
+        .def("__ne__", &tg::MeshTexture::operator!=, TNB_NE_ATTRS);
 
     nb::exception<MeshFaceCountError>(m, "MeshFaceCountError", PyExc_ValueError).attr("__doc__") =
         "A mesh constructor's face_count disagrees with the number of faces its faces array describes.";
@@ -537,7 +599,21 @@ NB_MODULE(geometry, m) {
              "Get the signed distance at a point in the field's local frame.\n"
              "A function-backed field evaluates its sampler directly; a grid-backed field interpolates\n"
              "(see setInterpolation), with the point clamped to the domain. A sparse field returns +inf\n"
-             "where it has no answer.")
+             "where it has no answer; getDistanceLowerBound tells there whether the surface is far or unknown.")
+        .def("getDistanceLowerBound", [](const tg::SignedDistanceField& self, const Eigen::Vector3d& point) {
+            bool answered = false;
+            const double bound = self.getDistanceLowerBound(point, &answered);
+            return std::make_pair(bound, answered);
+        }, "point"_a,
+             "Get (bound, answered) at a point in the field's local frame. With answered True, bound is\n"
+             "getDistance(point). Otherwise it is how near the surface may be: at least the band clamp where\n"
+             "a sparse field is saturated outside the surface, -inf where it has no data or the point is\n"
+             "outside the domain.")
+        .def("mayAnswerIn", [](const tg::SignedDistanceField& self, const Eigen::Vector3d& box_min,
+                               const Eigen::Vector3d& box_max) {
+            return self.mayAnswerIn(Eigen::AlignedBox3d(box_min, box_max));
+        }, "box_min"_a, "box_max"_a,
+             "Whether getDistance may be finite somewhere in the box (local frame) within the domain")
         .def("getGradient", &tg::SignedDistanceField::getGradient, "point"_a,
              "Get the gradient of the signed distance at a point in the field's local frame (not normalized)")
         .def("getDistanceAndGradient", [](const tg::SignedDistanceField& self, const Eigen::Vector3d& point) {

@@ -213,6 +213,11 @@ field = createDiscreteSignedDistanceField(
 field.getDistance(np.zeros(3))   # -0.5
 ```
 
+A sparse field's `getDistance` returns `inf` both far from the surface and where it has no data.
+`getDistanceLowerBound(point)` returns `(bound, answered)` and tells them apart: with `answered`
+False, `bound` is at least the band clamp where the surface is far, and `-inf` where it is unknown.
+`mayAnswerIn(box_min, box_max)` asks whether any point of a box has an answer.
+
 Pass `batched=True` to receive every sample point as one `(N, 3)` float64 array and return `N`
 distances — the fast path for a vectorised or GPU evaluator, and one Python call instead of
 `dimensions.prod()`:
@@ -388,7 +393,7 @@ mesh = toTriangleMesh(box, tolerance=0.01, origin=origin)
 Surface material properties.
 
 ```python
-from tesseract_robotics.geometry import MeshMaterial
+from tesseract_robotics.geometry import MeshMaterial, MeshMaterialAlphaMode
 import numpy as np
 
 material = MeshMaterial(
@@ -398,7 +403,12 @@ material = MeshMaterial(
     np.zeros(4),                     # emissive_factor (RGBA)
 )
 material.getBaseColorFactor()
+material.setDoubleSided(True)
+material.setAlphaMode(MeshMaterialAlphaMode.MASK)  # alpha below getAlphaCutoff() is discarded
 ```
+
+Every property has a getter and a setter: the four above, `AlphaMode`, `AlphaCutoff`, `DoubleSided`,
+`EmissiveStrength`, `NormalScale` and `OcclusionStrength`. `==` compares all of them.
 
 ### MeshTexture
 
@@ -419,6 +429,10 @@ texture.getType()                   # MeshTextureType.BASE_COLOR, the default
 A mesh loaded from glTF lists one texture per material slot it uses, so `mesh.getTextures()` can hold
 a normal map or a roughness map. Pick one by `getType()`, not by position: `MeshTextureType` has
 `BASE_COLOR`, `METALLIC_ROUGHNESS`, `NORMAL`, `OCCLUSION` and `EMISSIVE`.
+
+`getWrapU()` and `getWrapV()` (`MeshTextureWrapMode`) and `getMagFilter()` and `getMinFilter()`
+(`MeshTextureFilter`) are the file's sampler settings; `setWrap(wrap_u, wrap_v)` and
+`setFilters(mag_filter, min_filter)` change them. `==` compares settings, UVs and the image's bytes.
 
 `texture_image` must be a jpg or png resource. Neither argument takes `None` (`TypeError`): upstream
 stores both without checking them, but a texture without an image or UVs is never valid.

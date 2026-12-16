@@ -120,3 +120,21 @@ def test_adding_a_constraint_on_a_standalone_var_to_a_problem_raises():
         problem.addCostSet(
             ti.JointPosConstraint(np.zeros(2), var, np.ones(2)), tsqp.CostPenaltyType.SQUARED
         )
+
+
+def test_set_var_bounds_replaces_bounds_and_clamps_the_values():
+    node = _node("n0", 0.5)
+    node.setVarBounds("joints", [ti.Bounds(-0.2, 0.2), ti.Bounds(0.0, 1.0)])
+    np.testing.assert_allclose(node.getVar("joints").value(), [0.2, 0.6])
+    assert [(b.getLower(), b.getUpper()) for b in node.getBounds()[:2]] == [(-0.2, 0.2), (0.0, 1.0)]
+
+
+def test_set_var_bounds_refuses_bad_input():
+    node = _node("n0", 0.0)
+    with pytest.raises(IndexError):
+        node.setVarBounds("nope", [ti.Bounds(0.0, 1.0)])
+    with pytest.raises(RuntimeError):
+        node.setVarBounds("joints", [ti.Bounds(0.0, 1.0)])
+    assembled = ti.NodesVariables("trajectory", [node]).getNodes()[0]
+    with pytest.raises(RuntimeError, match="change bounds"):
+        assembled.setVarBounds("time", [ti.Bounds(0.0, 1.0)])
