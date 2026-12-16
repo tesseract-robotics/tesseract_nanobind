@@ -102,8 +102,10 @@ passes.
   job runs it on 3.12 on a fresh runner per platform, the only suite run a pull request
   gets; on pushes, tags, scheduled and manual runs each build job also runs it on 3.13,
   3.14 and 3.15. Linux also checks that the wheel bundles no libstdc++. On macOS arm64,
-  `test-wheel-openmp` installs the wheel into the `wheel-openmp` pixi env and checks it
-  shares the environment's OpenMP runtime.
+  `test-artifacts` then runs the `test_wheel_openmp` action on the same runner: it installs
+  the wheel into the `wheel-openmp` pixi env and checks it shares the environment's OpenMP
+  runtime. It is not a job of its own because hosted macOS runners are scarce, and a job that
+  gets none is cancelled.
 - **`packaging-tests` job.** `packaging/tests` covers the scripts this workflow runs
   (`wheel_cache.py`, `repair_macos_wheel.py`, `check_wheel_sources.py`) and the support
   package's metadata. It lies outside the suite's `testpaths` and needs no bindings, so it
@@ -114,8 +116,7 @@ passes.
 
 `wheels.yml` runs on pull requests, on pushes to `main` and `dev*` branches, on
 tags matching `X.Y.Z.W` or `X.Y.Z.WrcN`, weekly on a schedule and on manual dispatch.
-On a tag, the `publish` job (after `packaging-tests`, every build job, `test-artifacts` row
-and `test-wheel-openmp`)
+On a tag, the `publish` job (after `packaging-tests`, every build job and `test-artifacts` row)
 checks that every wheel's version equals the tag and uploads all platforms at once
 with PyPI trusted publishing from the `pypi` environment. The version is the tag:
 `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TESSERACT_ROBOTICS_NANOBIND` is set from the tag

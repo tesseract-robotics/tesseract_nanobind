@@ -102,9 +102,9 @@ the script rewrites the wheel's RECORD metadata.
 
 `scripts/check_wheel_openmp.py` checks both import orders and the actual dyld
 image paths. Plain consumers must load exactly one bundled runtime; the
-`test-wheel-openmp` CI job must load exactly the environment runtime and pass
-Descartes planning tests. Both this job and fresh-runner artifact tests gate
-publishing. In the `--lib-dir` mode the wheel workflow uses, the repair leaves
+`test_wheel_openmp` action must load exactly the environment runtime and pass
+Descartes planning tests. It runs in the macOS `test-artifacts` job, after the
+suite, and gates publishing with it. In the `--lib-dir` mode the wheel workflow uses, the repair leaves
 the plugin YAML unchanged.
 
 The current Homebrew runtime is built for macOS 15.0, above the 12.0 deployment
