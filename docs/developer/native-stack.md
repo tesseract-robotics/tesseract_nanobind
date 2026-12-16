@@ -74,8 +74,9 @@ the stack from it beside the wheel's. The colcon stage passes
 `TESSERACT_CONTACT_MANAGERS_PLUGIN_PATH`, `TESSERACT_KINEMATICS_PLUGIN_PATH`,
 `TESSERACT_VISUALIZATION_PLUGIN_PATH` and `TESSERACT_TASK_COMPOSER_PLUGIN_PATH` as the placeholder
 `@PLUGIN_PATH@` (`PLUGIN_PATH_VARIABLES`), which names no directory: the wheel loads its factories
-by path through the binding's anchors. It needs tesseract `c2c50332` and tesseract_planning
-`719de13c`, whose CMake takes these from `-D` instead of setting them unconditionally.
+by path through the binding's anchors. It needs the pinned forks of tesseract
+and tesseract_planning (tesseract-robotics/tesseract_planning#851): their CMake takes these from
+`-D`, where upstream `master` sets them unconditionally.
 `repair_macos_wheel.py` refuses a wheel whose bundled images still carry the build lib directory
 as a string (`BakedBuildPathError`); `--allow-baked-build-path` downgrades it to a warning.
 

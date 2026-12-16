@@ -277,6 +277,10 @@ running a plan:
 `addConstraintSet` and the others with `addCostSet` and the matching penalty type (`SQUARED`,
 `ABSOLUTE`, `HINGE`).
 
+The planner holds a `fixed` waypoint at its initial joint values: it sets both bounds of the node's
+`"position"` variable to them. The default move profile marks a constrained joint waypoint without
+tolerances as fixed.
+
 ```python
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptDefaultCompositeProfile,

@@ -264,7 +264,8 @@ NB_MODULE(_motion_planners_trajopt_ifopt, m) {
             nb::for_getter(nb::sig("def node(self, /) -> tesseract_robotics.trajopt_ifopt._trajopt_ifopt.Node | None")),
             "The waypoint's variable node (owned by this object), or None")
         .def_rw("fixed", &tp::TrajOptIfoptWaypointInfo::fixed,
-            "Whether the waypoint is fixed (no collision terms at this step)");
+            "Whether the waypoint is fixed: the planner holds the node's \"position\" variable at its "
+            "initial value, and the collision terms treat it as constant");
 
     // ========== TrajOptIfoptMoveProfile (base, was TrajOptIfoptPlanProfile) ==========
     // Python may subclass it and override create (PyTrajOptIfoptMoveProfile).
