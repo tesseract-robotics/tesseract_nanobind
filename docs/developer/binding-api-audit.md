@@ -27,7 +27,7 @@ tesseract `30b5024d` · tesseract_planning `67d0bb16` · trajopt `569b5a18` · l
 | task_composer_planning | 70 | 0 | 0 | 21 | 0 | 14 |
 | time_parameterization | 133 | 0 | 1 | 12 | 0 | 14 |
 | trajopt_ifopt | 334 | 10 | 0 | 47 | 0 | 4 |
-| trajopt_sqp | 192 | 2 | 11 | 34 | 0 | 8 |
+| trajopt_sqp | 193 | 1 | 16 | 34 | 0 | 8 |
 | urdf | 4 | 5 | 0 | 0 | 0 | 0 |
 
 Quoted C++ names in the stubs of audited modules (unbound type, or a missing `nb::module_::import_`):
@@ -1467,7 +1467,6 @@ None.
 | C++ symbol | kind | header:line | missing overload (arity) | issue |
 |---|---|---|---|---|
 | `PIQPSolver.setDefaultPIQPSettings` | method | trajopt_sqp/piqp_solver.h:61 | — | won't fix: Fills an out-param; `PIQPSolver.defaultSettings()` returns the same settings. |
-| `PIQPSolver.solver` | method | trajopt_sqp/piqp_solver.h:94 | — | won't fix: unbound-dependency-type: returns `piqp::SparseSolver<double>`, which no module binds (piqp has no binding module; `PIQPSettings` is the only piqp type bound). |
 
 ### Deviations
 
@@ -1528,9 +1527,14 @@ None.
 
 None.
 
+| `PIQPInfo` | class | src/tesseract_robotics/trajopt_sqp.pyi | — | won't fix: piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings. |
+| `PIQPJVPResult` | class | src/tesseract_robotics/trajopt_sqp.pyi | — | won't fix: piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings. |
 ## urdf
+| `PIQPResult` | class | src/tesseract_robotics/trajopt_sqp.pyi | — | won't fix: piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings. |
 
 ### Gaps
+| `PIQPStatus` | enum | src/tesseract_robotics/trajopt_sqp.pyi | — | won't fix: piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings. |
+| `PIQPVJPResult` | class | src/tesseract_robotics/trajopt_sqp.pyi | — | won't fix: piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings. |
 
 | C++ symbol | kind | header:line | missing overload (arity) | issue |
 |---|---|---|---|---|

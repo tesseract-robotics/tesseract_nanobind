@@ -119,6 +119,70 @@ trajopt_ifopt::Jacobian compressed(const trajopt_ifopt::Jacobian& matrix) {
     copy.makeCompressed();
     return copy;
 }
+
+// PIQP's result read when PIQP has none
+struct PIQPNotRunError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+using PIQPSparseSolver = piqp::SparseSolver<double>;
+using PIQPSparseMatrix = piqp::SparseMat<double, int>;
+
+// A copy of the last solve's result. PIQP sizes the result's vectors at its first setup and
+// writes its info at a solve: before the first setup the vectors are empty and the info is
+// uninitialized memory, and after a solve PIQP refused (unsolved, invalid settings) the vectors
+// are allocated but unset. Neither is handed to Python.
+piqp::Result<double> piqp_result(const PIQPSparseSolver& solver) {
+    const piqp::Result<double>& result = solver.result();
+    if (result.x.size() == 0)
+        throw PIQPNotRunError("PIQP has no result: no solve has reached it");
+    const piqp::Status status = result.info.status;
+    if (status == piqp::Status::PIQP_UNSOLVED || status == piqp::Status::PIQP_INVALID_SETTINGS)
+        throw PIQPNotRunError(std::string("PIQP did not run on the last solve (status: ") +
+                              piqp::status_to_string(status) + "); it has no result");
+    return result;
+}
+
+// jvp() and vjp() take each perturbation or gradient as an optional reference
+piqp::optional<piqp::CVecRef<double>> piqp_ref(const std::optional<Eigen::VectorXd>& vector) {
+    if (!vector.has_value())
+        return piqp::nullopt;
+    return piqp::CVecRef<double>(*vector);
+}
+
+piqp::optional<piqp::CSparseMatRef<double, int>> piqp_ref(const std::optional<PIQPSparseMatrix>& matrix) {
+    if (!matrix.has_value())
+        return piqp::nullopt;
+    return piqp::CSparseMatRef<double, int>(*matrix);
+}
+
+// The primal, dual and slack vectors of piqp::Variables<double>, as copies: PIQP resizes and
+// overwrites its own at the next setup or solve. Bound on the result (the values) and on the
+// jvp result (their tangents).
+template <typename Class>
+void bind_piqp_variables(Class& cls) {
+    using Record = typename Class::Type;
+    cls.def_prop_ro("x", [](const Record& self) -> Eigen::VectorXd { return self.x; },
+                    "Primal variables (num_vars)")
+        .def_prop_ro("y", [](const Record& self) -> Eigen::VectorXd { return self.y; },
+                     "Duals of the equality rows, in equalityRows() order")
+        .def_prop_ro("z_l", [](const Record& self) -> Eigen::VectorXd { return self.z_l; },
+                     "Duals of the inequality rows' lower bounds, in inequalityRows() order")
+        .def_prop_ro("z_u", [](const Record& self) -> Eigen::VectorXd { return self.z_u; },
+                     "Duals of the inequality rows' upper bounds, in inequalityRows() order")
+        .def_prop_ro("z_bl", [](const Record& self) -> Eigen::VectorXd { return self.z_bl; },
+                     "Duals of the variable lower bounds (num_vars; 0 where a variable has none)")
+        .def_prop_ro("z_bu", [](const Record& self) -> Eigen::VectorXd { return self.z_bu; },
+                     "Duals of the variable upper bounds (num_vars; 0 where a variable has none)")
+        .def_prop_ro("s_l", [](const Record& self) -> Eigen::VectorXd { return self.s_l; },
+                     "Slacks of the inequality rows' lower bounds, in inequalityRows() order")
+        .def_prop_ro("s_u", [](const Record& self) -> Eigen::VectorXd { return self.s_u; },
+                     "Slacks of the inequality rows' upper bounds, in inequalityRows() order")
+        .def_prop_ro("s_bl", [](const Record& self) -> Eigen::VectorXd { return self.s_bl; },
+                     "Slacks of the variable lower bounds (num_vars)")
+        .def_prop_ro("s_bu", [](const Record& self) -> Eigen::VectorXd { return self.s_bu; },
+                     "Slacks of the variable upper bounds (num_vars)");
+}
 }  // namespace
 
 // A QPProblem used after the SQPCallback call it was handed to has returned
@@ -369,6 +433,8 @@ NB_MODULE(trajopt_sqp, m) {
         .attr("__doc__") = "QPProblem.setVariables with a vector that is not getNumNLPVars() long.";
     nb::exception<QPSizeError>(m, "QPSizeError", PyExc_ValueError)
         .attr("__doc__") = "QPSolver input whose size is not the (num_vars, num_cnts) of its init().";
+    nb::exception<PIQPNotRunError>(m, "PIQPNotRunError", PyExc_RuntimeError)
+        .attr("__doc__") = "PIQP's result read before a solve reached PIQP, or after one it refused to run.";
     nb::exception<QPSolutionSizeError>(m, "QPSolutionSizeError", PyExc_ValueError)
         .attr("__doc__") = "A convex evaluator's var_vals that is not getNumQPVars() long.";
     nb::exception<NotConvexifiedError>(m, "NotConvexifiedError", PyExc_ValueError)
@@ -758,7 +824,19 @@ NB_MODULE(trajopt_sqp, m) {
         .value("sparse_ldlt_eq_cond", piqp::KKTSolver::sparse_ldlt_eq_cond)
         .value("sparse_ldlt_ineq_cond", piqp::KKTSolver::sparse_ldlt_ineq_cond)
         .value("sparse_ldlt_cond", piqp::KKTSolver::sparse_ldlt_cond)
-        .value("sparse_multistage", piqp::KKTSolver::sparse_multistage);
+        .value("sparse_multistage", piqp::KKTSolver::sparse_multistage,
+               "Block-tridiagonal-arrow factorization of a multistage QP; needs PIQP built with BLASFEO")
+        .value("sparse_multistage_parallel", piqp::KKTSolver::sparse_multistage_parallel,
+               "sparse_multistage across threads; needs PIQP built with BLASFEO and OpenMP");
+
+    nb::enum_<piqp::Status>(m, "PIQPStatus", "PIQP's status of a solve, a jvp or a vjp")
+        .value("PIQP_SOLVED", piqp::Status::PIQP_SOLVED)
+        .value("PIQP_MAX_ITER_REACHED", piqp::Status::PIQP_MAX_ITER_REACHED)
+        .value("PIQP_PRIMAL_INFEASIBLE", piqp::Status::PIQP_PRIMAL_INFEASIBLE)
+        .value("PIQP_DUAL_INFEASIBLE", piqp::Status::PIQP_DUAL_INFEASIBLE)
+        .value("PIQP_NUMERICS", piqp::Status::PIQP_NUMERICS)
+        .value("PIQP_UNSOLVED", piqp::Status::PIQP_UNSOLVED)
+        .value("PIQP_INVALID_SETTINGS", piqp::Status::PIQP_INVALID_SETTINGS);
 
     auto piqp_settings = nb::class_<piqp::Settings<double>>(m, "PIQPSettings", "PIQP solver settings (piqp::Settings<double>)");
     piqp_settings
@@ -790,7 +868,18 @@ NB_MODULE(trajopt_sqp, m) {
         .def_rw("iterative_refinement_static_regularization_eps", &piqp::Settings<double>::iterative_refinement_static_regularization_eps, "Iterative refinement static regularization")
         .def_rw("iterative_refinement_static_regularization_rel", &piqp::Settings<double>::iterative_refinement_static_regularization_rel, "Iterative refinement relative static regularization")
         .def_rw("verbose", &piqp::Settings<double>::verbose, "Print solver progress")
-        .def_rw("compute_timings", &piqp::Settings<double>::compute_timings, "Measure the solver timings");
+        .def_rw("compute_timings", &piqp::Settings<double>::compute_timings, "Measure the solver timings")
+        // PIQP 0.8's derivatives. __eq__ below does not compare these four until
+        // tesseract_planning's settings_utils.h does (trajopt#638).
+        .def_rw("enable_derivatives", &piqp::Settings<double>::enable_derivatives,
+                "Allocate the workspace jvp() and vjp() need; read when PIQP is set up")
+        .def_rw("derivative_smoothing", &piqp::Settings<double>::derivative_smoothing,
+                "Differentiate at the nearby point whose slacks times duals equal derivative_smoothing_mu, "
+                "not at the solution: smooth across active-set changes, at the cost of a bias")
+        .def_rw("derivative_smoothing_mu", &piqp::Settings<double>::derivative_smoothing_mu,
+                "The smoothing parameter mu")
+        .def_rw("derivative_smoothing_max_iter", &piqp::Settings<double>::derivative_smoothing_max_iter,
+                "Maximum Newton iterations to find the smoothed point");
     // tesseract::motion_planners::operator== (piqp/settings_utils.h): relative tolerance of float
     // epsilon (no absolute floor) on the floating-point fields, exact on the rest. ADL does not
     // find it from piqp::Settings, so the operator is named.
@@ -803,7 +892,146 @@ NB_MODULE(trajopt_sqp, m) {
         }, TNB_NE_ATTRS);
     piqp_settings.attr("__hash__") = nb::none();  // mutable value type, as bind_value_equality
 
-    nb::class_<tsqp::PIQPSolver, tsqp::QPSolver>(m, "PIQPSolver", "PIQP-based (interior point) QP solver")
+    // What a solve leaves in PIQP, in PIQP's form of the QP (PIQPSolver's docstring). Every record
+    // is a copy taken when it is read: PIQP overwrites its own at the next setup, solve, jvp or vjp.
+    nb::class_<piqp::Info<double>>(m, "PIQPInfo", "PIQP's report of a solve (piqp::Info<double>)")
+        .def_ro("status", &piqp::Info<double>::status, "How the solve ended")
+        .def_ro("iter", &piqp::Info<double>::iter, "Interior point iterations")
+        .def_ro("rho", &piqp::Info<double>::rho, "Final primal proximal penalty")
+        .def_ro("delta", &piqp::Info<double>::delta, "Final augmented Lagrangian penalty")
+        .def_ro("mu", &piqp::Info<double>::mu, "Mean product of slack and dual over the finite bounds, at the last iteration")
+        .def_ro("primal_res", &piqp::Info<double>::primal_res, "Primal residual, compared to eps_abs")
+        .def_ro("primal_res_rel", &piqp::Info<double>::primal_res_rel, "Relative primal residual, compared to eps_rel")
+        .def_ro("dual_res", &piqp::Info<double>::dual_res, "Dual residual, compared to eps_abs")
+        .def_ro("dual_res_rel", &piqp::Info<double>::dual_res_rel, "Relative dual residual, compared to eps_rel")
+        .def_ro("primal_obj", &piqp::Info<double>::primal_obj, "Primal objective, 1/2 x'Px + c'x")
+        .def_ro("dual_obj", &piqp::Info<double>::dual_obj, "Dual objective")
+        .def_ro("duality_gap", &piqp::Info<double>::duality_gap, "Duality gap, compared to eps_duality_gap_abs")
+        .def_ro("duality_gap_rel", &piqp::Info<double>::duality_gap_rel, "Relative duality gap, compared to eps_duality_gap_rel")
+        .def_ro("factor_retires", &piqp::Info<double>::factor_retires, "Factorization retries")
+        // The times are 0 unless settings.compute_timings was set, in seconds
+        .def_ro("setup_time", &piqp::Info<double>::setup_time,
+                "Time of the last setup [s]; a solve that reused the setup leaves it unchanged")
+        .def_ro("update_time", &piqp::Info<double>::update_time,
+                "Time to pass new bounds to a reused setup [s]; 0 after a solve that set PIQP up")
+        .def_ro("solve_time", &piqp::Info<double>::solve_time, "Time of the interior point iterations [s]")
+        .def_ro("kkt_factor_time", &piqp::Info<double>::kkt_factor_time,
+                "Part of solve_time spent factoring the KKT matrix [s]")
+        .def_ro("kkt_solve_time", &piqp::Info<double>::kkt_solve_time,
+                "Part of solve_time spent solving with the factored KKT matrix [s]")
+        .def_ro("run_time", &piqp::Info<double>::run_time,
+                "solve_time plus setup_time, or plus update_time after a solve that reused the setup [s]");
+
+    auto piqp_result_class = nb::class_<piqp::Result<double>>(
+        m, "PIQPResult",
+        "The solution of PIQP's last solve with its duals and slacks (piqp::Result<double>).\n\n"
+        "The optimality conditions it satisfies, in PIQP's form of the QP:\n"
+        "P x + c + A' y + G' (z_u - z_l) + (z_bu - z_bl) = 0, with every z >= 0.");
+    bind_piqp_variables(piqp_result_class);
+    piqp_result_class.def_prop_ro(
+        "info", [](const piqp::Result<double>& self) { return self.info; }, "PIQP's report of the solve");
+
+    auto piqp_jvp_result_class = nb::class_<piqp::JVPResult<double>>(
+        m, "PIQPJVPResult",
+        "The tangent of the solution along a perturbation of the QP data (piqp::JVPResult<double>).\n\n"
+        "Each vector is the directional derivative of the PIQPResult vector of the same name. Valid\n"
+        "only when status is PIQP_SOLVED.");
+    piqp_jvp_result_class.def_ro("status", &piqp::JVPResult<double>::status,
+                                 "PIQP_UNSOLVED before the first jvp() and after the QP changed, else the "
+                                 "status of the last jvp()");
+    bind_piqp_variables(piqp_jvp_result_class);
+
+    using PIQPVJPResult = piqp::sparse::VJPResult<double, int>;
+    nb::class_<PIQPVJPResult>(
+        m, "PIQPVJPResult",
+        "The gradient of a scalar loss with respect to the QP data (piqp::sparse::VJPResult).\n\n"
+        "Valid only when status is PIQP_SOLVED. The gradient of an infinite bound is 0.")
+        .def_ro("status", &PIQPVJPResult::status,
+                "PIQP_UNSOLVED before the first vjp() and after the QP changed, else the status of the "
+                "last vjp()")
+        .def_prop_ro("P", [](const PIQPVJPResult& self) -> PIQPSparseMatrix { return self.P; },
+                     "With respect to the symmetric P = 2H, on the upper triangle PIQPSolver passes: the "
+                     "derivative with respect to a stored off-diagonal entry is twice the entry here")
+        .def_prop_ro("A", [](const PIQPVJPResult& self) -> PIQPSparseMatrix { return self.A; },
+                     "With respect to the equality rows' coefficients, on their sparsity pattern")
+        .def_prop_ro("G", [](const PIQPVJPResult& self) -> PIQPSparseMatrix { return self.G; },
+                     "With respect to the inequality rows' coefficients, on their sparsity pattern")
+        .def_prop_ro("c", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.c; },
+                     "With respect to the gradient (num_vars)")
+        .def_prop_ro("b", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.b; },
+                     "With respect to the equality rows' right-hand side, in equalityRows() order")
+        .def_prop_ro("h_l", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.h_l; },
+                     "With respect to the inequality rows' lower bounds, in inequalityRows() order")
+        .def_prop_ro("h_u", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.h_u; },
+                     "With respect to the inequality rows' upper bounds, in inequalityRows() order")
+        .def_prop_ro("x_l", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.x_l; },
+                     "With respect to the variable lower bounds (num_vars)")
+        .def_prop_ro("x_u", [](const PIQPVJPResult& self) -> Eigen::VectorXd { return self.x_u; },
+                     "With respect to the variable upper bounds (num_vars)");
+
+    // piqp::SparseSolver<double> as PIQPSolver::solver() hands it out: what the last solve left,
+    // and the derivatives. Its setup(), update(), solve() and settings() stay unbound: PIQPSolver
+    // drives them and keeps the row partition and the reuse of the setup consistent with them.
+    nb::class_<PIQPSparseSolver>(
+        m, "PIQPSparseSolver",
+        "The PIQP solver inside a PIQPSolver (piqp::SparseSolver<double>): the result of its last\n"
+        "solve and the derivatives of that solution with respect to the QP data.\n\n"
+        "jvp() and vjp() need settings.enable_derivatives set before the solve, and a solve that\n"
+        "ended PIQP_SOLVED or PIQP_MAX_ITER_REACHED. The first call after a solve factors the KKT\n"
+        "matrix at the solution; later calls reuse the factorization. Arguments left out are zero.\n"
+        "Perturbations and gradients are in PIQP's form of the QP (see PIQPSolver).")
+        .def("result", &piqp_result,
+             "The last solve's solution, duals, slacks and info, as a copy. Raises PIQPNotRunError "
+             "before a solve has reached PIQP and after a solve PIQP refused to run.")
+        .def("jvp",
+             [](PIQPSparseSolver& self, const std::optional<PIQPSparseMatrix>& dP,
+                const std::optional<Eigen::VectorXd>& dc, const std::optional<PIQPSparseMatrix>& dA,
+                const std::optional<Eigen::VectorXd>& db, const std::optional<PIQPSparseMatrix>& dG,
+                const std::optional<Eigen::VectorXd>& dh_l, const std::optional<Eigen::VectorXd>& dh_u,
+                const std::optional<Eigen::VectorXd>& dx_l, const std::optional<Eigen::VectorXd>& dx_u) {
+                 return self.jvp(piqp_ref(dP), piqp_ref(dc), piqp_ref(dA), piqp_ref(db), piqp_ref(dG),
+                                 piqp_ref(dh_l), piqp_ref(dh_u), piqp_ref(dx_l), piqp_ref(dx_u));
+             },
+             "dP"_a = nb::none(), "dc"_a = nb::none(), "dA"_a = nb::none(), "db"_a = nb::none(),
+             "dG"_a = nb::none(), "dh_l"_a = nb::none(), "dh_u"_a = nb::none(), "dx_l"_a = nb::none(),
+             "dx_u"_a = nb::none(),
+             "Forward mode: the tangent of the solution along a perturbation of the QP data, read "
+             "with jvp_result(). dP is symmetric and only its upper triangle is read. Returns "
+             "PIQP_SOLVED when the tangent is valid; PIQP reports a perturbation of the wrong size "
+             "as PIQP_INVALID_SETTINGS.")
+        .def("jvp_result", [](const PIQPSparseSolver& self) { return self.jvp_result(); },
+             "The tangent of the last jvp(), as a copy")
+        .def("vjp",
+             [](PIQPSparseSolver& self, const std::optional<Eigen::VectorXd>& grad_x,
+                const std::optional<Eigen::VectorXd>& grad_y, const std::optional<Eigen::VectorXd>& grad_z_l,
+                const std::optional<Eigen::VectorXd>& grad_z_u, const std::optional<Eigen::VectorXd>& grad_z_bl,
+                const std::optional<Eigen::VectorXd>& grad_z_bu, const std::optional<Eigen::VectorXd>& grad_s_l,
+                const std::optional<Eigen::VectorXd>& grad_s_u, const std::optional<Eigen::VectorXd>& grad_s_bl,
+                const std::optional<Eigen::VectorXd>& grad_s_bu) {
+                 return self.vjp(piqp_ref(grad_x), piqp_ref(grad_y), piqp_ref(grad_z_l), piqp_ref(grad_z_u),
+                                 piqp_ref(grad_z_bl), piqp_ref(grad_z_bu), piqp_ref(grad_s_l),
+                                 piqp_ref(grad_s_u), piqp_ref(grad_s_bl), piqp_ref(grad_s_bu));
+             },
+             "grad_x"_a = nb::none(), "grad_y"_a = nb::none(), "grad_z_l"_a = nb::none(),
+             "grad_z_u"_a = nb::none(), "grad_z_bl"_a = nb::none(), "grad_z_bu"_a = nb::none(),
+             "grad_s_l"_a = nb::none(), "grad_s_u"_a = nb::none(), "grad_s_bl"_a = nb::none(),
+             "grad_s_bu"_a = nb::none(),
+             "Reverse mode: from the gradient of a scalar loss with respect to the solution, the "
+             "gradient of the loss with respect to the QP data, read with vjp_result(). Returns "
+             "PIQP_SOLVED when the gradient is valid; PIQP reports a gradient of the wrong size as "
+             "PIQP_INVALID_SETTINGS.")
+        .def("vjp_result", [](const PIQPSparseSolver& self) { return self.vjp_result(); },
+             "The gradient of the last vjp(), as a copy");
+
+    nb::class_<tsqp::PIQPSolver, tsqp::QPSolver>(
+        m, "PIQPSolver",
+        "PIQP-based (interior point) QP solver.\n\n"
+        "It passes the QP `x'Hx + g'x, lower <= A x <= upper` to PIQP as\n"
+        "`1/2 x'Px + c'x, A_eq x = b, h_l <= G x <= h_u, x_l <= x <= x_u` with P = 2H and c = g.\n"
+        "Rows with equal bounds are the equalities (equalityRows()); rows that store a single\n"
+        "coefficient, not zero, are variable bounds, each bound divided by its coefficient; the\n"
+        "other rows are the inequalities (inequalityRows()); rows unbounded on both sides are\n"
+        "dropped.")
         .def(nb::init<>(), "With trajopt's default PIQP settings")
         .def_rw("settings", &tsqp::PIQPSolver::settings, "PIQP settings, applied when the solver is next set up")
         .def_static("defaultSettings", [] {
@@ -813,8 +1041,15 @@ NB_MODULE(trajopt_sqp, m) {
         }, "The PIQP settings trajopt uses by default")
         .def("reusedSetup", &tsqp::PIQPSolver::reusedSetup,
              "Whether the last solve reused the previous setup (only the vectors changed)")
-        .def("equalityRows", &tsqp::PIQPSolver::equalityRows, "Rows passed as equalities at the last setup")
-        .def("inequalityRows", &tsqp::PIQPSolver::inequalityRows, "Rows passed as inequalities at the last setup")
+        .def("solver", [](tsqp::PIQPSolver& self) -> PIQPSparseSolver& { return self.solver(); },
+             nb::rv_policy::reference_internal,
+             "The PIQP solver: the result of the last solve (solution, duals, info) and its derivatives")
+        .def("equalityRows", &tsqp::PIQPSolver::equalityRows,
+             "The constraint rows passed to PIQP as equalities at its last setup, in the order of "
+             "PIQPResult.y")
+        .def("inequalityRows", &tsqp::PIQPSolver::inequalityRows,
+             "The constraint rows passed to PIQP as two-sided inequalities at its last setup, in the "
+             "order of PIQPResult.z_l and z_u")
         .def("numVars", &tsqp::PIQPSolver::numVars, "num_vars of the last init(); 0 before it")
         .def("numConstraints", &tsqp::PIQPSolver::numConstraints, "num_cnts of the last init(); 0 before it");
 

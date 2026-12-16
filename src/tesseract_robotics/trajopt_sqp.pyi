@@ -24,6 +24,11 @@ class QPSizeError(ValueError):
     QPSolver input whose size is not the (num_vars, num_cnts) of its init().
     """
 
+class PIQPNotRunError(RuntimeError):
+    """
+    PIQP's result read before a solve reached PIQP, or after one it refused to run.
+    """
+
 class QPSolutionSizeError(ValueError):
     """A convex evaluator's var_vals that is not getNumQPVars() long."""
 
@@ -751,6 +756,31 @@ class PIQPKKTSolver(enum.Enum):
     sparse_ldlt_cond = 4
 
     sparse_multistage = 5
+    """
+    Block-tridiagonal-arrow factorization of a multistage QP; needs PIQP built with BLASFEO
+    """
+
+    sparse_multistage_parallel = 6
+    """
+    sparse_multistage across threads; needs PIQP built with BLASFEO and OpenMP
+    """
+
+class PIQPStatus(enum.Enum):
+    """PIQP's status of a solve, a jvp or a vjp"""
+
+    PIQP_SOLVED = 1
+
+    PIQP_MAX_ITER_REACHED = -1
+
+    PIQP_PRIMAL_INFEASIBLE = -2
+
+    PIQP_DUAL_INFEASIBLE = -3
+
+    PIQP_NUMERICS = -8
+
+    PIQP_UNSOLVED = -9
+
+    PIQP_INVALID_SETTINGS = -10
 
 class PIQPSettings:
     """PIQP solver settings (piqp::Settings<double>)"""
@@ -954,14 +984,351 @@ class PIQPSettings:
     @compute_timings.setter
     def compute_timings(self, arg: bool, /) -> None: ...
 
+    @property
+    def enable_derivatives(self) -> bool:
+        """Allocate the workspace jvp() and vjp() need; read when PIQP is set up"""
+
+    @enable_derivatives.setter
+    def enable_derivatives(self, arg: bool, /) -> None: ...
+
+    @property
+    def derivative_smoothing(self) -> bool:
+        """
+        Differentiate at the nearby point whose slacks times duals equal derivative_smoothing_mu, not at the solution: smooth across active-set changes, at the cost of a bias
+        """
+
+    @derivative_smoothing.setter
+    def derivative_smoothing(self, arg: bool, /) -> None: ...
+
+    @property
+    def derivative_smoothing_mu(self) -> float:
+        """The smoothing parameter mu"""
+
+    @derivative_smoothing_mu.setter
+    def derivative_smoothing_mu(self, arg: float, /) -> None: ...
+
+    @property
+    def derivative_smoothing_max_iter(self) -> int:
+        """Maximum Newton iterations to find the smoothed point"""
+
+    @derivative_smoothing_max_iter.setter
+    def derivative_smoothing_max_iter(self, arg: int, /) -> None: ...
+
     def __eq__(self, other: object, /) -> bool: ...
 
     def __ne__(self, other: object, /) -> bool: ...
 
     __hash__: None = None
 
+class PIQPInfo:
+    """PIQP's report of a solve (piqp::Info<double>)"""
+
+    @property
+    def status(self) -> PIQPStatus:
+        """How the solve ended"""
+
+    @property
+    def iter(self) -> int:
+        """Interior point iterations"""
+
+    @property
+    def rho(self) -> float:
+        """Final primal proximal penalty"""
+
+    @property
+    def delta(self) -> float:
+        """Final augmented Lagrangian penalty"""
+
+    @property
+    def mu(self) -> float:
+        """
+        Mean product of slack and dual over the finite bounds, at the last iteration
+        """
+
+    @property
+    def primal_res(self) -> float:
+        """Primal residual, compared to eps_abs"""
+
+    @property
+    def primal_res_rel(self) -> float:
+        """Relative primal residual, compared to eps_rel"""
+
+    @property
+    def dual_res(self) -> float:
+        """Dual residual, compared to eps_abs"""
+
+    @property
+    def dual_res_rel(self) -> float:
+        """Relative dual residual, compared to eps_rel"""
+
+    @property
+    def primal_obj(self) -> float:
+        """Primal objective, 1/2 x'Px + c'x"""
+
+    @property
+    def dual_obj(self) -> float:
+        """Dual objective"""
+
+    @property
+    def duality_gap(self) -> float:
+        """Duality gap, compared to eps_duality_gap_abs"""
+
+    @property
+    def duality_gap_rel(self) -> float:
+        """Relative duality gap, compared to eps_duality_gap_rel"""
+
+    @property
+    def factor_retires(self) -> int:
+        """Factorization retries"""
+
+    @property
+    def setup_time(self) -> float:
+        """
+        Time of the last setup [s]; a solve that reused the setup leaves it unchanged
+        """
+
+    @property
+    def update_time(self) -> float:
+        """
+        Time to pass new bounds to a reused setup [s]; 0 after a solve that set PIQP up
+        """
+
+    @property
+    def solve_time(self) -> float:
+        """Time of the interior point iterations [s]"""
+
+    @property
+    def kkt_factor_time(self) -> float:
+        """Part of solve_time spent factoring the KKT matrix [s]"""
+
+    @property
+    def kkt_solve_time(self) -> float:
+        """Part of solve_time spent solving with the factored KKT matrix [s]"""
+
+    @property
+    def run_time(self) -> float:
+        """
+        solve_time plus setup_time, or plus update_time after a solve that reused the setup [s]
+        """
+
+class PIQPResult:
+    """
+    The solution of PIQP's last solve with its duals and slacks (piqp::Result<double>).
+
+    The optimality conditions it satisfies, in PIQP's form of the QP:
+    P x + c + A' y + G' (z_u - z_l) + (z_bu - z_bl) = 0, with every z >= 0.
+    """
+
+    @property
+    def x(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Primal variables (num_vars)"""
+
+    @property
+    def y(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the equality rows, in equalityRows() order"""
+
+    @property
+    def z_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the inequality rows' lower bounds, in inequalityRows() order"""
+
+    @property
+    def z_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the inequality rows' upper bounds, in inequalityRows() order"""
+
+    @property
+    def z_bl(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Duals of the variable lower bounds (num_vars; 0 where a variable has none)
+        """
+
+    @property
+    def z_bu(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Duals of the variable upper bounds (num_vars; 0 where a variable has none)
+        """
+
+    @property
+    def s_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the inequality rows' lower bounds, in inequalityRows() order"""
+
+    @property
+    def s_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the inequality rows' upper bounds, in inequalityRows() order"""
+
+    @property
+    def s_bl(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the variable lower bounds (num_vars)"""
+
+    @property
+    def s_bu(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the variable upper bounds (num_vars)"""
+
+    @property
+    def info(self) -> PIQPInfo:
+        """PIQP's report of the solve"""
+
+class PIQPJVPResult:
+    """
+    The tangent of the solution along a perturbation of the QP data (piqp::JVPResult<double>).
+
+    Each vector is the directional derivative of the PIQPResult vector of the same name. Valid
+    only when status is PIQP_SOLVED.
+    """
+
+    @property
+    def status(self) -> PIQPStatus:
+        """
+        PIQP_UNSOLVED before the first jvp() and after the QP changed, else the status of the last jvp()
+        """
+
+    @property
+    def x(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Primal variables (num_vars)"""
+
+    @property
+    def y(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the equality rows, in equalityRows() order"""
+
+    @property
+    def z_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the inequality rows' lower bounds, in inequalityRows() order"""
+
+    @property
+    def z_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Duals of the inequality rows' upper bounds, in inequalityRows() order"""
+
+    @property
+    def z_bl(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Duals of the variable lower bounds (num_vars; 0 where a variable has none)
+        """
+
+    @property
+    def z_bu(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        Duals of the variable upper bounds (num_vars; 0 where a variable has none)
+        """
+
+    @property
+    def s_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the inequality rows' lower bounds, in inequalityRows() order"""
+
+    @property
+    def s_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the inequality rows' upper bounds, in inequalityRows() order"""
+
+    @property
+    def s_bl(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the variable lower bounds (num_vars)"""
+
+    @property
+    def s_bu(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """Slacks of the variable upper bounds (num_vars)"""
+
+class PIQPVJPResult:
+    """
+    The gradient of a scalar loss with respect to the QP data (piqp::sparse::VJPResult).
+
+    Valid only when status is PIQP_SOLVED. The gradient of an infinite bound is 0.
+    """
+
+    @property
+    def status(self) -> PIQPStatus:
+        """
+        PIQP_UNSOLVED before the first vjp() and after the QP changed, else the status of the last vjp()
+        """
+
+    @property
+    def P(self) -> scipy.sparse.csc_matrix:
+        """
+        With respect to the symmetric P = 2H, on the upper triangle PIQPSolver passes: the derivative with respect to a stored off-diagonal entry is twice the entry here
+        """
+
+    @property
+    def A(self) -> scipy.sparse.csc_matrix:
+        """
+        With respect to the equality rows' coefficients, on their sparsity pattern
+        """
+
+    @property
+    def G(self) -> scipy.sparse.csc_matrix:
+        """
+        With respect to the inequality rows' coefficients, on their sparsity pattern
+        """
+
+    @property
+    def c(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """With respect to the gradient (num_vars)"""
+
+    @property
+    def b(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        With respect to the equality rows' right-hand side, in equalityRows() order
+        """
+
+    @property
+    def h_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        With respect to the inequality rows' lower bounds, in inequalityRows() order
+        """
+
+    @property
+    def h_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """
+        With respect to the inequality rows' upper bounds, in inequalityRows() order
+        """
+
+    @property
+    def x_l(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """With respect to the variable lower bounds (num_vars)"""
+
+    @property
+    def x_u(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+        """With respect to the variable upper bounds (num_vars)"""
+
+class PIQPSparseSolver:
+    """
+    The PIQP solver inside a PIQPSolver (piqp::SparseSolver<double>): the result of its last
+    solve and the derivatives of that solution with respect to the QP data.
+
+    jvp() and vjp() need settings.enable_derivatives set before the solve, and a solve that
+    ended PIQP_SOLVED or PIQP_MAX_ITER_REACHED. The first call after a solve factors the KKT
+    matrix at the solution; later calls reuse the factorization. Arguments left out are zero.
+    Perturbations and gradients are in PIQP's form of the QP (see PIQPSolver).
+    """
+
+    def result(self) -> PIQPResult:
+        """
+        The last solve's solution, duals, slacks and info, as a copy. Raises PIQPNotRunError before a solve has reached PIQP and after a solve PIQP refused to run.
+        """
+
+    def jvp(self, dP: scipy.sparse.csc_matrix | None = None, dc: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dA: scipy.sparse.csc_matrix | None = None, db: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dG: scipy.sparse.csc_matrix | None = None, dh_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dh_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dx_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, dx_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None) -> PIQPStatus:
+        """
+        Forward mode: the tangent of the solution along a perturbation of the QP data, read with jvp_result(). dP is symmetric and only its upper triangle is read. Returns PIQP_SOLVED when the tangent is valid; PIQP reports a perturbation of the wrong size as PIQP_INVALID_SETTINGS.
+        """
+
+    def jvp_result(self) -> PIQPJVPResult:
+        """The tangent of the last jvp(), as a copy"""
+
+    def vjp(self, grad_x: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_y: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_bl: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_z_bu: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_l: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_u: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_bl: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None, grad_s_bu: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float] | None = None) -> PIQPStatus:
+        """
+        Reverse mode: from the gradient of a scalar loss with respect to the solution, the gradient of the loss with respect to the QP data, read with vjp_result(). Returns PIQP_SOLVED when the gradient is valid; PIQP reports a gradient of the wrong size as PIQP_INVALID_SETTINGS.
+        """
+
+    def vjp_result(self) -> PIQPVJPResult:
+        """The gradient of the last vjp(), as a copy"""
+
 class PIQPSolver(QPSolver):
-    """PIQP-based (interior point) QP solver"""
+    """
+    PIQP-based (interior point) QP solver.
+
+    It passes the QP `x'Hx + g'x, lower <= A x <= upper` to PIQP as
+    `1/2 x'Px + c'x, A_eq x = b, h_l <= G x <= h_u, x_l <= x <= x_u` with P = 2H and c = g.
+    Rows with equal bounds are the equalities (equalityRows()); rows that store a single
+    coefficient, not zero, are variable bounds, each bound divided by its coefficient; the
+    other rows are the inequalities (inequalityRows()); rows unbounded on both sides are
+    dropped.
+    """
 
     def __init__(self) -> None:
         """With trajopt's default PIQP settings"""
@@ -982,11 +1349,20 @@ class PIQPSolver(QPSolver):
         Whether the last solve reused the previous setup (only the vectors changed)
         """
 
+    def solver(self) -> PIQPSparseSolver:
+        """
+        The PIQP solver: the result of the last solve (solution, duals, info) and its derivatives
+        """
+
     def equalityRows(self) -> list[int]:
-        """Rows passed as equalities at the last setup"""
+        """
+        The constraint rows passed to PIQP as equalities at its last setup, in the order of PIQPResult.y
+        """
 
     def inequalityRows(self) -> list[int]:
-        """Rows passed as inequalities at the last setup"""
+        """
+        The constraint rows passed to PIQP as two-sided inequalities at its last setup, in the order of PIQPResult.z_l and z_u
+        """
 
     def numVars(self) -> int:
         """num_vars of the last init(); 0 before it"""
