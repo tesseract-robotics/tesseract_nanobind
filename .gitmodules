@@ -11,7 +11,7 @@
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/jf---/trajopt.git
-	branch = nanobind-pin/569b5a18
+	branch = nanobind-pin/d94f3f23
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git
