@@ -115,6 +115,37 @@ option, and `setWarmStart(problem)` seeds the next solve from a convexified prob
 and slacks (a no-op while the option is off; the solver must be `init()`-ed at the problem's QP
 size, else `QPSizeError`).
 
+### Solving QPs in parallel
+
+`solve()` releases the GIL, so a thread pool solves independent QPs in parallel, one solver per QP:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+
+def loaded_solver(gradient):
+    solver = tsqp.PIQPSolver()
+    solver.init(2, 2)
+    solver.updateHessianMatrix(scipy.sparse.identity(2, format="csr"))
+    solver.updateGradient(gradient)
+    solver.updateLinearConstraintsMatrix(scipy.sparse.identity(2, format="csr"))
+    solver.updateBounds([-10.0, -10.0], [0.5, 10.0])
+    return solver
+
+
+solvers = [loaded_solver([-2.0, -float(i)]) for i in range(8)]
+with ThreadPoolExecutor(4) as pool:
+    solved = list(pool.map(lambda solver: solver.solve(), solvers))
+```
+
+The solutions are those of a serial loop to the last bit. With OSQP that takes a fixed
+`setAdaptiveRhoInterval`, because its default adapts on wall-clock time. PIQP's `jvp()` and `vjp()`
+release the GIL too.
+
+One solver serves one thread at a time. While a thread is inside it, in its own `solve()` or in a
+`TrustRegionSQPSolver`'s, any use from another thread raises `QPSolverBusyError` (a `RuntimeError`).
+An `SQPCallback` may read the QP solver of its own solve.
+
 ## Parameters and Results
 
 - `SQPParameters` — configure iteration limits, trust region, penalty

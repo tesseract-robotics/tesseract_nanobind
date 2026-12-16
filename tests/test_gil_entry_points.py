@@ -1,7 +1,7 @@
 """The GIL releases added for #124 (scripts/nogil_entry_points.yaml).
 
 scripts/audit_gil.py checks statically that every listed binding releases the GIL; these tests
-check it at run time for the entry points #124 added and for `calcManipulabilityVolume_each`,
+check it at run time for the entry points #124 added, `calcManipulabilityVolume_each` and the QP solvers,
 and that each still returns the right result with the GIL released.
 
 The oracle: with a switch interval far above the test's run time, the main thread can only run
@@ -22,6 +22,7 @@ from tesseract_robotics import (
     environment,
     get_tesseract_support_path,
     kinematics,
+    trajopt_sqp,
 )
 from tesseract_robotics import urdf as urdf_api  # `urdf` is a local in the tests below
 from tesseract_robotics.common import Isometry3d, ResourceLocator
@@ -31,6 +32,7 @@ from .tesseract_time_parameterization.test_time_parameterization import (
     _abb_program,
     abb_env,  # noqa: F401  (fixture)
 )
+from .trajopt_sqp.piqp_stage_qp import N_VARS, load, solved, stage_qp
 
 LONG_SWITCH_INTERVAL = 100.0
 # [s] A fast call opens only a short window for the main thread to wake into, and a loaded runner
@@ -266,3 +268,21 @@ def test_set_collision_objects_transform_stack_releases_gil(contact_manager):
     np.testing.assert_array_equal(
         manager.getCollisionObjectsTransform(names[-1]).matrix, stacks[0, -1]
     )
+
+
+@pytest.mark.parametrize("solver_type", [trajopt_sqp.OSQPEigenSolver, trajopt_sqp.PIQPSolver])
+def test_qp_solver_solve_releases_gil(solver_type):
+    solver = solver_type()
+    load(solver, stage_qp())
+
+    assert_releases_gil(solver.solve)
+    assert solver.solve()
+
+
+@pytest.mark.parametrize("method", ["jvp", "vjp"])
+def test_piqp_derivatives_release_gil(method):
+    solver = solved(stage_qp(), enable_derivatives=True).solver()
+    data = {"dc" if method == "jvp" else "grad_x": np.ones(N_VARS)}
+
+    assert_releases_gil(lambda: getattr(solver, method)(**data))
+    assert getattr(solver, method)(**data) == trajopt_sqp.PIQPStatus.PIQP_SOLVED

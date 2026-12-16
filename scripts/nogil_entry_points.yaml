@@ -120,6 +120,17 @@ trajopt_ifopt:
     __init__: See SingleTimestepCollisionEvaluator.__init__.
 
 trajopt_sqp:
+  QPSolver:
+    solve: >-
+      A QP solve, 0.4 ms at 200 variables and growing with the problem: pure C++ on data the solver
+      owns. A second thread on the same solver gets QPSolverBusyError (docs/developer/threading.md).
+  OSQPEigenSolver:
+    solve: See QPSolver.solve.
+  PIQPSparseSolver:
+    jvp: >-
+      Factors the KKT matrix at the solution on the first call after a solve; the perturbations are
+      converted before the release. Guarded with the PIQPSolver it belongs to.
+    vjp: See jvp.
   TrustRegionSQPSolver:
     solve: Runs the full SQP optimization.
 

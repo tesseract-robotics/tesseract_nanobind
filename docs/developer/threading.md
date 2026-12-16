@@ -186,7 +186,7 @@ re-ranks a recording, for instance after the list changed.
 - `tests/audit/test_audit_gil.py`: the audit's contract, on a fixture TU with one binding per
   release form and per non-release that must not count.
 - `tests/test_gil_entry_points.py`: run-time checks of the releases #124 added, of
-  `calcManipulabilityVolume_each` and of the contact managers' `setCollisionObjectsTransform(ids,
+  `calcManipulabilityVolume_each`, of the QP solvers' `solve`, `jvp` and `vjp`, and of the contact managers' `setCollisionObjectsTransform(ids,
   transforms)` stack overload. The oracle sets a
   switch interval far above the test's run time, so the main thread can only run while a worker
   is inside the call if the call dropped the GIL. The worker repeats the call until the main
@@ -251,6 +251,37 @@ owns a Python reference, a GIL guard or an override ticket, and none is `noexcep
 through the C API from plain functions (`PyGILState_Ensure` / `PyGILState_Release` by hand,
 `PyObject_CallMethodObjArgs`, raw references), and never drop a Python reference in a destructor.
 A thread ended mid-call leaves what it held allocated; Python is going away.
+
+## QP solvers: one thread at a time
+
+`QPSolver.solve`, `OSQPEigenSolver.solve` and PIQP's `jvp` and `vjp` release the GIL, so a thread pool
+solves independent QPs in parallel (#539). Neither solver library keeps mutable state outside the
+solver object (OSQP's interrupt handler, which does, is compiled out), so independent solvers do not
+meet. One solver is not thread-safe, and the GIL no longer protects it: the binding does.
+
+`trajopt_sqp.cpp` keeps a map from each solver a thread is inside of to that thread
+(`qp_solvers_in_use`). It is read and written only with the GIL held, so it needs no lock of its own.
+
+- `QPSolverUse` enters a solver for a scope. It is constructed before the release and destroyed after
+  the GIL is back, also when the call raises.
+- `idle(solver)` is how every other binding reaches a solver. It raises `QPSolverBusyError` when
+  another thread is inside. The answer holds for as long as the binding keeps the GIL, since entering
+  takes the GIL.
+- A `PIQPSolver` and the `PIQPSparseSolver` its `solver()` returns are one entry. `PIQPSolver.settings`
+  has an entry too: `solve()` reads the settings in place, so a `PIQPSettings` reference taken before
+  the solve can be read during it, and a write raises.
+- `TrustRegionSQPSolver.solve`, `stepSQPSolver`, `runTrustRegionLoop` and `solveQPProblem` enter their
+  `qp_solver`. The last three hold the GIL, but drive the QP solver from C++ where another thread may
+  be solving on it.
+- The thread that is inside may use the solver again: an `SQPCallback` reads the QP solver of its own
+  solve, between two QPs.
+
+The guard raises instead of waiting: two threads on one solver overwrite each other's problem even when
+they take turns, so it is a mistake in the caller. Assigning `TrustRegionSQPSolver.qp_solver` or
+`qp_problem` during its solve is not guarded.
+
+Tests: `tests/trajopt_sqp/test_qp_solver_threads.py`. It calls every public member of the solver classes
+from a second thread, and fails when a class has a member it does not call.
 
 ## Log handlers and the task-composer server gate
 
