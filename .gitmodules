@@ -19,7 +19,7 @@
 [submodule "upstream/coal"]
 	path = upstream/coal
 	url = https://github.com/jf---/coal.git
-	branch = nanobind-pin/d83b611e
+	branch = nanobind-pin/3224051c
 [submodule "upstream/tesseract_collision_coal"]
 	path = upstream/tesseract_collision_coal
 	url = https://github.com/jf---/tesseract_collision_coal.git

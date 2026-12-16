@@ -59,10 +59,10 @@
     version: e2df2bb1552848e7660d992cdc6102f70ff8c1dc
 - git:
     local-name: coal
-    # devel f27e220a + coal-library/coal#822 (GEOM_CUSTOM) + #919 (traversal counters). Branch
-    # nanobind-pin/d83b611e on the fork.
+    # devel a0c4b8c8 + coal-library/coal#822 (GEOM_CUSTOM), the head of that pull request. Branch
+    # nanobind-pin/3224051c on the fork.
     uri: https://github.com/jf---/coal.git
-    version: d83b611e3e4c3fb7f299d69eb0a91deffebc7b0e
+    version: 3224051c9cdb440fc20633dbf4de1bf64af35d33
 - git:
     local-name: tesseract_collision_coal
     # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts, the
