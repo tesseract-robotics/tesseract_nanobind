@@ -174,8 +174,8 @@ def test_main_runs_and_exits_zero(module_name, monkeypatch, tmp_path, request):
     viewers: list[TesseractViewer] = []
 
     class AnyPortViewer(TesseractViewer):
-        # Port 8000 may be taken; 0 lets the OS pick.
-        def __init__(self):
+        # Port 8000, or a main's --port, may be taken; 0 lets the OS pick.
+        def __init__(self, **_kwargs):
             super().__init__(port=0)
             viewers.append(self)
 

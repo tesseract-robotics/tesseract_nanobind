@@ -33,7 +33,8 @@ def test_sliders_mode_drives_the_cell_until_enter(monkeypatch):
     failures: list[threading.ExceptHookArgs] = []
 
     class AnyPortViewer(TesseractViewer):
-        def __init__(self):
+        # The example's --port may be taken; 0 lets the OS pick.
+        def __init__(self, **_kwargs):
             super().__init__(port=0)
             viewers.append(self)
 
@@ -61,6 +62,23 @@ def test_sliders_mode_drives_the_cell_until_enter(monkeypatch):
 
     assert not failures, failures[0].exc_value
     assert viewers, "main returned without opening the viewer"
+
+
+@pytest.mark.viewer
+def test_port_reaches_the_viewer(monkeypatch):
+    ports: list[int] = []
+
+    class RecordingViewer(TesseractViewer):
+        def __init__(self, *, port: int):
+            ports.append(port)
+            # The requested port may be taken on this machine; 0 lets the OS pick.
+            super().__init__(port=0)
+
+    monkeypatch.setattr("tesseract_robotics.viewer.TesseractViewer", RecordingViewer)
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "")
+
+    assert example.main(["--sliders", "--port", "8123"]) == 0
+    assert ports == [8123]
 
 
 @pytest.mark.viewer
