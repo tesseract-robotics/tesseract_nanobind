@@ -739,6 +739,6 @@ other `Var`-based constraints do: linking one to a set that does not hold its `V
 
 Left unbound, with the reason in `scripts/audit_ledger.json`: the REP / ROP / RTP solver plugin
 internals (`factory_utils.h`, `rtp_factory.h`, `rtp_inv_kin.h`), reached through
-`KinematicsPluginFactory`; `PIQPSolver.solver()`, which returns a `piqp::SparseSolver` no module
-binds; and `PropertyTreeBuilder` / `PropertyTree.addValidator`, since schemas are built by the C++
-type that owns them.
+`KinematicsPluginFactory`; and `PropertyTreeBuilder` / `PropertyTree.addValidator`, since schemas
+are built by the C++ type that owns them. `PIQPSolver.solver()` was unbound in 0.36.0.0 and is bound
+since (#532).

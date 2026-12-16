@@ -683,7 +683,16 @@
     "OSQPEigenSolver.getWarmStart": {
       "wont_fix": "`OsqpEigen::Settings` has setters only; the getter reads the `OSQPSettings` its setter writes."
     },
+    "PIQPInfo": {
+      "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
+    },
+    "PIQPJVPResult": {
+      "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
+    },
     "PIQPKKTSolver": {
+      "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
+    },
+    "PIQPResult": {
       "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
     },
     "PIQPSettings": {
@@ -695,8 +704,11 @@
     "PIQPSolver.setDefaultPIQPSettings": {
       "wont_fix": "Fills an out-param; `PIQPSolver.defaultSettings()` returns the same settings."
     },
-    "PIQPSolver.solver": {
-      "wont_fix": "unbound-dependency-type: returns `piqp::SparseSolver<double>`, which no module binds (piqp has no binding module; `PIQPSettings` is the only piqp type bound)."
+    "PIQPStatus": {
+      "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
+    },
+    "PIQPVJPResult": {
+      "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
     }
   },
   "urdf": {
