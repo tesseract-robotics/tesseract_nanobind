@@ -72,10 +72,10 @@ The answer has one form on every backend:
   backend reports: zero, or an arbitrary unit vector.
 - A pair of links that no joint moves is not checked: two overlapping fixtures give no contact.
 
-Bullet answers one state the same to the last bit, whatever was asked before. FCL's and Coal's
-distance solvers start from what earlier queries left, so compare their distances with a tolerance.
-Where several directions out of an overlap are equally deep, the same state can also give another of
-them as `normal`.
+Bullet and FCL answer one state the same to the last bit, whatever was asked before. Coal's
+answers can differ in the last digits, so compare its distances with a tolerance. Where several
+directions out of an overlap are equally deep, Coal can also give another of them as `normal` for
+the same state.
 
 Bad input raises a named error from `tesseract_robotics.planning.errors` instead of an answer that
 reads as collision-free:
@@ -175,11 +175,13 @@ A `ContactResult` describes two bodies, and every two-item field (`nearest_point
 out of contact.
 
 Which body lands in slot 0 is the contact manager's choice, and the bindings do not reorder it.
-It is not alphabetical and not the map key's `first()`. In a two-object test, Bullet's default
-`BulletDiscreteBVHManager` put the object added last in slot 0, `BulletDiscreteSimpleManager`
-and `FCLDiscreteBVHManager` the object added first; renaming the objects or cloning the manager
-changed neither; Coal's `CoalDiscreteBVHManager` put the object added first in slot 0 (added last
-before its links became active at the add). For a cast
+It is not alphabetical. `FCLDiscreteBVHManager` puts the link with the lower `LinkId`, the map key's
+`first()`, in slot 0, whatever was added or checked before; ids compare by a hash of the name, so
+the order is fixed but looks arbitrary. In a two-object test, Bullet's default
+`BulletDiscreteBVHManager` put the object added last in slot 0 and `BulletDiscreteSimpleManager`
+the object added first; renaming the objects or cloning the manager changed neither; Coal's
+`CoalDiscreteBVHManager` put the object added first in slot 0 (added last before its links became
+active at the add). For a cast
 of a moving object against a static one, Bullet's cast managers and `CoalCastBVHManager` put the
 moving object in slot 1.
 Treat all of this as observed, not promised: find each body by its id, as below.
@@ -361,7 +363,7 @@ differ in:
 | --- | --- | --- | --- |
 | Continuous manager | yes | no | yes |
 | Geometry beyond primitives and convex shapes | see [Collision geometry](#collision-geometry) | see there | see there |
-| Object in slot 0 ([the two slots](#which-body-is-which-the-two-slots)) | BVH: added last; Simple: added first | added first | added first |
+| Object in slot 0 ([the two slots](#which-body-is-which-the-two-slots)) | BVH: added last; Simple: added first | the lower `LinkId` | added first |
 | [Narrowphase counters](#counting-narrowphase-tests) | counts | does not count | counts |
 | A 0.1 m gap between two boxes | exact | exact | about 5e-11 m short, and about 4e-11 m apart between two queries of one manager (warm start) |
 | Contact time and local point of a cast | from the hull vertices within 1 mm of the support | no cast | from those within 1 µm: the exact time of closest approach |

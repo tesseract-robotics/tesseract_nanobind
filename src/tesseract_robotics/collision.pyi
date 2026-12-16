@@ -82,9 +82,9 @@ class ContactResult:
     subshape_id, nearest_points, nearest_points_local, transform, cc_time, cc_type, cc_transform)
     describes the same body, link_ids[k]; normal points from link_ids[0] towards link_ids[1].
 
-    Which body is slot 0 is chosen by the contact manager, not sorted: it is neither alphabetical
-    nor the ContactResultMap key's first(), and it can change with insertion order, object names,
-    the backend and the build. Resolve a body by link_ids, never by slot.
+    Which body is slot 0 is chosen by the contact manager and not alphabetical. FCL takes the
+    ContactResultMap key's first(); elsewhere it can change with insertion order, object names and
+    the build. Resolve a body by link_ids, never by slot.
     """
 
     def __init__(self) -> None: ...

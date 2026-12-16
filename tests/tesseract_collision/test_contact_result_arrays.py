@@ -54,7 +54,8 @@ WITNESS_TOL_M = 1e-3
 SLOT_0_OBJECT = {
     BULLET_DISCRETE_BVH: "added_last",
     BULLET_DISCRETE_SIMPLE: "added_first",
-    FCL_DISCRETE_BVH: "added_first",
+    # added_first until the tesseract c0b93a14 pin, where FCL checks a pair in the order of its links.
+    FCL_DISCRETE_BVH: "lower_link_id",
     # added_last until the plugin's ff666966 pin, where links became active at the add.
     COAL_DISCRETE_BVH: "added_first",
 }
@@ -461,10 +462,14 @@ def test_slot_k_fields_belong_to_link_ids_k(discrete_manager, box_x, sphere_firs
 def test_discrete_slot_0_is_the_object_the_docs_name(
     discrete_manager, discrete_manager_name, box_x, sphere_first
 ):
-    """Slot 0 holds the object added first or the one added last, whichever the backend chooses."""
+    """Slot 0 holds the object added first, added last or with the lower id, as the backend chooses."""
     a = _two_body_result(discrete_manager, box_x, sphere_first)
     first, last = ("sphere", "box") if sphere_first else ("box", "sphere")
-    expected = {"added_first": first, "added_last": last}[SLOT_0_OBJECT[discrete_manager_name]]
+    expected = {
+        "added_first": first,
+        "added_last": last,
+        "lower_link_id": min(LinkId(first), LinkId(last)).name(),
+    }[SLOT_0_OBJECT[discrete_manager_name]]
     assert a.links[a.link_index[0, 0]].name() == expected
 
 

@@ -194,9 +194,9 @@ other length raises `TypeError`. Every read returns a new list, so
 
 Entry `k` of every pair field describes the same body, `link_ids[k]`, and `normal` points from
 `link_ids[0]` towards `link_ids[1]` (moving `link_ids[1]` along it separates the pair). Which body
-is slot 0 is the contact manager's choice, not sorted: it is neither alphabetical nor the
-`ContactResultMap` key's `first()`, and it changes with the order the objects were added, their
-names, the backend and the build. Find a body by `link_ids`, never by slot.
+is slot 0 is the contact manager's choice and not alphabetical. FCL takes the `ContactResultMap` key's
+`first()`; on the other backends it is not that either, and it changes with the order the objects
+were added, their names and the build. Find a body by `link_ids`, never by slot.
 
 ### ContactResultMap
 
