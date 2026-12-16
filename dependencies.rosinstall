@@ -16,10 +16,10 @@
     # PR yet: the plugin search path override, factory error propagation, FCL's depth of a shape
     # in a mesh (#493), FCL's sphere octrees and leaf names in every octree contact (#492,
     # tesseract#1356), Bullet's one-element pools, its active list applied to links added after it,
-    # and its error naming a link that cannot be swept, + regression tests.
-    # Branch nanobind-pin/7ac3eacb on the fork.
+    # its error naming a link that cannot be swept, and FCL checking a pair in the order of its
+    # links, + regression tests. Branch nanobind-pin/c0b93a14 on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: 7ac3eacb2033e9865dee3d1c59242a694460ca61
+    version: c0b93a14192a3d342e5415b4e08acc2d711ac8fe
 - git:
     local-name: tesseract_planning
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of

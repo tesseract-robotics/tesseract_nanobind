@@ -53,6 +53,7 @@ from ..contact_manager_backends import (
     BULLET_DISCRETE_BVH,
     BULLET_DISCRETE_SIMPLE,
     DISCRETE_MANAGERS,
+    FCL_DISCRETE_BVH,
 )
 
 LOCATOR = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
@@ -73,18 +74,18 @@ N_THREAD_QUERIES = 200
 N_REUSE_QUERIES = 1000
 N_HISTORY_STATES = 100
 HISTORY_SEED = 1
-# Wide enough to report pairs that aren't touching, where FCL's link order and numerics vary, in m.
+# Wide enough to report pairs that aren't touching, which GJK answers with an iterative distance, in m.
 HISTORY_MARGIN = 0.5
 
-# Bullet answers one state the same to the last bit. FCL's and Coal's distance solvers start from
-# what earlier queries left, so their answers differ within the tolerances below.
-BIT_EXACT_MANAGERS = (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE)
+# These answer one state the same to the last bit, whatever was asked before. FCL does since its pin
+# checks a pair in the order of its links: its broad phase swaps pairs, which moved a distance by up
+# to 2.4e-5 m. Coal's answers still differ in the last digits.
+BIT_EXACT_MANAGERS = (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE, FCL_DISCRETE_BVH)
 
 # Bullet stores geometry in single precision (observed: a 0.1 m sphere reports -0.0999999976).
 # float32 eps is 1.2e-7; at the 1 m scale of these scenes, ten eps bounds the rounding, in m.
 BULLET_DISTANCE_TOL = 1.2e-6
-# FCL's GJK stops at a 1e-6 convergence tolerance and its answer depends on argument order. Worst
-# seen across 600 random states and margins up to 0.5 m: 4.8e-6 m. Twice that, rounded up, in m.
+# FCL's and Coal's GJK stop at a 1e-6 convergence tolerance. Ten of it, in m.
 FCL_DISTANCE_TOL = 1e-5
 # Witness points are less well conditioned than the distance: near-parallel faces have no unique
 # nearest point. Worst seen on the same walk: 1.8e-3 m and 4.4e-3 on a normal's components, at
@@ -230,7 +231,7 @@ def normalize_high(contacts: tuple[Contact, ...]) -> Normalized:
 
 
 def rows_match(got: Normalized, want: Normalized, plugin: str) -> bool:
-    """Bullet answers exactly. FCL and Coal give the same pairs in the same order, within tolerance."""
+    """Equal for a bit-exact manager. Coal gives the same pairs in the same order, within tolerance."""
     if plugin in BIT_EXACT_MANAGERS:
         return got == want
     if [row[:2] for row in got] != [row[:2] for row in want]:
@@ -679,8 +680,8 @@ class TestClosedForm:
         contact = spheres.contacts({"slide": x})[0]
         assert (contact.link_a, contact.link_b) == ("fixed_ball", "moving_ball")
         from_a_to_b = np.array([np.sign(x - SPHERE_GAP), 0.0, 0.0])
-        exact = active_plugin(spheres.env) in BIT_EXACT_MANAGERS
-        tol = BULLET_DISTANCE_TOL if exact else FCL_WITNESS_TOL
+        bullet = active_plugin(spheres.env) in (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE)
+        tol = BULLET_DISTANCE_TOL if bullet else FCL_WITNESS_TOL
         assert np.max(np.abs(contact.normal - from_a_to_b)) <= tol
         assert np.linalg.norm(contact.normal) == pytest.approx(1.0, abs=BULLET_DISTANCE_TOL)
 
