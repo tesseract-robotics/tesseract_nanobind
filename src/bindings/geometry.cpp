@@ -397,13 +397,23 @@ NB_MODULE(geometry, m) {
         .def("getRoughnessFactor", &tg::MeshMaterial::getRoughnessFactor, "Get roughness factor (0-1)")
         .def("getEmissiveFactor", &tg::MeshMaterial::getEmissiveFactor, "Get emissive factor (RGBA)");
 
+    nb::enum_<tg::MeshTextureType>(m, "MeshTextureType", "The material slot a MeshTexture is applied to (glTF 2.0)")
+        .value("BASE_COLOR", tg::MeshTextureType::BASE_COLOR)
+        .value("METALLIC_ROUGHNESS", tg::MeshTextureType::METALLIC_ROUGHNESS)
+        .value("NORMAL", tg::MeshTextureType::NORMAL)
+        .value("OCCLUSION", tg::MeshTextureType::OCCLUSION)
+        .value("EMISSIVE", tg::MeshTextureType::EMISSIVE);
+
     // MeshTexture - texture with UV coordinates
     nb::class_<tg::MeshTexture>(m, "MeshTexture")
-        // Neither argument takes None: upstream stores both unchecked (mesh_material.cpp:49-53), but a
-        // texture without an image or UVs is never valid. texture_image must be a jpg or png (mesh_material.h:144).
-        .def("__init__", [](tg::MeshTexture* self, tc::Resource::Ptr texture_image, const tc::VectorVector2d& uvs) {
-            new (self) tg::MeshTexture(std::move(texture_image), std::make_shared<const tc::VectorVector2d>(uvs));
-        }, "texture_image"_a, "uvs"_a, "Create a texture from a jpg or png image resource and per-vertex UVs")
+        // Neither argument takes None: upstream stores both unchecked (mesh_material.cpp), but a
+        // texture without an image or UVs is never valid. texture_image must be a jpg or png (mesh_material.h).
+        .def("__init__", [](tg::MeshTexture* self, tc::Resource::Ptr texture_image, const tc::VectorVector2d& uvs,
+                            tg::MeshTextureType type) {
+            new (self) tg::MeshTexture(std::move(texture_image), std::make_shared<const tc::VectorVector2d>(uvs), type);
+        }, "texture_image"_a, "uvs"_a, "type"_a = tg::MeshTextureType::BASE_COLOR,
+           "Create a texture from a jpg or png image resource and per-vertex UVs, for one material slot")
+        .def("getType", &tg::MeshTexture::getType, "Get the material slot the texture is applied to")
         .def("getTextureImage", &tg::MeshTexture::getTextureImage, "Get the texture image resource")
         .def("getUVs", [](tg::MeshTexture& self) {
             auto uvs = self.getUVs();

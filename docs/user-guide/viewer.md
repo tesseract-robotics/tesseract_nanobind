@@ -139,7 +139,7 @@ The live viewer looks like the docs' demo players: dark theme, no viser logo, an
 
 | Geometry | Shading |
 |---|---|
-| Mesh whose file has smooth normals | The file's normals, corrected for a non-uniform URDF scale |
+| Mesh whose file has smooth normals | The file's normals; tesseract maps them to the scaled surface when it loads the mesh |
 | Mesh with facet-only or no normals (STL) | Auto-smoothed: neighbouring faces under 30 degrees share a normal, sharper edges stay creased |
 | Textured mesh | The file's normals; never auto-smoothed, since merging vertices would orphan its UVs |
 | Sphere, cylinder, capsule, cone | Auto-smoothed, so caps keep their edge |

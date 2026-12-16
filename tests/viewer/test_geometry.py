@@ -1,16 +1,18 @@
 """visual_to_trimesh: tesseract geometry in the visual frame."""
 
+import io
 import json
 import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 from trimesh.visual.texture import TextureVisuals
 
 from tesseract_robotics import geometry as tg
 from tesseract_robotics import get_tesseract_resource_path
-from tesseract_robotics.common import GeneralResourceLocator
+from tesseract_robotics.common import BytesResource, GeneralResourceLocator
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.examples.pointcloud_octree_collision_example import build_octree_obstacle
 from tesseract_robotics.scene_graph import Material, Visual
@@ -144,23 +146,21 @@ def _raw_dae_normals(scale):
     )
 
 
-def test_parser_stores_normals_scaled_like_vertices():
-    """The invariant _scaled_normals undoes: tesseract stores S n, not n."""
-    scale = np.array([1.0, 2.0, 3.0])
-    np.testing.assert_allclose(_raw_dae_normals("1 2 3"), _raw_dae_normals("1 1 1") * scale)
+def test_parser_stores_normals_of_the_scaled_surface():
+    """What the viewer relies on: tesseract maps a normal by the inverse scale and normalizes it."""
+    expected = _raw_dae_normals("1 1 1") / np.array([1.0, 2.0, 3.0])
+    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+    np.testing.assert_allclose(_raw_dae_normals("1 2 3"), expected, atol=NORMAL_ATOL)
 
 
-def test_mesh_normals_follow_non_uniform_scale():
-    """Normals transform by the inverse scale: n' = normalize(S^-1 n)."""
-    scale = np.array([1.0, 2.0, 3.0])
+def test_mesh_normals_are_not_scaled_again():
+    """A mesh's normals are those of its scaled surface; `getScale()` only records the scale."""
     # Authored smooth normals: one per vertex, not per face, so they are kept.
     n = np.array([[1.0, 1.0, 1.0], [1.0, -1.0, 2.0], [-1.0, 2.0, 1.0], [2.0, 1.0, -1.0]])
     n /= np.linalg.norm(n, axis=1, keepdims=True)
-    mesh = tg.Mesh(TWO_TRIANGLES, TWO_TRIANGLE_FACES, scale=scale, normals=list(n * scale))
+    mesh = tg.Mesh(TWO_TRIANGLES, TWO_TRIANGLE_FACES, scale=[1.0, 2.0, 3.0], normals=list(n))
     (result,) = visual_to_trimesh(_visual(mesh), "l")
-    expected = n / scale
-    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
-    np.testing.assert_allclose(result.vertex_normals, expected, atol=NORMAL_ATOL)
+    np.testing.assert_allclose(result.vertex_normals, n, atol=NORMAL_ATOL)
 
 
 def _glb_attributes(mesh):
@@ -248,6 +248,41 @@ def test_textured_mesh_keeps_uv():
     assert isinstance(textured[0].visual, TextureVisuals)
     assert textured[0].visual.uv.shape == (len(textured[0].vertices), 2)
     assert textured[0].visual.material.baseColorTexture is not None
+
+
+def _texture(color, texture_type):
+    png = io.BytesIO()
+    Image.new("RGB", (1, 1), color).save(png, format="PNG")
+    uvs = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+    return tg.MeshTexture(BytesResource("texture.png", png.getvalue()), uvs, texture_type)
+
+
+def _textured_mesh(*textures):
+    return tg.Mesh(
+        TWO_TRIANGLES,
+        TWO_TRIANGLE_FACES,
+        mesh_material=tg.MeshMaterial(),
+        mesh_textures=list(textures),
+    )
+
+
+def test_the_base_color_texture_is_the_color():
+    """A glTF mesh lists a texture per material slot; only one of them is its colour."""
+    normal_map = _texture((128, 128, 255), tg.MeshTextureType.NORMAL)
+    red = _texture((255, 0, 0), tg.MeshTextureType.BASE_COLOR)
+    (result,) = visual_to_trimesh(_visual(_textured_mesh(normal_map, red)), "l")
+    assert result.visual.material.baseColorTexture.getpixel((0, 0)) == (255, 0, 0)
+
+
+def test_a_mesh_with_only_a_normal_map_has_no_color_texture():
+    normal_map = _texture((128, 128, 255), tg.MeshTextureType.NORMAL)
+    (result,) = visual_to_trimesh(_visual(_textured_mesh(normal_map)), "l")
+    assert result.visual.material.baseColorTexture is None
+
+
+def test_a_texture_is_a_base_color_texture_by_default():
+    texture = tg.MeshTexture(BytesResource("t.png", b""), [[0.0, 0.0]])
+    assert texture.getType() == tg.MeshTextureType.BASE_COLOR
 
 
 def test_octree_voxel_count():

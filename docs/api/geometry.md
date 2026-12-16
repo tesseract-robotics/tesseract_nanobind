@@ -413,7 +413,12 @@ png_bytes = open("texture.png", "rb").read()
 uvs = [np.array([0.0, 0.0]), np.array([1.0, 0.0]), np.array([1.0, 1.0]), np.array([0.0, 1.0])]
 texture = MeshTexture(BytesResource("texture.png", png_bytes), uvs)
 texture.getTextureImage().getUrl()  # "texture.png"
+texture.getType()                   # MeshTextureType.BASE_COLOR, the default
 ```
+
+A mesh loaded from glTF lists one texture per material slot it uses, so `mesh.getTextures()` can hold
+a normal map or a roughness map. Pick one by `getType()`, not by position: `MeshTextureType` has
+`BASE_COLOR`, `METALLIC_ROUGHNESS`, `NORMAL`, `OCCLUSION` and `EMISSIVE`.
 
 `texture_image` must be a jpg or png resource. Neither argument takes `None` (`TypeError`): upstream
 stores both without checking them, but a texture without an image or UVs is never valid.
