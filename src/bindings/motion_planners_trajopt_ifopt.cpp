@@ -94,9 +94,9 @@ struct WaypointInfoInUseError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
-// A Python composite profile's create changed the planner's nodes: their variables (addVar), which
-// the planner laid the problem out from before create, or their values (setVariables), which it
-// would overwrite with its own seed.
+// A Python composite profile's create changed the planner's nodes: their values (setVariables),
+// which it would overwrite with its own seed, or their size, which it laid the problem out from
+// before create. Node::addVar refuses the latter itself since trajopt 1517e577.
 struct NodeLayoutChangedError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
