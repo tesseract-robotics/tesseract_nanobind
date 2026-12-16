@@ -210,8 +210,6 @@ G3_NOT_API = [
     *[
         (TRAJOPT, f"trajopt_sco/{h}")
         for h in (
-            "bpmpd_interface.hpp",
-            "bpmpd_io.hpp",
             "expr_op_overloads.hpp",
             "expr_ops.hpp",
             "expr_vec_ops.hpp",

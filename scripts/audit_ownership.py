@@ -247,7 +247,7 @@ UNAUDITED_HEADERS: dict[str, dict[str, str]] = {
     },
     "trajopt_sco/": {
         "*": "Classic TrajOpt's SQP layer: expressions, convex models, QP-solver backends (OSQP, "
-        "qpOASES, Gurobi, BPMPD) and numeric differentiation. `TrajOptMotionPlanner` builds and "
+        "qpOASES, Gurobi, PIQP) and numeric differentiation. `TrajOptMotionPlanner` builds and "
         "solves it from the profiles; Python sets its parameters through "
         "`TrajOptSolverProfile.opt_params`. `optimizers.hpp`, #included by the binding, stays "
         "audited.",
