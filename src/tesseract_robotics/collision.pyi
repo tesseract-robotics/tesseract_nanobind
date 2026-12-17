@@ -360,7 +360,9 @@ class TransformCountMismatchError(ValueError):
     """
 
 class ThreadCountError(ValueError):
-    """contactTest_each got threads < 1."""
+    """
+    contactTest_each or ContactTestEach got threads < 1, or ContactTestEach found no hardware concurrency to default to.
+    """
 
 class EmptyContactResultsError(ValueError):
     """A ContactResultMap vector overload got an empty ContactResultVector."""
@@ -874,9 +876,12 @@ class DiscreteContactManager:
         ContactResultMap and to_arrays(), in canonical form: in each row, slot 0 is the link whose
         name sorts first (the slots swapped and the normal negated where the manager chose the
         other); a configuration's rows are sorted by the two link names, shape_id and subshape_id
-        of both slots, then distance. Rows, slots and ids do not depend on `threads`; the floats only
-        to round-off (on FCL and Coal they can differ in the last bits). FIRST reports one pair in
-        contact, which one depending on the order the broad phase meets them.
+        of both slots, then distance (NaN last); rows equal in all of these keep the manager's
+        order. On Bullet and Coal the result does not depend on `threads`, bit for bit. FCL does
+        not reproduce itself: the same loop on two clones differs by up to ~5e-7 m in distance, so
+        its floats, and the order of one pair's rows closer than that, can vary between calls.
+        FIRST reports one pair in contact, which one depending on the order the broad phase meets
+        them.
 
         The batch runs on clones of this manager, one per worker thread, which is left unchanged.
         Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
@@ -942,7 +947,11 @@ class ContactTestEach:
     Every run() first compares the manager with what the clones were built from. Objects added,
     removed, enabled or disabled, their geometry or shape poses, the active set, the margins or
     the contact-allowed validator changed: the clones are rebuilt. Only object poses changed:
-    they are applied to the clones. The manager must not be changed while a run() is under way.
+    they are applied to the clones. An object's type id cannot be read from the manager: one
+    removed and added back with the same geometry objects but another type id is not seen.
+    The manager must not be changed while a run() is under way. A worker whose query raised
+    (a Python validator's error) drops its clone. The pool's threads do not survive os.fork():
+    make the handle in the process that uses it.
 
     Calls on one handle run one at a time (several Python threads may share it); calls on
     different handles run at once. A worker keeps the capacity of its buffers between calls:
@@ -953,7 +962,7 @@ class ContactTestEach:
         threads: Worker threads, at least 1; None (default): the hardware concurrency.
 
     Raises:
-        ThreadCountError: threads < 1.
+        ThreadCountError: threads < 1, or threads None and the hardware concurrency unknown.
     """
 
     def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None) -> None: ...
