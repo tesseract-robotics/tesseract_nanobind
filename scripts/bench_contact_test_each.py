@@ -36,6 +36,11 @@ Modes:
 - `ceiling`: the process ceiling: P independent processes, each running `each@1` over the same
   M configurations at once, P in `--procs`; speed-up P * wall(P = 1) / wall(P). Threads in one
   process do not beat what P processes with nothing shared reach on this machine.
+- `scaling`: the thread sweep and the process ceiling in the same rounds, paired: each round
+  runs `handle@t` for t in `--counts`, P = t independent `each@1` processes at once, and
+  `dynamic@8`, in a rotated order. Per round: the threads' speed-up over `handle@1`, the
+  processes' P * wall(1) / wall(P), their ratio (the share of the ceiling, a paired statistic),
+  and the cores each delivered (CPU time over wall time).
 - `split`: the cost split of `serial`, µs per configuration (transform update, query,
   extraction, glue).
 - `profile`: `--impl` in a loop for `--seconds`, for a sampling profiler (see PROFILING).
@@ -692,6 +697,97 @@ def mode_ceiling(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
     }
 
 
+def mode_scaling(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
+    counts = sorted({int(x) for x in args.counts.split(",")})
+    if counts[0] != 1:
+        raise BenchError("--counts must include 1: speed-ups are against one thread or process")
+    m = configs_of(args, scene)
+    argv = scene_argv(args)
+    threads = {t: InProcess(scene, f"handle@{t}", args.chunk) for t in counts}
+    control = InProcess(scene, "dynamic@8", args.chunk)
+    procs = [Subprocess("each@1", argv, f"proc{i}") for i in range(max(counts))]
+    for runner in [*threads.values(), control, *procs]:
+        for _ in range(args.warmup):
+            runner.run(m)
+
+    def ceiling(p: int) -> tuple[float, float]:
+        start = time.perf_counter()
+        for w in procs[:p]:
+            w.send(m)
+        cpu = sum(w.receive()[1] for w in procs[:p])
+        return time.perf_counter() - start, cpu
+
+    items: list[tuple[str, Callable[[], tuple[float, float]]]] = [
+        *((f"handle@{t}", lambda r=threads[t]: r.run(m)) for t in counts),
+        *((f"procs@{p}", lambda p=p: ceiling(p)) for p in counts),
+        ("dynamic@8", lambda: control.run(m)),
+    ]
+    records = []
+    for r in range(args.rounds):
+        order = items[r % len(items) :] + items[: r % len(items)]
+        before = os.getloadavg()
+        times = {name: run() for name, run in order}
+        records.append(
+            {
+                "round": r,
+                "order": [name for name, _ in order],
+                "loadavg_before": list(before),
+                "loadavg_after": list(os.getloadavg()),
+                "seconds": {name: wall for name, (wall, _) in times.items()},
+                "cpu_seconds": {name: cpu for name, (_, cpu) in times.items()},
+            }
+        )
+    for runner in [*threads.values(), control, *procs]:
+        runner.close()
+
+    def per_round(f: Callable[[dict], float]) -> dict[str, float]:
+        return quartiles([f(rec) for rec in records])
+
+    def cores(name: str) -> dict[str, float]:
+        return per_round(lambda rec: rec["cpu_seconds"][name] / rec["seconds"][name])
+
+    def thread_speedup(rec: dict, t: int) -> float:
+        return rec["seconds"]["handle@1"] / rec["seconds"][f"handle@{t}"]
+
+    def proc_speedup(rec: dict, p: int) -> float:
+        return p * rec["seconds"]["procs@1"] / rec["seconds"][f"procs@{p}"]
+
+    summary = {
+        str(t): {
+            "handle_speedup_over_one_thread": per_round(lambda rec, t=t: thread_speedup(rec, t)),
+            "ceiling_speedup_over_one_process": per_round(lambda rec, t=t: proc_speedup(rec, t)),
+            "handle_share_of_ceiling": per_round(
+                lambda rec, t=t: thread_speedup(rec, t) / proc_speedup(rec, t)
+            ),
+            "handle_cores_delivered": cores(f"handle@{t}"),
+            "ceiling_cores_delivered": cores(f"procs@{t}"),
+        }
+        for t in counts
+    }
+    summary["dynamic@8"] = {
+        "speedup_of_handle_at_8_over_it": per_round(
+            lambda rec: rec["seconds"]["dynamic@8"] / rec["seconds"]["handle@8"]
+        )
+        if 8 in counts
+        else None,
+        "cpu_of_it_over_handle_at_8": per_round(
+            lambda rec: rec["cpu_seconds"]["dynamic@8"] / rec["cpu_seconds"]["handle@8"]
+        )
+        if 8 in counts
+        else None,
+        "cores_delivered": cores("dynamic@8"),
+    }
+    return {
+        "counts": counts,
+        "configs": m,
+        "rounds": len(records),
+        "meets_min_rounds": len(records) >= MIN_ROUNDS,
+        "load1": load_of(records),
+        "summary": summary,
+        "records": records,
+    }
+
+
 def mode_split(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
     """µs per configuration of each call of the Python path, and the glue around them."""
     clock = time.perf_counter_ns
@@ -768,13 +864,14 @@ def mode_smoke(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
     small.baseline, small.candidate = "dynamic@2", "handle@2"
     small.baseline_pythonpath = small.candidate_pythonpath = None
     small.baseline_python = small.candidate_python = None
-    small.max_threads, small.procs = 2, "1,2"
+    small.max_threads, small.procs, small.counts = 2, "1,2", "1,2"
     small.impl, small.seconds, small.attach_wait_s = "handle@2", 0.2, 0.0
     modes = {
         "msweep": mode_msweep,
         "paired": mode_paired,
         "threads": mode_threads,
         "ceiling": mode_ceiling,
+        "scaling": mode_scaling,
         "split": mode_split,
         "profile": mode_profile,
     }
@@ -940,6 +1037,7 @@ def parser() -> argparse.ArgumentParser:
         "paired": "baseline against candidate, interleaved",
         "threads": "thread sweep 1..--max-threads",
         "ceiling": "the process ceiling",
+        "scaling": "threads and the process ceiling, paired in the same rounds",
         "split": "cost split of the Python loop",
         "profile": "a loop for a sampling profiler",
         "smoke": "every mode at tiny counts",
@@ -972,6 +1070,7 @@ def parser() -> argparse.ArgumentParser:
     paired.add_argument("--candidate-python", default=None, help="interpreter of the candidate")
     sub.choices["threads"].add_argument("--max-threads", type=int, default=18)
     sub.choices["ceiling"].add_argument("--procs", default=",".join(map(str, PROCS_DEFAULT)))
+    sub.choices["scaling"].add_argument("--counts", default=",".join(map(str, PROCS_DEFAULT)))
     for name in ("profile", "worker"):
         sub.choices[name].add_argument("--impl", default="each@8")
     sub.choices["profile"].add_argument("--seconds", type=float, default=20.0)
@@ -989,6 +1088,7 @@ def main() -> None:
         "paired": mode_paired,
         "threads": mode_threads,
         "ceiling": mode_ceiling,
+        "scaling": mode_scaling,
         "split": mode_split,
         "profile": mode_profile,
         "smoke": mode_smoke,
