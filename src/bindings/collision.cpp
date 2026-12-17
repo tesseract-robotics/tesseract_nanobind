@@ -812,9 +812,11 @@ NB_MODULE(collision, m) {
 
     // ========== ContactTestEach: contactTest_each with its workers and clones kept ==========
     // No tp_traverse / tp_clear (ContactRequest has them): the engine holds no Python object. Its
-    // one reference, to the manager, is nanobind's keep_alive, which no slot can visit; a Python
-    // object reachable from it (a validator) sits in the manager, which has no traverse either, so a
-    // cycle through a handle is the manager's own (manager -> validator -> manager), not a new one.
+    // one reference, to the manager, is nanobind's keep_alive, which no slot can visit. A Python
+    // object reachable from it (a validator) sits in the manager, which has no traverse either. A
+    // validator that closes over the handle makes a cycle (handle -> manager -> validator ->
+    // handle) that the collector cannot break; a traverse slot here could not break it either,
+    // since the handle -> manager edge is keep_alive's. Such a cycle leaks; do not close over it.
     nb::class_<contact_test_each::Engine> contact_test_each_class(m, "ContactTestEach",
                                                                    contact_test_each::CONTACT_TEST_EACH_CLASS_DOC);
     contact_test_each_class
