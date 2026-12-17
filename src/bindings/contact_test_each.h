@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <iterator>
@@ -66,6 +67,10 @@ constexpr std::size_t CHUNK_CONFIGURATIONS = 8;
 // machine, buy at most a 2-way split of a few hundred microseconds of work.
 constexpr std::size_t INLINE_BELOW_CONFIGURATIONS = 64;
 
+// Bytes between two workers' state: Apple Silicon's cache line is 128 B, x86's 64 B with the
+// adjacent-line prefetcher pulling pairs, so 128 keeps two workers off one line on both.
+constexpr std::size_t WORKER_STRIDE_BYTES = 128;
+
 // contactTest_each or ContactTestEach got threads < 1.
 struct ThreadCountError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
@@ -87,12 +92,24 @@ inline void swap_slots(tc::ContactResult& c) {
     c.normal = -c.normal;
 }
 
-// The sort key of a canonical row: the slot 0 and slot 1 names, shape_id and subshape_id of slot
-// 0 and slot 1, then distance. With distance last, several rows of one pair and shapes (several
-// contacts, ALL) are ordered by distance, not by the order the manager reported them in.
+// The sort key of a canonical row, without distance: the slot 0 and slot 1 names, shape_id and
+// subshape_id of slot 0 and slot 1.
 inline auto sort_key(const tc::ContactResult& c) {
     return std::tie(c.link_ids[0].name(), c.link_ids[1].name(), c.shape_id[0], c.shape_id[1], c.subshape_id[0],
-                    c.subshape_id[1], c.distance);
+                    c.subshape_id[1]);
+}
+
+// Distance, the last key: several rows of one pair and shapes (several contacts, ALL) are ordered
+// by distance, not by the order the manager reported them in. A total order: a NaN (a backend's
+// degenerate case) sorts after every number and ties with NaN, where operator< would break
+// std::sort's strict weak ordering. The row itself is returned as the manager gave it.
+inline bool distance_before(double a, double b) { return !std::isnan(a) && (std::isnan(b) || a < b); }
+
+inline bool row_before(const tc::ContactResult& a, const tc::ContactResult& b) {
+    const auto ka = sort_key(a);
+    const auto kb = sort_key(b);
+    if (ka != kb) return ka < kb;
+    return distance_before(a.distance, b.distance);
 }
 
 // Rows [begin, rows.size()) of one configuration in canonical form; order[begin, rows.size())
@@ -113,16 +130,19 @@ inline void canonicalize(tc::ContactResultVector& rows, std::vector<std::size_t>
     const auto first = order.begin() + static_cast<std::ptrdiff_t>(begin);
     std::iota(first, order.end(), begin);
     std::sort(first, order.end(), [&rows](std::size_t x, std::size_t y) {
-        const auto kx = sort_key(rows[x]);
-        const auto ky = sort_key(rows[y]);
-        return kx < ky || (!(ky < kx) && x < y);
+        if (row_before(rows[x], rows[y])) return true;
+        if (row_before(rows[y], rows[x])) return false;
+        return x < y;
     });
 }
 
 // What a clone copies from its manager that the DiscreteContactManager interface lets a reader
 // see, recorded to tell, at the next call, whether the manager changed since: the objects (their
 // order, enabled flags, geometry, shape poses and world poses), the active set, the margins and
-// the contact-allowed validator. Geometry and validator are compared by identity, through weak
+// the contact-allowed validator. An object's type id (addCollisionObject's mask_id) has no getter
+// on the interface: removing an object and adding it back under its name with the same geometry
+// objects and shape poses but another type id is not seen, and the clones keep the old one.
+// Geometry and validator are compared by identity, through weak
 // pointers: an expired one keeps its control block, so a new object never compares equal to it,
 // and dropping a record never destroys a geometry or a validator (one held by Python would need
 // the GIL).
@@ -318,7 +338,7 @@ public:
 
 private:
     // The per-worker state, one cache line apart from the next worker's.
-    struct alignas(64) Worker {
+    struct alignas(WORKER_STRIDE_BYTES) Worker {
         std::unique_ptr<tc::DiscreteContactManager> clone;
         std::uint64_t generation = 0;  // the engine's generation_ the clone's poses are at
         tcommon::VectorIsometry3d poses;
@@ -386,6 +406,10 @@ private:
             }
             for (std::size_t m = begin; m < end && !failed_; ++m) test(worker, w, m);
         } catch (...) {
+            // The query was unwound part way: the contacts it had added stay in the map and the
+            // clone's state is the backend's guess. Both go; the next call clones afresh.
+            worker.results.clear();
+            worker.clone.reset();
             const std::scoped_lock lock(error_mutex_);
             if (!error_) error_ = std::current_exception();
             failed_ = true;
@@ -471,9 +495,12 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "ContactResultMap and to_arrays(), in canonical form: in each row, slot 0 is the link whose\n"
     "name sorts first (the slots swapped and the normal negated where the manager chose the\n"
     "other); a configuration's rows are sorted by the two link names, shape_id and subshape_id\n"
-    "of both slots, then distance. Rows, slots and ids do not depend on `threads`; the floats only\n"
-    "to round-off (on FCL and Coal they can differ in the last bits). FIRST reports one pair in\n"
-    "contact, which one depending on the order the broad phase meets them.\n\n"
+    "of both slots, then distance (NaN last); rows equal in all of these keep the manager's\n"
+    "order. On Bullet and Coal the result does not depend on `threads`, bit for bit. FCL does\n"
+    "not reproduce itself: the same loop on two clones differs by up to ~5e-7 m in distance, so\n"
+    "its floats, and the order of one pair's rows closer than that, can vary between calls.\n"
+    "FIRST reports one pair in contact, which one depending on the order the broad phase meets\n"
+    "them.\n\n"
     "The batch runs on clones of this manager, one per worker thread, which is left unchanged.\n"
     "Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer\n"
     "than ContactTestEach.inline_below configurations run on the calling thread alone. The\n"
@@ -505,7 +532,11 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "Every run() first compares the manager with what the clones were built from. Objects added,\n"
     "removed, enabled or disabled, their geometry or shape poses, the active set, the margins or\n"
     "the contact-allowed validator changed: the clones are rebuilt. Only object poses changed:\n"
-    "they are applied to the clones. The manager must not be changed while a run() is under way.\n\n"
+    "they are applied to the clones. An object's type id cannot be read from the manager: one\n"
+    "removed and added back with the same geometry objects but another type id is not seen.\n"
+    "The manager must not be changed while a run() is under way. A worker whose query raised\n"
+    "(a Python validator's error) drops its clone. The pool's threads do not survive os.fork():\n"
+    "make the handle in the process that uses it.\n\n"
     "Calls on one handle run one at a time (several Python threads may share it); calls on\n"
     "different handles run at once. A worker keeps the capacity of its buffers between calls:\n"
     "once warm, the per-configuration loop allocates nothing outside the backend's contactTest.\n\n"
@@ -513,7 +544,7 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "    manager: The manager whose objects, poses and settings every run() uses.\n"
     "    threads: Worker threads, at least 1; None (default): the hardware concurrency.\n\n"
     "Raises:\n"
-    "    ThreadCountError: threads < 1.";
+    "    ThreadCountError: threads < 1, or threads None and the hardware concurrency unknown.";
 
 constexpr const char* CONTACT_TEST_EACH_RUN_DOC =
     "Contact test at each of M configurations, on the kept workers and clones.\n\n"

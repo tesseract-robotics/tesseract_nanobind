@@ -2,7 +2,7 @@ name: ThreadSanitizer
 
 # contactTest_each runs its configurations on worker threads with the GIL released, each on its
 # own clone of the manager. This job builds the bindings with clang and -fsanitize=thread and
-# runs tests/tesseract_collision/test_contact_test_each.py, so a data race in the batched path
+# runs tests/tesseract_collision/test_contact_test_each{,_handle}.py, so a data race in the batched path
 # (shared scratch, a clone read while another thread writes it, the row gather) fails the run.
 #
 # Only the bindings are instrumented. The native stack (tesseract, Coal, Bullet, FCL) and CPython
@@ -18,6 +18,7 @@ on:
       - 'src/bindings/contact_arrays.h'
       - 'src/bindings/contact_test_each.h'
       - 'tests/tesseract_collision/test_contact_test_each.py'
+      - 'tests/tesseract_collision/test_contact_test_each_handle.py'
       - '.github/workflows/tsan.yml'
   push:
     branches: [main]
@@ -115,4 +116,5 @@ jobs:
         [ -f "$runtime" ] || { echo "::error::no TSAN runtime in clang's resource dir"; exit 1; }
         # src layout: the tree does not shadow the installed, instrumented package
         LD_PRELOAD="$runtime" python -m pytest -p no:cacheprovider \
-          tests/tesseract_collision/test_contact_test_each.py
+          tests/tesseract_collision/test_contact_test_each.py \
+          tests/tesseract_collision/test_contact_test_each_handle.py
