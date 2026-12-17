@@ -302,10 +302,13 @@ a one-shot `contactTest_each(threads=t)`, `handle@t` a warm `ContactTestEach(thr
 | 256 | 1.52× [1.35, 1.56] | 3.38× [2.54, 3.47] | 6.57× [4.79, 6.81] | 8.32× [6.80, 8.76] |
 | 4000 | 1.30× [0.98, 1.89] | 5.34× [2.83, 6.48] | 6.86× [5.97, 7.38] | 9.78× [8.53, 10.09] |
 
-The headline is what holds in every view of the data: at M = 4000 the warm handle on 8 threads
-is 6.9× [6.0, 7.4] faster than the serial loop and, paired in the same rounds, 4.8× [3.3, 6.7]
-faster than the dynamically scheduled threaded loop (18 threads: 9.8× and 6.2× [4.7, 7.3]). It
-is taken from `msweep`, the run that pairs the handle with both loops at every M and whose rows
+What holds in both runs (this one, load 8 to 14, and round 2 at commit `0c484464`, load 11 to
+20), at M = 4000 on 8 threads: the warm handle is several times faster than the serial loop
+(6.9× [6.0, 7.4] here, 3.1× [2.5, 5.2] in round 2) and 2.4× to 4.8× faster than the dynamically
+scheduled threaded loop (4.8× [3.3, 6.7] here, 2.4× [1.6, 3.8] in round 2), and the dynamic loop
+burns 1.6× the handle's CPU time for the same work (1.60 [1.55, 1.65] here, 1.63 [1.56, 1.69]
+in round 2): the CPU figure is the stable one. On 18 threads this run gives 9.8× and 6.2× [4.7,
+7.3]. The table is `msweep`, the only mode that pairs the handle with the serial loop; its rows
 were checked.
 
 **Threads and the process ceiling, paired**, M = 4000 (`scaling` mode). Each round runs
@@ -324,7 +327,7 @@ What the numbers show, and what they do not:
 
 - **This run cannot place the handle against the process ceiling.** From 8 on the processes got
   fewer cores than the threads (5.5 against 7.1 at 8, 5.7 against 11.2 at 18): a process run
-  lasts about 0.15 s per process and a thread run 0.02 s, so the two are not exposed to the
+  lasts about 0.15 s up to 4 processes (0.20 s at 8, 0.48 s at 18) and a thread run 0.02 s, so the two are not exposed to the
   load alike. The "ceiling" measured here is below the handle, and is no upper bound.
 - **The wall times are bimodal.** `handle@8` took 17 to 25 ms in 16 rounds and 35 to 57 ms in 4;
   `handle@18` 12 to 17 ms in 16 and 53 to 101 ms in 4. The per-round ratios inherit this: a
@@ -336,16 +339,18 @@ What the numbers show, and what they do not:
   over one thread is 5.59× [4.99, 6.29] in `msweep` (over `each@1`) and 6.19× [4.56, 7.21] in
   `scaling` (over `handle@1`). In the round-2 run (commit `0c484464`, load 11 to 20) the same
   pairs were 2.39× against 4.64× and 2.63× against 6.18×: under load the wall-time ratios move
-  by up to 2× between runs minutes apart. The headline takes `msweep`, for the reason above.
+  by 1.9× and 2.35× between runs. The headline takes `msweep`, for the reason above.
 - **The threads cost some CPU.** On 8 threads the handle uses 1.04× [1.01, 1.07] the serial
   Python loop's CPU time (18: 1.05×; Bullet 0.98×), but 1.08× [0.98, 1.35] (8) and 1.18×
   [1.09, 1.41] (18) the CPU time of the same handle on one thread (`scaling`): the serial loop
   itself costs 1.23× [1.12, 1.29] a one-thread `contactTest_each`. The profile below, at an
   earlier commit and a higher load, puts 14 % (8) and 27 % (18) of the workers' CPU in kernel
   wait and yield, Taskflow's idle workers looking for work before they sleep: consistent with
-  the extra 8 to 18 %, not a measurement of it. CPU-time ratios are far less sensitive to the load than wall-time
-  ratios (tight quartiles in every run), but this machine's two core types make a CPU second
-  not a fixed amount of work.
+  the extra 8 to 18 %, not a measurement of it. Some CPU-time ratios are far less sensitive to the load than the
+  wall-time ratios: the handle over the serial loop [1.01, 1.07] and the dynamic loop over the
+  handle [1.55, 1.65] have tight quartiles. `handle@8` over `handle@1`, 1.08× [0.98, 1.35], does
+  not, and `msweep` gives 1.28× [1.17, 1.35] for `handle@8` over `each@1` where `scaling` gives 1.08× over
+  `handle@1`. This machine's two core types also make a CPU second not a fixed amount of work.
 - **The threaded Python loop does not scale.** Paired against it at M = 4000 it burns 1.60×
   [1.55, 1.65] (8 threads) and 1.72× [1.64, 1.83] (18) the handle's CPU time for the same work,
   and in `scaling` it kept 2.2 cores busy on 8 threads.
