@@ -315,29 +315,46 @@ def test_threads_do_not_change_the_result(scene):
         list(MOVING), poses, request, threads=1, full=True
     )
     atol = {**_float_tolerance(scene), "cc_time": ROUND_OFF_M, "cc_transform": ROUND_OFF_M}
+    fcl = scene.getName().startswith("FCL")
     for threads in (2, 5, 18):
         arrays, offsets = scene.contactTest_each(
             list(MOVING), poses, request, threads=threads, full=True
         )
         np.testing.assert_array_equal(offsets, serial_offsets)
         assert arrays.links == serial.links
+        # on FCL two rows of one (pair, shapes) group closer than its spread may swap: each
+        # configuration's groups are matched as sets (_group_order); elsewhere the identity
+        paired = np.arange(len(serial.distance))
+        if fcl:
+            for m in range(len(offsets) - 1):
+                rows = slice(int(offsets[m]), int(offsets[m + 1]))
+                got, want = _group_rows(arrays, rows), {**_group_rows(serial, rows), "atol": atol}
+                paired[rows] = int(offsets[m]) + np.asarray(_group_order(got, want), dtype=int)
         for field in (*FIELDS_EXACT, "link_index", "cc_type"):
             np.testing.assert_array_equal(
-                getattr(arrays, field), getattr(serial, field), err_msg=f"{field}, {threads}"
+                getattr(arrays, field),
+                getattr(serial, field)[paired],
+                err_msg=f"{field}, {threads}",
             )
         for field in (*FIELDS_FLOAT, "transform", "cc_time", "cc_transform"):
-            if not scene.getName().startswith("FCL"):
+            if not fcl:
                 np.testing.assert_array_equal(
                     getattr(arrays, field), getattr(serial, field), err_msg=f"{field}, {threads}"
                 )
                 continue
             np.testing.assert_allclose(
                 getattr(arrays, field),
-                getattr(serial, field),
+                getattr(serial, field)[paired],
                 rtol=0.0,
                 atol=atol[field],
                 err_msg=f"{field}, {threads}",
             )
+
+
+def _group_rows(arrays, rows):
+    """`rows` of canonical `arrays` as _group_order reads them: pairs, shapes and floats."""
+    out = {f: getattr(arrays, f)[rows] for f in (*FIELDS_FLOAT, "shape_id", "subshape_id")}
+    return {**out, "pairs": _names(arrays, rows)}
 
 
 def test_contact_free_configurations(scene):

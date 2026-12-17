@@ -962,25 +962,32 @@ class ContactTestEach:
     A worker keeps the capacity of its buffers between calls: once warm, the per-configuration
     loop allocates nothing outside the backend's contactTest. A worker holds a whole
     ContactResult (~784 B) per row until the copy, about 5x the lean output row (up to 10x
-    reserved); a worker past 65536 rows frees them after the call. For a very large batch,
-    several run() calls bound the peak.
+    reserved); a worker that held more than retained_rows rows in a call frees them after it,
+    and one at or below the bound keeps its capacity. For a very large batch, several run()
+    calls bound the peak.
 
     Args:
         manager: The manager whose objects, poses and settings every run() uses.
         threads: Worker threads, 1 to 1024. None (default): the CPUs this process may run on
             (its affinity mask on Linux, else the hardware concurrency). CPU quotas (cgroup
-            cpu.max, docker --cpus) are not seen: under a quota pass threads.
+            cpu.max, docker --cpus) are not seen: under a quota pass threads. Capped at 1024.
+        retained_rows: Rows a worker may hold in one call and keep reserved for the next
+            (default 65536, about 51 MB per worker); 0 frees every worker's rows after each call.
 
     Raises:
         ThreadCountError: threads outside 1 to 1024, or threads None and the usable CPU count
             unknown.
     """
 
-    def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None) -> None: ...
+    def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None, retained_rows: int = 65536) -> None: ...
 
     @property
     def threads(self) -> int:
         """Worker threads of this handle."""
+
+    @property
+    def retained_rows(self) -> int:
+        """Rows a worker may hold in one call and keep reserved for the next."""
 
     def run(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """

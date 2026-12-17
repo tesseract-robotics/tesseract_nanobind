@@ -76,12 +76,16 @@ constexpr std::size_t INLINE_BELOW_CONFIGURATIONS = 64;
 // adjacent-line prefetcher pulling pairs, so 128 keeps two workers off one line on both.
 constexpr std::size_t WORKER_STRIDE_BYTES = 128;
 
-// Rows a worker keeps reserved between calls. A row in a worker's scratch is a whole ContactResult
+// Rows a worker may hold in a call and keep reserved for the next (the default; ContactTestEach
+// takes retained_rows). A row in a worker's scratch is a whole ContactResult
 // (sizeof about 784 B on 64-bit, against about 161 B for a lean output row: the scratch is about 5x
 // the lean output, up to 10x reserved after geometric growth). 2^16 rows are about 51 MB per worker;
-// a call that grew a worker past it frees that worker's rows after the copy, so a single huge batch
-// does not pin gigabytes for the handle's life. Re-growing costs one allocation per doubling, against
-// more than 65536 contact tests' worth of rows: nothing measurable.
+// a worker that held more rows than that in a call frees them after the copy, so a single huge batch
+// does not pin gigabytes for the handle's life. The decision is on the rows held, not on the
+// capacity: capacity is up to twice the rows after geometric growth, and a capacity test would free
+// and regrow, at every call, a worker that holds between half the bound and the bound. Re-growing
+// costs one allocation per doubling, against more than 65536 contact tests' worth of rows: nothing
+// measurable.
 constexpr std::size_t RETAINED_ROWS_PER_WORKER = std::size_t{ 1 } << 16;
 
 // The largest thread count accepted. Above every machine's hardware threads today (the largest
@@ -289,28 +293,32 @@ struct Stats {
 // disabled, geometry or shape poses replaced, the active set, the margins or the validator
 // changed: the clones are dropped and rebuilt, each by its worker, on its first chunk. Only world
 // poses changed, or the ids differ from the last call's (whose objects the clones left at that
-// call's last configuration): every clone is reset to the manager's poses on its first chunk. Nothing else a clone holds is visible through the
-// DiscreteContactManager interface, so nothing else is compared. The manager must not change
-// while a call runs (as for clone()).
+// call's last configuration): every clone is reset to the manager's poses on its first chunk.
+// Nothing else a clone holds is visible through the DiscreteContactManager interface, so nothing
+// else is compared. The manager must not change while a call runs (as for clone()).
 //
 // Per-configuration loop, allocation-free once warm: each worker keeps its poses, its
 // ContactResultMap (its keys and vectors kept between configurations: flattenMoveResults empties
 // the vectors and keeps their capacity, as ContactResultMap::clear() does; never release()), a
 // staging vector, and the rows and read order of every configuration it ran this call, appended.
-// A buffer grows geometrically and keeps its capacity between calls, up to
-// RETAINED_ROWS_PER_WORKER rows; every growth is counted (Stats::scratch_growths). What
+// A buffer grows geometrically and keeps its capacity between calls, unless the worker held more
+// than retained_rows rows in the call; every growth is counted (Stats::scratch_growths). What
 // contactTest allocates inside the backend is the backend's.
 //
 // Calls are serialized: one at a time per engine (a mutex), so several Python threads may share a
 // handle. Different engines run at once.
 class Engine {
 public:
-    Engine(const tc::DiscreteContactManager& source, std::size_t threads) : source_(source), threads_(threads) {
+    Engine(const tc::DiscreteContactManager& source, std::size_t threads,
+           std::size_t retained_rows = RETAINED_ROWS_PER_WORKER)
+      : source_(source), threads_(threads), retained_rows_(retained_rows) {
         workers_.reserve(threads_);
         for (std::size_t w = 0; w < threads_; ++w) workers_.push_back(std::make_unique<Worker>());
     }
 
     std::size_t threads() const { return threads_; }
+
+    std::size_t retained_rows() const { return retained_rows_; }
 
     // Whether the worker pool runs (it starts at the first call that needs it).
     bool pool_started() const { return pool_started_.load(); }
@@ -501,8 +509,9 @@ private:
                 buffers.copy_row(r++, worker.rows[worker.order[i]], links);
         }
         for (const auto& worker : workers_) {
+            const std::size_t held = worker->rows.size();
             worker->rows.clear();
-            if (worker->rows.capacity() > RETAINED_ROWS_PER_WORKER) {
+            if (held > retained_rows_) {
                 tc::ContactResultVector().swap(worker->rows);
                 std::vector<std::size_t>().swap(worker->order);
             }
@@ -512,6 +521,7 @@ private:
 
     const tc::DiscreteContactManager& source_;
     std::size_t threads_;
+    std::size_t retained_rows_;  // a worker that held more rows in a call frees its rows after it
     std::vector<std::unique_ptr<Worker>> workers_;  // workers_[w]: Taskflow worker w's; [0] also the caller's
     std::optional<tf::Executor> executor_;  // threads_ workers, started by the first parallel call
     std::atomic<bool> pool_started_{ false };
@@ -597,13 +607,16 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "A worker keeps the capacity of its buffers between calls: once warm, the per-configuration\n"
     "loop allocates nothing outside the backend's contactTest. A worker holds a whole\n"
     "ContactResult (~784 B) per row until the copy, about 5x the lean output row (up to 10x\n"
-    "reserved); a worker past 65536 rows frees them after the call. For a very large batch,\n"
-    "several run() calls bound the peak.\n\n"
+    "reserved); a worker that held more than retained_rows rows in a call frees them after it,\n"
+    "and one at or below the bound keeps its capacity. For a very large batch, several run()\n"
+    "calls bound the peak.\n\n"
     "Args:\n"
     "    manager: The manager whose objects, poses and settings every run() uses.\n"
     "    threads: Worker threads, 1 to 1024. None (default): the CPUs this process may run on\n"
     "        (its affinity mask on Linux, else the hardware concurrency). CPU quotas (cgroup\n"
-    "        cpu.max, docker --cpus) are not seen: under a quota pass threads.\n\n"
+    "        cpu.max, docker --cpus) are not seen: under a quota pass threads. Capped at 1024.\n"
+    "    retained_rows: Rows a worker may hold in one call and keep reserved for the next\n"
+    "        (default 65536, about 51 MB per worker); 0 frees every worker's rows after each call.\n\n"
     "Raises:\n"
     "    ThreadCountError: threads outside 1 to 1024, or threads None and the usable CPU count\n"
     "        unknown.";

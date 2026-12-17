@@ -266,9 +266,12 @@ parallelises only when asked.
 
 A worker keeps the capacity of its buffers between calls. Until the copy, it holds one whole
 `ContactResult` per row (about 784 B, against about 161 B for a lean output row): the scratch is
-about 5× the lean output, up to 10× reserved after geometric growth. A worker past 65,536 rows
-(about 51 MB) frees them after the call, so one huge batch does not pin its scratch for the
-handle's life (tested); splitting a very large batch over several `run()` calls bounds the peak.
+about 5× the lean output, up to 10× reserved after geometric growth. A worker that held more
+than `retained_rows` rows in a call (default 65,536, about 51 MB) frees them after it, so one
+huge batch does not pin its scratch for the handle's life; one at or below the bound keeps its
+buffers, and its next call allocates nothing (both tested; the bound applies to the rows held,
+not to the capacity, which geometric growth can take up to twice the rows). Splitting a very
+large batch over several `run()` calls bounds the peak.
 
 ### Measured
 
