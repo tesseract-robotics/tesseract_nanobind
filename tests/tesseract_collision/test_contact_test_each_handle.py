@@ -434,16 +434,58 @@ def test_a_warm_call_grows_no_scratch(scene):
 
 
 def test_a_worker_past_the_retained_rows_frees_them_after_the_call(scene):
-    """A batch that grows one worker past _retained_rows_per_worker leaves no capacity pinned:
-    the same batch again grows the scratch anew, where a smaller one would grow nothing."""
-    handle = ContactTestEach(scene, threads=1)
+    """A worker that held more than retained_rows rows in a call keeps no capacity: the same
+    batch again grows the scratch anew, where a smaller one would grow nothing."""
     request = ContactRequest(ContactTestType.ALL)
     near = _configurations(CONFIGS)[:-2]  # the last two are contact-free
-    rows = handle.run(list(MOVING), near, request)[1][-1]
-    repeats = ContactTestEach._retained_rows_per_worker // rows + 1
-    poses = np.ascontiguousarray(np.tile(near, (repeats, 1, 1, 1)))
+    rows = ContactTestEach(scene, threads=1).run(list(MOVING), near, request)[1][-1]
+    handle = ContactTestEach(scene, threads=1, retained_rows=rows)
+    poses = np.ascontiguousarray(np.tile(near, (2, 1, 1, 1)))
+    handle.run(list(MOVING), poses, request)
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["scratch_growths"] > 0
+
+
+def _rows_capacity(counts):
+    """The capacity of a worker's rows buffer after appending `counts`, grown as
+    Engine::reserve_counted grows it: to the size needed, or twice the capacity if larger."""
+    capacity = size = 0
+    for count in counts:
+        size += int(count)
+        if capacity < size:
+            capacity = max(size, 2 * capacity)
+    return capacity
+
+
+def test_a_worker_below_the_retained_rows_keeps_them_warm(scene):
+    """About 40,000 rows on one worker, below the default bound but with a capacity above it
+    after geometric growth: the worker keeps its buffers, and the next call grows nothing."""
+    handle = ContactTestEach(scene, threads=1)
+    bound = handle.retained_rows
+    request = ContactRequest(ContactTestType.ALL)
+    near = _configurations(CONFIGS)[:-2]  # the last two are contact-free
+    counts = np.diff(ContactTestEach(scene, threads=1).run(list(MOVING), near, request)[1])
+    # a rotation (it sets the first count, from which the capacity doubles) and a tiling that
+    # hold more than half the bound and grow the capacity past it
+    rotation, repeats = next(
+        (i, r)
+        for i in range(len(counts))
+        for r in range(bound // (2 * counts.sum()) + 1, bound // counts.sum() + 1)
+        if bound // 2 < r * counts.sum() and _rows_capacity(np.tile(np.roll(counts, -i), r)) > bound
+    )
+    poses = np.ascontiguousarray(np.tile(np.roll(near, -rotation, axis=0), (repeats, 1, 1, 1)))
     _, offsets = handle.run(list(MOVING), poses, request)
-    assert offsets[-1] > ContactTestEach._retained_rows_per_worker
+    assert bound // 2 < offsets[-1] <= bound
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["scratch_growths"] == 0
+
+
+def test_retained_rows_defaults_to_2_16_and_0_keeps_nothing(scene):
+    assert ContactTestEach(scene, threads=1).retained_rows == 1 << 16
+    handle = ContactTestEach(scene, threads=1, retained_rows=0)
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    handle.run(list(MOVING), poses, request)
     handle.run(list(MOVING), poses, request)
     assert handle._stats()["scratch_growths"] > 0
 

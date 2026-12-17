@@ -811,22 +811,31 @@ NB_MODULE(collision, m) {
     bind_batch_collision_objects(discrete_contact_manager);
 
     // ========== ContactTestEach: contactTest_each with its workers and clones kept ==========
+    // No tp_traverse / tp_clear (ContactRequest has them): the engine holds no Python object. Its
+    // one reference, to the manager, is nanobind's keep_alive, which no slot can visit; a Python
+    // object reachable from it (a validator) sits in the manager, which has no traverse either, so a
+    // cycle through a handle is the manager's own (manager -> validator -> manager), not a new one.
     nb::class_<contact_test_each::Engine> contact_test_each_class(m, "ContactTestEach",
                                                                    contact_test_each::CONTACT_TEST_EACH_CLASS_DOC);
     contact_test_each_class
         .def("__init__",
              [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
-                std::optional<long> threads) {
-                 // usable_cpus() is 0 where it is unknown: refused, not guessed
-                 const long usable = static_cast<long>(contact_test_each::usable_cpus());
+                std::optional<long> threads, std::size_t retained_rows) {
+                 // usable_cpus() is 0 where it is unknown: refused, not guessed; above THREADS_MAX
+                 // (a machine with more CPUs than the cap) the default is the cap
+                 const long usable = (std::min)(static_cast<long>(contact_test_each::usable_cpus()),
+                                                contact_test_each::THREADS_MAX);
                  if (!threads && usable < 1)
                      throw contact_test_each::ThreadCountError(
                          "ContactTestEach: the usable CPU count is unknown; pass threads");
-                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(usable),
-                                                                               "ContactTestEach"));
+                 new (self) contact_test_each::Engine(
+                     manager, checked_threads(threads.value_or(usable), "ContactTestEach"), retained_rows);
              },
-             "manager"_a, nb::kw_only(), "threads"_a = nb::none(), nb::keep_alive<1, 2>())
+             "manager"_a, nb::kw_only(), "threads"_a = nb::none(),
+             "retained_rows"_a = contact_test_each::RETAINED_ROWS_PER_WORKER, nb::keep_alive<1, 2>())
         .def_prop_ro("threads", &contact_test_each::Engine::threads, "Worker threads of this handle.")
+        .def_prop_ro("retained_rows", &contact_test_each::Engine::retained_rows,
+                     "Rows a worker may hold in one call and keep reserved for the next.")
         .def("run",
              [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
                 const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
@@ -854,7 +863,6 @@ NB_MODULE(collision, m) {
              "(tests_ns, collect_ns).");
     contact_test_each_class.attr("chunk") = contact_test_each::CHUNK_CONFIGURATIONS;
     contact_test_each_class.attr("inline_below") = contact_test_each::INLINE_BELOW_CONFIGURATIONS;
-    contact_test_each_class.attr("_retained_rows_per_worker") = contact_test_each::RETAINED_ROWS_PER_WORKER;
 
     // ========== ContinuousContactManager (abstract, expose key methods) ==========
     // The three cast (start+end pose) overloads, each registered under two names below.
