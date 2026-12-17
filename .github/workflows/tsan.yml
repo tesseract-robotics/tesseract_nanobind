@@ -57,7 +57,7 @@ jobs:
       with:
         arch: x64
         vcpkg-triplet: x64-linux-dynamic-release
-        pip-extra: ${{ env.NB_BUILD_REQS }} pytest pytest-timeout pyyaml
+        pip-extra: ${{ env.NB_BUILD_REQS }} pytest pytest-timeout pytest-xdist>=3.0 pyyaml
 
     # Ubuntu 24.04's kernel randomises 32 bits of mmap addresses; clang 18's TSAN runtime maps
     # its shadow assuming at most 28 and aborts with "unexpected memory mapping" otherwise.
