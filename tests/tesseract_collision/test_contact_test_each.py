@@ -1,0 +1,396 @@
+"""DiscreteContactManager.contactTest_each: M configurations in one call, against the Python loop.
+
+The reference is the per-configuration path it replaces: `setCollisionObjectsTransform(ids,
+T[m])`, `contactTest` into a fresh `ContactResultMap`, `to_arrays()`. The batched rows of
+configuration m are that path's rows in canonical form (slot 0 the link whose name sorts first,
+rows sorted by the two names); the pairs must match exactly, the floating-point fields to
+round-off. FIRST reports whichever pair the broad phase meets first, which depends on the
+manager's history, so it is checked for which configurations are in contact and for reporting a
+pair that ALL reports. Every test runs once per discrete backend (tests/contact_manager_backends.py).
+"""
+
+import numpy as np
+import pytest
+
+from tesseract_robotics.collision import (
+    ContactArrays,
+    ContactRequest,
+    ContactResultMap,
+    ContactResultValidator,
+    ContactTestType,
+    ThreadCountError,
+    TransformCountMismatchError,
+)
+from tesseract_robotics.common import CollisionMarginData, Isometry3d, NotRotationError
+from tesseract_robotics.geometry import Box, Capsule, Cylinder, Sphere
+
+# [m] Contact threshold: wider than most gaps in the scene, so most configurations report pairs
+# and some, far out, report none.
+MARGIN_M = 0.1
+# [m] Round-off allowed between the batched rows and the loop's: both run the same narrow phase
+# on the same poses, one on a clone of the manager. 1e-12 m is ~5000 ulps at 1 m (ulp 2.2e-16);
+# a wrong pose, pair or slot is off by millimetres or more.
+ROUND_OFF_M = 1e-12
+# Configurations per batch, and the spread of the moving bodies' positions around the
+# obstacles, m.
+CONFIGS = 40
+SPREAD_M = 0.6
+FIELDS_FLOAT = ("distance", "normal", "nearest_points", "nearest_points_local")
+# Per-pair fields of a full row only (full=True); a lean row (the default) has none of them.
+FIELDS_FULL = ("transform", "cc_time", "cc_type", "cc_transform")
+FIELDS_EXACT = ("type_id", "shape_id", "subshape_id", "single_contact_point")
+# Two-slot fields, swapped with the slots; `normal` is negated instead.
+FIELDS_SLOT = (
+    "nearest_points",
+    "nearest_points_local",
+    "transform",
+    "type_id",
+    "shape_id",
+    "subshape_id",
+)
+MOVING = ("mover_a", "mover_b", "mover_c")
+# [m] Where the moving bodies start, apart from each other and from the fixed ones: FCL's
+# signed distance does not return for a capsule and a sphere with the same centre.
+MOVING_START_M = ([0.0, -1.0, 0.0], [0.5, -1.0, 0.0], [1.0, -1.0, 0.0])
+TEST_TYPES = [ContactTestType.CLOSEST, ContactTestType.ALL]
+
+
+def _pose_matrix(position, angle_rad=0.0):
+    c, s = np.cos(angle_rad), np.sin(angle_rad)
+    m = np.eye(4)
+    m[:3, :3] = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+    m[:3, 3] = position
+    return m
+
+
+def _scene(manager):
+    """Three moving bodies (one with two shapes) among six fixed primitives."""
+    assert manager.addCollisionObject(
+        "mover_a",
+        1,
+        [Box(0.1, 0.1, 0.1), Sphere(0.04)],
+        [Isometry3d(), Isometry3d(_pose_matrix([0, 0, 0.1]))],
+    )
+    assert manager.addCollisionObject("mover_b", 2, [Capsule(0.04, 0.2)], [Isometry3d()])
+    assert manager.addCollisionObject("mover_c", 3, [Sphere(0.06)], [Isometry3d()])
+    fixed = [
+        Box(0.2, 0.2, 0.2),
+        Sphere(0.1),
+        Cylinder(0.05, 0.3),
+        Box(0.3, 0.05, 0.1),
+        Sphere(0.05),
+        Capsule(0.03, 0.2),
+    ]
+    for i, shape in enumerate(fixed):
+        name = f"fixed_{i}"
+        assert manager.addCollisionObject(name, 10 + i, [shape], [Isometry3d()])
+        manager.setCollisionObjectsTransform(
+            name, Isometry3d(_pose_matrix([0.25 * i - 0.6, 0.1 * (i % 3), 0.0], 0.3 * i))
+        )
+    for name, start in zip(MOVING, MOVING_START_M):
+        manager.setCollisionObjectsTransform(name, Isometry3d(_pose_matrix(start)))
+    manager.setActiveCollisionObjects(list(MOVING))
+    manager.setCollisionMarginData(CollisionMarginData(MARGIN_M))
+    return manager
+
+
+def _configurations(count, seed=7):
+    """(count, 3, 4, 4) poses of the moving bodies; the last two far from everything."""
+    rng = np.random.default_rng(seed)
+    out = np.empty((count, len(MOVING), 4, 4))
+    for m in range(count):
+        for k in range(len(MOVING)):
+            out[m, k] = _pose_matrix(
+                rng.uniform(-SPREAD_M, SPREAD_M, 3), rng.uniform(-np.pi, np.pi)
+            )
+    for m in range(max(0, count - 2), count):
+        for k in range(len(MOVING)):
+            out[m, k] = _pose_matrix([10.0 + 3.0 * k, 10.0 * m, 0.0])
+    return out
+
+
+def _loop(manager, ids, poses, request):
+    """The per-configuration path, each configuration's rows in canonical form."""
+    out = []
+    for m in range(len(poses)):
+        manager.setCollisionObjectsTransform(list(ids), poses[m])
+        results = ContactResultMap()
+        manager.contactTest(results, request)
+        out.append(_canonical_rows(results.to_arrays(), slice(None)))
+    return out
+
+
+def _names(arrays, rows):
+    return [(arrays.links[i].name(), arrays.links[j].name()) for i, j in arrays.link_index[rows]]
+
+
+def _canonical_rows(arrays, rows):
+    """{field: array} of `rows` in canonical form, as contactTest_each returns them.
+
+    Slot 0 is the smaller link name; swapping slots swaps every two-slot field and negates the
+    normal. Rows are sorted by the two names, shape_id and subshape_id of both slots, then
+    distance. `transform` is compared only where `arrays` has it (a full row).
+    """
+    names = _names(arrays, rows)
+    full = arrays.transform.shape[0] == arrays.distance.shape[0]
+    fields = FIELDS_FLOAT + FIELDS_EXACT + (("transform",) if full else ())
+    out = {f: getattr(arrays, f)[rows].copy() for f in fields}
+    swap = np.array([b < a for a, b in names], dtype=bool)
+    for field in (f for f in FIELDS_SLOT if f in out):
+        out[field][swap] = out[field][swap][:, ::-1]
+    out["normal"][swap] *= -1.0
+    names = [(b, a) if s else (a, b) for (a, b), s in zip(names, swap)]
+    shapes = out["shape_id"]
+    subshapes = out["subshape_id"]
+    distances = out["distance"]
+    order = sorted(
+        range(len(names)), key=lambda r: (*names[r], *shapes[r], *subshapes[r], distances[r])
+    )
+    out = {f: v[order] for f, v in out.items()}
+    out["pairs"] = [names[r] for r in order]
+    out["order"] = order
+    return out
+
+
+def _assert_matches_loop(arrays, offsets, reference):
+    assert isinstance(arrays, ContactArrays)
+    assert offsets.dtype == np.int64
+    assert offsets.shape == (len(reference) + 1,)
+    assert offsets[0] == 0
+    assert np.all(np.diff(offsets) >= 0)
+    assert offsets[-1] == arrays.distance.shape[0]
+    for m, want in enumerate(reference):
+        rows = slice(int(offsets[m]), int(offsets[m + 1]))
+        got = _canonical_rows(arrays, rows)
+        # already canonical: no row swaps slots or moves
+        assert _names(arrays, rows) == got["pairs"], (
+            f"configuration {m}: rows not in canonical form"
+        )
+        assert got["order"] == list(range(len(got["order"]))), (
+            f"configuration {m}: rows not sorted by the total key"
+        )
+        assert got["pairs"] == want["pairs"], f"configuration {m}"
+        for field in FIELDS_EXACT:
+            np.testing.assert_array_equal(
+                got[field], want[field], err_msg=f"{field}, configuration {m}"
+            )
+        for field in (f for f in (*FIELDS_FLOAT, "transform") if f in got):
+            np.testing.assert_allclose(
+                got[field],
+                want[field],
+                rtol=0.0,
+                atol=ROUND_OFF_M,
+                err_msg=f"{field}, configuration {m}",
+            )
+
+
+@pytest.fixture
+def scene(discrete_manager):
+    return _scene(discrete_manager)
+
+
+@pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
+@pytest.mark.parametrize("threads", [1, 3, 8])
+@pytest.mark.parametrize("full", [False, True], ids=["lean", "full"])
+def test_matches_the_per_configuration_loop(scene, test_type, threads, full):
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(test_type)
+    arrays, offsets = scene.contactTest_each(
+        list(MOVING), poses, request, threads=threads, full=full
+    )
+    reference = _loop(scene.clone(), MOVING, poses, request)
+    assert offsets[-1] > 0, "the scene must report contacts"
+    assert np.any(np.diff(offsets) == 0), "and leave some configurations free"
+    _assert_matches_loop(arrays, offsets, reference)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_first_finds_the_configurations_in_contact(scene, threads):
+    """FIRST: one row exactly where ALL has rows, and its pair is one of ALL's."""
+    poses = _configurations(CONFIGS)
+    first, first_offsets = scene.contactTest_each(
+        list(MOVING), poses, ContactRequest(ContactTestType.FIRST), threads=threads
+    )
+    every, every_offsets = scene.contactTest_each(
+        list(MOVING), poses, ContactRequest(ContactTestType.ALL), threads=threads
+    )
+    np.testing.assert_array_equal(np.diff(first_offsets), np.diff(every_offsets) > 0)
+    for m in range(len(poses)):
+        if first_offsets[m + 1] > first_offsets[m]:
+            pair = _names(first, slice(int(first_offsets[m]), int(first_offsets[m + 1])))[0]
+            assert pair in _names(every, slice(int(every_offsets[m]), int(every_offsets[m + 1]))), m
+            assert pair[0] < pair[1]
+
+
+def test_threads_do_not_change_the_result(scene):
+    """Rows, slots, links and shapes exactly; the floats to round-off.
+
+    Not bitwise on every backend: on FCL and Coal a distance can differ in its last bits between
+    thread counts, that is with the configurations the clone checked before (observed; Bullet
+    has been bitwise).
+    """
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    serial, serial_offsets = scene.contactTest_each(
+        list(MOVING), poses, request, threads=1, full=True
+    )
+    for threads in (2, 5, 18):
+        arrays, offsets = scene.contactTest_each(
+            list(MOVING), poses, request, threads=threads, full=True
+        )
+        np.testing.assert_array_equal(offsets, serial_offsets)
+        assert arrays.links == serial.links
+        for field in (*FIELDS_EXACT, "link_index", "cc_type"):
+            np.testing.assert_array_equal(
+                getattr(arrays, field), getattr(serial, field), err_msg=f"{field}, {threads}"
+            )
+        for field in (*FIELDS_FLOAT, "transform", "cc_time", "cc_transform"):
+            np.testing.assert_allclose(
+                getattr(arrays, field),
+                getattr(serial, field),
+                rtol=0.0,
+                atol=ROUND_OFF_M,
+                err_msg=f"{field}, {threads}",
+            )
+
+
+def test_contact_free_configurations(scene):
+    far = np.stack([_configurations(2, seed=1)[-1]] * 5)  # five copies of a far configuration
+    arrays, offsets = scene.contactTest_each(
+        list(MOVING), far, ContactRequest(ContactTestType.ALL), threads=4
+    )
+    np.testing.assert_array_equal(offsets, np.zeros(6, dtype=np.int64))
+    assert arrays.distance.shape == (0,)
+    assert arrays.nearest_points.shape == (0, 2, 3)
+    assert arrays.links == ()
+
+
+def test_empty_batch(scene):
+    empty = np.empty((0, len(MOVING), 4, 4))
+    arrays, offsets = scene.contactTest_each(
+        list(MOVING), empty, ContactRequest(ContactTestType.ALL), threads=4
+    )
+    np.testing.assert_array_equal(offsets, np.zeros(1, dtype=np.int64))
+    assert arrays.distance.shape == (0,)
+
+
+def test_no_ids_checks_the_current_poses(scene):
+    """K = 0: every configuration is the manager's current state."""
+    request = ContactRequest(ContactTestType.ALL)
+    arrays, offsets = scene.contactTest_each([], np.empty((3, 0, 4, 4)), request, threads=2)
+    results = ContactResultMap()
+    scene.contactTest(results, request)
+    reference = [_canonical_rows(results.to_arrays(), slice(None))] * 3
+    _assert_matches_loop(arrays, offsets, reference)
+
+
+def test_more_threads_than_configurations(scene):
+    poses = _configurations(3)
+    request = ContactRequest(ContactTestType.CLOSEST)
+    arrays, offsets = scene.contactTest_each(list(MOVING), poses, request, threads=64)
+    _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+
+
+def test_the_manager_is_not_changed(scene):
+    before = {name: scene.getCollisionObjectsTransform(name).matrix for name in MOVING}
+    scene.contactTest_each(
+        list(MOVING), _configurations(5), ContactRequest(ContactTestType.ALL), threads=2
+    )
+    for name in MOVING:
+        np.testing.assert_array_equal(scene.getCollisionObjectsTransform(name).matrix, before[name])
+
+
+def test_python_validator_runs_from_worker_threads(scene):
+    """A Python validator takes the GIL per pair from the workers; no deadlock, same result."""
+
+    class RejectMoverC(ContactResultValidator):
+        def __call__(self, result):
+            return all(link.name() != "mover_c" for link in result.link_ids)
+
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = RejectMoverC()
+    poses = _configurations(CONFIGS)
+    arrays, offsets = scene.contactTest_each(list(MOVING), poses, request, threads=4)
+    assert "mover_c" not in {link.name() for link in arrays.links}
+    _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_python_validator_error_reaches_the_caller(scene, threads):
+    """The error raised in a worker thread is the caller's, and the manager stays usable."""
+
+    class Raising(ContactResultValidator):
+        def __call__(self, result):
+            raise ValueError("validator rejected loudly")
+
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = Raising()
+    poses = _configurations(CONFIGS)
+    with pytest.raises(ValueError, match="validator rejected loudly"):
+        scene.contactTest_each(list(MOVING), poses, request, threads=threads)
+    arrays, offsets = scene.contactTest_each(
+        list(MOVING), poses, ContactRequest(ContactTestType.ALL), threads=threads
+    )
+    assert offsets[-1] > 0
+
+
+def test_id_count_must_match_axis_1(scene):
+    with pytest.raises(TransformCountMismatchError, match="2 ids but 3 transforms"):
+        scene.contactTest_each(
+            ["mover_a", "mover_b"], _configurations(4), ContactRequest(), threads=1
+        )
+
+
+def test_a_non_rigid_pose_is_refused_by_its_index(scene):
+    poses = _configurations(4)
+    poses[2, 1, 0, 0] = 2.0
+    with pytest.raises(NotRotationError, match=r"transforms\[2, 1\]"):
+        scene.contactTest_each(list(MOVING), poses, ContactRequest(), threads=1)
+
+
+@pytest.mark.parametrize("threads", [0, -1])
+def test_thread_count_below_one_is_refused(scene, threads):
+    with pytest.raises(ThreadCountError, match="threads"):
+        scene.contactTest_each(list(MOVING), _configurations(2), ContactRequest(), threads=threads)
+
+
+def test_threads_defaults_to_one(scene):
+    poses = _configurations(6)
+    request = ContactRequest(ContactTestType.CLOSEST)
+    default, default_offsets = scene.contactTest_each(list(MOVING), poses, request)
+    serial, serial_offsets = scene.contactTest_each(list(MOVING), poses, request, threads=1)
+    np.testing.assert_array_equal(default_offsets, serial_offsets)
+    assert default.distance.tobytes() == serial.distance.tobytes()
+
+
+def test_a_lean_row_has_no_per_pair_poses(scene):
+    """The default row leaves out transform and the cast fields: 0 rows each, n rows elsewhere.
+
+    The poses are the caller's `transforms[m]` (moving ids) or the manager's (the rest), and a
+    discrete test has no cast, so a full row would copy 68 more scalars per row that the caller has.
+    """
+    poses = _configurations(CONFIGS)
+    arrays, offsets = scene.contactTest_each(
+        list(MOVING), poses, ContactRequest(ContactTestType.ALL), threads=2
+    )
+    n = int(offsets[-1])
+    assert n > 0
+    assert arrays.distance.shape == (n,)
+    assert arrays.link_index.shape == (n, 2)
+    assert arrays.transform.shape == (0, 2, 4, 4)
+    assert arrays.cc_time.shape == (0, 2)
+    assert arrays.cc_type.shape == (0, 2)
+    assert arrays.cc_transform.shape == (0, 2, 4, 4)
+
+
+def test_a_full_row_has_every_field(scene):
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    lean, lean_offsets = scene.contactTest_each(list(MOVING), poses, request, threads=2)
+    full, full_offsets = scene.contactTest_each(list(MOVING), poses, request, threads=2, full=True)
+    np.testing.assert_array_equal(full_offsets, lean_offsets)
+    n = int(full_offsets[-1])
+    for field in FIELDS_FULL:
+        assert getattr(full, field).shape[0] == n, field
+    for field in (*FIELDS_FLOAT, *FIELDS_EXACT, "link_index"):
+        np.testing.assert_array_equal(getattr(full, field), getattr(lean, field), err_msg=field)
