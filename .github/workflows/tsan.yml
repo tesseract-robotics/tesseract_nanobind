@@ -1,0 +1,118 @@
+name: ThreadSanitizer
+
+# contactTest_each runs its configurations on worker threads with the GIL released, each on its
+# own clone of the manager. This job builds the bindings with clang and -fsanitize=thread and
+# runs tests/tesseract_collision/test_contact_test_each.py, so a data race in the batched path
+# (shared scratch, a clone read while another thread writes it, the row gather) fails the run.
+#
+# Only the bindings are instrumented. The native stack (tesseract, Coal, Bullet, FCL) and CPython
+# are not: a race inside them is not seen, and synchronisation they do (the GIL hand-over) is not
+# seen either. The runtime is preloaded into the uninstrumented interpreter. The native stack is
+# the wheel workflow's artifact (the native-linux action), as in the binding audit; the bindings
+# are built with clang against it, all modules (nanobind's ABI tag carries the compiler, so a
+# clang module cannot share types with gcc-built ones).
+on:
+  pull_request:
+    paths: &tsan-paths
+      - 'src/bindings/collision.cpp'
+      - 'src/bindings/contact_arrays.h'
+      - 'src/bindings/contact_test_each.h'
+      - 'tests/tesseract_collision/test_contact_test_each.py'
+      - '.github/workflows/tsan.yml'
+  push:
+    branches: [main]
+    paths: *tsan-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read  # the native-cache action finds the wheel workflow's artifacts
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 1G
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  NB_BUILD_REQS: scikit-build-core>=0.11 nanobind==2.12.0 setuptools-scm>=10.1.1 wheel
+
+jobs:
+  tsan:
+    # The wheel workflow's runner image: a native stack restored from its artifact must match it.
+    runs-on: ubuntu-24.04
+    # A restored native stack plus a cold instrumented binding build; a cold native build adds
+    # about an hour. A hung job otherwise holds a runner for 6 h.
+    timeout-minutes: 150
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        path: tesseract_nanobind
+        fetch-depth: 0  # setuptools-scm derives the version from the tag history
+
+    - name: native stack
+      uses: ./tesseract_nanobind/.github/actions/native-linux
+      with:
+        arch: x64
+        vcpkg-triplet: x64-linux-dynamic-release
+        pip-extra: ${{ env.NB_BUILD_REQS }} pytest pytest-timeout pyyaml
+
+    # Ubuntu 24.04's kernel randomises 32 bits of mmap addresses; clang 18's TSAN runtime maps
+    # its shadow assuming at most 28 and aborts with "unexpected memory mapping" otherwise.
+    - name: mmap randomisation TSAN can map around
+      run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+    # Its own compiler cache: the instrumented objects never match the wheel build's.
+    - name: restore instrumented compiler cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ github.workspace }}/.ccache-tsan
+        key: tsan-ccache-${{ github.run_id }}
+        restore-keys: tsan-ccache-
+
+    - name: build the bindings with -fsanitize=thread
+      shell: bash
+      working-directory: tesseract_nanobind
+      env:
+        CCACHE_DIR: ${{ github.workspace }}/.ccache-tsan
+        CC: clang
+        CXX: clang++
+      run: |
+        source $GITHUB_WORKSPACE/venv/bin/activate
+        VCPKG_PREFIX=$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release
+        export TESSERACT_CPP_PREFIX=$GITHUB_WORKSPACE/ws/install
+        export CMAKE_PREFIX_PATH=$TESSERACT_CPP_PREFIX:$VCPKG_PREFIX
+        export LD_LIBRARY_PATH=$TESSERACT_CPP_PREFIX/lib:$VCPKG_PREFIX/lib
+        python -m pip wheel . -w dist-tsan --no-build-isolation --no-deps \
+          -Ccmake.define.CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+          -Ccmake.define.CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          "-Ccmake.define.CMAKE_CXX_FLAGS=-fsanitize=thread -g -fno-omit-frame-pointer" \
+          "-Ccmake.define.CMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread"
+        python -m pip wheel packaging/tesseract-robotics-nanobind-support -w dist-tsan --no-deps
+        python -m pip install dist-tsan/*.whl
+        ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: save instrumented compiler cache
+      if: ${{ !cancelled() }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ github.workspace }}/.ccache-tsan
+        key: tsan-ccache-${{ github.run_id }}
+
+    # halt_on_error: the first report fails the test that triggered it. The runtime is found
+    # by name in clang's resource directory (its two layouts: per-arch file or per-target dir).
+    - name: test_contact_test_each under TSAN
+      shell: bash
+      working-directory: tesseract_nanobind
+      env:
+        TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1 history_size=4
+      run: |
+        source $GITHUB_WORKSPACE/venv/bin/activate
+        export LD_LIBRARY_PATH=$GITHUB_WORKSPACE/ws/install/lib:$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release/lib
+        runtime=$(clang -print-file-name=libclang_rt.tsan-x86_64.so)
+        [ -f "$runtime" ] || runtime=$(clang -print-file-name=libclang_rt.tsan.so)
+        [ -f "$runtime" ] || { echo "::error::no TSAN runtime in clang's resource dir"; exit 1; }
+        # src layout: the tree does not shadow the installed, instrumented package
+        LD_PRELOAD="$runtime" python -m pytest -p no:cacheprovider \
+          tests/tesseract_collision/test_contact_test_each.py

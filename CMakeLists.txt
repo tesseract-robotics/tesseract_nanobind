@@ -78,6 +78,9 @@ find_package(tesseract REQUIRED COMPONENTS environment)
 # The Coal contact managers: a separate project (tesseract_collision_coal), installed beside tesseract.
 find_package(tesseract_collision_coal REQUIRED COMPONENTS coal)
 find_package(tesseract_planning REQUIRED COMPONENTS command_language)
+# Header-only work-stealing scheduler of ContactTestEach / contactTest_each (contact_test_each.h);
+# the native stack builds it for tesseract_task_composer_taskflow.
+find_package(Taskflow CONFIG REQUIRED)
 
 # Plugin factory libraries are loaded at runtime by boost_plugin_loader and are mostly not exported
 # as CMake targets. Create imported targets for them so the extension modules can link them: that
@@ -229,6 +232,7 @@ add_tesseract_nanobind_extension(
   tesseract::tesseract_collision_fcl_factories
   tesseract::tesseract_collision_coal_coal
   tesseract::tesseract_collision_coal_coal_factories
+  Taskflow::Taskflow
 )
 
 # Add tesseract_state_solver module
