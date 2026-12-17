@@ -513,7 +513,8 @@ NB_MODULE(collision, m) {
                            "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
                            "transforms have per configuration.";
     nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
-        .attr("__doc__") = "contactTest_each got threads < 1.";
+        .attr("__doc__") = "contactTest_each or ContactTestEach got threads < 1, or ContactTestEach found no "
+                           "hardware concurrency to default to.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
@@ -815,9 +816,12 @@ NB_MODULE(collision, m) {
         .def("__init__",
              [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
                 std::optional<long> threads) {
-                 // hardware_concurrency() may report 0 (unknown): one worker then
-                 const long fallback = std::max(1L, static_cast<long>(std::thread::hardware_concurrency()));
-                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(fallback),
+                 // hardware_concurrency() reports 0 where it is unknown: refused, not guessed
+                 const long hardware = static_cast<long>(std::thread::hardware_concurrency());
+                 if (!threads && hardware < 1)
+                     throw contact_test_each::ThreadCountError(
+                         "ContactTestEach: the hardware concurrency is unknown; pass threads");
+                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(hardware),
                                                                                "ContactTestEach"));
              },
              "manager"_a, nb::kw_only(), "threads"_a = nb::none(), nb::keep_alive<1, 2>())

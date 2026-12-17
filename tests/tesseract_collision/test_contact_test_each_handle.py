@@ -57,6 +57,9 @@ CALLER_CONFIGS = 64
 # O(log rows) times; one allocation per configuration would give at least LARGE_GROWTH_M.
 LARGE_GROWTH_M = 4000
 MAX_GROWTHS_PER_WORKER = 64
+# The validator call that raises in the error-recovery test: the calls before it accept a pair,
+# so a worker holds contacts in its ContactResultMap when the error unwinds its query.
+VALIDATOR_RAISES_ON_CALL = 3
 
 
 @pytest.fixture
@@ -65,15 +68,18 @@ def scene(discrete_manager):
 
 
 def _same_result(a, b, tolerance):
-    """Two (arrays, offsets) results are the same rows: ids exact, distance within the
-    backend's `tolerance` (_float_tolerance)."""
+    """Two (arrays, offsets) results are the same rows: ids exact, distance, normal and nearest
+    points within the backend's `tolerance` (_float_tolerance)."""
     (arrays_a, offsets_a), (arrays_b, offsets_b) = a, b
     if not np.array_equal(offsets_a, offsets_b) or arrays_a.links != arrays_b.links:
         return False
     return all(
         np.array_equal(getattr(arrays_a, f), getattr(arrays_b, f))
         for f in ("link_index", "shape_id", "subshape_id")
-    ) and np.allclose(arrays_a.distance, arrays_b.distance, rtol=0.0, atol=tolerance["distance"])
+    ) and all(
+        np.allclose(getattr(arrays_a, f), getattr(arrays_b, f), rtol=0.0, atol=tolerance[f])
+        for f in ("distance", "normal", "nearest_points")
+    )
 
 
 @pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
@@ -224,11 +230,34 @@ def test_concurrent_callers_on_one_and_several_handles(scene):
 
     with ThreadPoolExecutor(CALLERS) as pool:
         results = list(pool.map(call, range(CALLERS)))
+    tolerance = _float_tolerance(scene)
     for c, runs in enumerate(results):
         for got in runs:
-            np.testing.assert_array_equal(got[1], expected[c][1], err_msg=f"caller {c}")
-            assert got[0].links == expected[c][0].links
-            np.testing.assert_array_equal(got[0].link_index, expected[c][0].link_index)
+            assert _same_result(got, expected[c], tolerance), f"caller {c}"
+
+
+def test_concurrent_free_calls_on_one_manager(scene):
+    """Python threads calling contactTest_each on one manager at once, each cloning it."""
+    request = ContactRequest(ContactTestType.ALL)
+    batches = [_configurations(CALLER_CONFIGS * 4, seed=200 + c) for c in range(CALLERS)]
+    expected = [
+        scene.contactTest_each(list(MOVING), b, request, threads=1, full=True) for b in batches
+    ]
+    start = threading.Barrier(CALLERS)
+
+    def call(c):
+        start.wait()
+        return [
+            scene.contactTest_each(list(MOVING), batches[c], request, threads=3, full=True)
+            for _ in range(3)
+        ]
+
+    with ThreadPoolExecutor(CALLERS) as pool:
+        results = list(pool.map(call, range(CALLERS)))
+    tolerance = _float_tolerance(scene)
+    for c, runs in enumerate(results):
+        for got in runs:
+            assert _same_result(got, expected[c], tolerance), f"caller {c}"
 
 
 class _RecordThreads(ContactResultValidator):
@@ -254,7 +283,10 @@ def test_the_default_thread_count_is_the_hardware_concurrency_and_is_used(scene)
     stats = handle._stats()
     assert offsets[-1] > 0
     assert threading.get_ident() not in recorder.threads  # the caller only waits
-    assert 2 <= len(recorder.threads) <= stats["workers_used"] <= handle.threads
+    # on one CPU the default is one worker, and it runs inline
+    assert (
+        min(2, handle.threads) <= len(recorder.threads) <= stats["workers_used"] <= handle.threads
+    )
 
 
 def test_the_free_method_defaults_to_one_worker(scene):
@@ -283,7 +315,14 @@ def test_a_large_batch_matches_the_loop_on_a_sample(scene):
         assert [arrays.links[j].name() for j in arrays.link_index[got].ravel()] == [
             sampled[0].links[j].name() for j in sampled[0].link_index[want].ravel()
         ], f"configuration {m}"
-        np.testing.assert_array_equal(arrays.distance[got], sampled[0].distance[want])
+        # FCL does not reproduce its own floats (_float_tolerance); Bullet and Coal do
+        np.testing.assert_allclose(
+            arrays.distance[got],
+            sampled[0].distance[want],
+            rtol=0.0,
+            atol=_float_tolerance(scene)["distance"],
+            err_msg=f"configuration {m}",
+        )
 
 
 def _mesh(path, scale):
@@ -439,6 +478,36 @@ def test_id_count_must_match_axis_1(scene):
         ContactTestEach(scene, threads=1).run(
             ["mover_a", "mover_b"], _configurations(4), ContactRequest()
         )
+
+
+class _RaiseOnCall(ContactResultValidator):
+    """Accepts every pair until its `n`-th call, and raises there and after."""
+
+    def __init__(self, n):
+        super().__init__()
+        self.n = n
+        self.calls = 0
+
+    def __call__(self, result):
+        self.calls += 1
+        if self.calls >= self.n:
+            raise ValueError("validator rejected after accepting")
+        return True
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_validator_error_after_accepted_pairs_leaves_no_rows_behind(scene, threads):
+    """The contacts a worker had found when the error unwound its query reach no later call."""
+    handle = ContactTestEach(scene, threads=threads)
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = _RaiseOnCall(VALIDATOR_RAISES_ON_CALL)
+    poses = _configurations(CONFIGS)
+    with pytest.raises(ValueError, match="validator rejected after accepting"):
+        handle.run(list(MOVING), poses, request)
+    plain = ContactRequest(ContactTestType.ALL)
+    reference = _loop(scene.clone(), MOVING, poses, plain)
+    for _ in range(2):
+        _assert_matches_loop(*handle.run(list(MOVING), poses, plain), reference)
 
 
 def test_a_python_validator_error_leaves_the_handle_usable(scene):

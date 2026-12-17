@@ -184,8 +184,10 @@ How it works, and the rules it keeps:
   separate broad-phase objects). So each row has slot 0 the link whose name sorts first: where
   the manager chose the other, every two-slot field is swapped and `normal` negated, which
   describes the same contact from the other body. A configuration's rows are sorted by the two
-  link names, `shape_id` and `subshape_id` of both slots, then `distance`; distance last, so
-  that several contacts of one pair and shapes (ALL) do not keep the manager's order. This is
+  link names, `shape_id` and `subshape_id` of both slots, then `distance` (a NaN after every
+  number, so the sort's order stays total); distance last, so that several contacts of one pair
+  and shapes (ALL) do not keep the manager's order. Rows equal in every key keep the order the
+  manager added them to their pair. This is
   the order of [`Robot.contacts`](collision.md#check-one-state) (`link_a < link_b`).
 - **A lean row by default.** `transform`, `cc_time`, `cc_type` and `cc_transform` come back
   with 0 rows: the poses are `T[m]` for `ids` and the manager's for the rest, and a discrete
@@ -194,14 +196,18 @@ How it works, and the rules it keeps:
   with CLOSEST and ALL, that the loop above, put in canonical form, gives the same rows, slots,
   ids and shapes exactly, and the same distances, points, normals and (`full=True`) transforms
   within 1e-12 m (FCL: see the next point), for `contactTest_each` and `ContactTestEach` alike;
-  also free configurations, M = 0, K = 0, `threads` > M, a Python validator, a scene of
-  triangle meshes, and M = 20,000 (checked on 200 configurations).
-- **`threads` changes nothing but the time.** Rows, slots, ids and shapes are identical for any
-  `threads`, and on Bullet and Coal so are the floats, to 1e-12 m. FCL does not reproduce its
+  also free configurations, M = 0, K = 0, `threads` > M, a Python validator (and one that
+  raises after accepting pairs: the next call has no stale rows), a scene of triangle meshes,
+  M = 20,000 (checked on 200 configurations), and six Python threads calling one handle, several
+  handles, or `contactTest_each` on one manager at once.
+- **`threads` changes nothing but the time, on Bullet and Coal.** Rows, slots, ids, shapes and
+  floats are identical for any `threads` (to 1e-12 m in the tests). FCL does not reproduce its
   own floats: the same Python loop run twice on two clones in one process, 6 loops of 2000
   configurations, gives the same pairs but distances up to 4.6e-7 m apart, normal components
   up to 6.3e-3 and nearest points up to 4.7e-4 m (Bullet and Coal: bitwise equal). The tests
   compare FCL within about twice that (`FCL_LOOP_SPREAD`) and keep the measurement as a test.
+  Since distance is a sort key, two rows of one pair and shapes whose distances lie within that
+  spread can also come back in either order on FCL.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
   the manager's history, in the loop as in the batch. The batch reports one row exactly for the
   configurations in contact, and its pair is one that ALL reports.
@@ -224,8 +230,9 @@ validating edges, an optimizer checking each iterate) keeps them with a handle:
 from tesseract_robotics.collision import ContactTestEach
 
 checker = ContactTestEach(manager)        # threads=None: the hardware concurrency
-for T in batches:                          # each (M, K, 4, 4)
-    arrays, offsets = checker.run(link_ids, T, request)
+batches = [T[:100], T[100:]]               # e.g. a planner's edges, each (M, K, 4, 4)
+for batch in batches:
+    arrays, offsets = checker.run(link_ids, batch, request)
 ```
 
 `run()` gives what `manager.contactTest_each(link_ids, T, request, threads=checker.threads)`
