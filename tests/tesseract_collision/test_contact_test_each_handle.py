@@ -467,12 +467,21 @@ def test_a_worker_below_the_retained_rows_keeps_them_warm(scene):
     counts = np.diff(ContactTestEach(scene, threads=1).run(list(MOVING), near, request)[1])
     # a rotation (it sets the first count, from which the capacity doubles) and a tiling that
     # hold more than half the bound and grow the capacity past it
-    rotation, repeats = next(
-        (i, r)
-        for i in range(len(counts))
-        for r in range(bound // (2 * counts.sum()) + 1, bound // counts.sum() + 1)
-        if bound // 2 < r * counts.sum() and _rows_capacity(np.tile(np.roll(counts, -i), r)) > bound
+    found = next(
+        (
+            (i, r)
+            for i in range(len(counts))
+            for r in range(bound // (2 * counts.sum()) + 1, bound // counts.sum() + 1)
+            if bound // 2 < r * counts.sum()
+            and _rows_capacity(np.tile(np.roll(counts, -i), r)) > bound
+        ),
+        None,
     )
+    assert found is not None, (
+        f"no rotation and tiling of the counts {counts.tolist()} hold more than half of "
+        f"retained_rows={bound} and grow the capacity past it: change the scene or the bound"
+    )
+    rotation, repeats = found
     poses = np.ascontiguousarray(np.tile(np.roll(near, -rotation, axis=0), (repeats, 1, 1, 1)))
     _, offsets = handle.run(list(MOVING), poses, request)
     assert bound // 2 < offsets[-1] <= bound
