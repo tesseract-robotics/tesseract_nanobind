@@ -38,9 +38,10 @@ MARGIN_M = 0.05
 THREADS = 8
 # Lower bounds, about half the ratios of the one-shot call measured at THREADS on 2026-12-16
 # (Apple M5 Pro, load 4.5 to 6, best of 5): against the Python loop split over THREADS threads
-# (3.2x), and against itself on one thread (5.1x). On 2026-12-17 at load 41 to 57 the paired
-# medians were 2.6x over the dynamically scheduled loop and 2.05x over one thread
-# (docs/user-guide/batched.md, "Measured"), hence the load scaling in _threads_and_scale.
+# (3.2x), and against itself on one thread (5.1x). On 2026-12-17 the paired medians of the
+# warm handle on 8 threads were 2.58x over one thread at load 41 to 57 and 6.18x at load 11 to
+# 20 (docs/user-guide/batched.md, "Measured"): the ratio follows the cores the load leaves,
+# hence the load scaling in _threads_and_scale.
 MIN_RATIO_OVER_THREADED_LOOP = 1.5
 MIN_THREAD_SPEEDUP = 2.5
 # Timing repeats: the minimum is taken, as other load only adds time.
