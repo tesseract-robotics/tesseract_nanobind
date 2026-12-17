@@ -39,10 +39,15 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 namespace contact_test_each {
 
@@ -70,6 +75,32 @@ constexpr std::size_t INLINE_BELOW_CONFIGURATIONS = 64;
 // Bytes between two workers' state: Apple Silicon's cache line is 128 B, x86's 64 B with the
 // adjacent-line prefetcher pulling pairs, so 128 keeps two workers off one line on both.
 constexpr std::size_t WORKER_STRIDE_BYTES = 128;
+
+// Rows a worker keeps reserved between calls. A row in a worker's scratch is a whole ContactResult
+// (sizeof about 784 B on 64-bit, against about 161 B for a lean output row: the scratch is about 5x
+// the lean output, up to 10x reserved after geometric growth). 2^16 rows are about 51 MB per worker;
+// a call that grew a worker past it frees that worker's rows after the copy, so a single huge batch
+// does not pin gigabytes for the handle's life. Re-growing costs one allocation per doubling, against
+// more than 65536 contact tests' worth of rows: nothing measurable.
+constexpr std::size_t RETAINED_ROWS_PER_WORKER = std::size_t{ 1 } << 16;
+
+// The largest thread count accepted. Above every machine's hardware threads today (the largest
+// two-socket servers have 512), and below where std::thread creation runs into default per-process
+// thread limits; a typo such as threads=100000 is refused instead of reaching tf::Executor, whose
+// constructor can terminate the process when a thread fails to start with others already running.
+constexpr long THREADS_MAX = 1024;
+
+// The CPUs this process may run on: the affinity mask on Linux (taskset, cpusets, a container's
+// cpuset), else the hardware concurrency; 0 where neither is known. CPU quotas (cgroup cpu.max,
+// docker --cpus) are not seen: under a quota pass threads explicitly.
+inline std::size_t usable_cpus() {
+#if defined(__linux__)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0) return static_cast<std::size_t>(CPU_COUNT(&set));
+#endif
+    return std::thread::hardware_concurrency();
+}
 
 // contactTest_each or ContactTestEach got threads < 1.
 struct ThreadCountError : std::invalid_argument {
@@ -169,7 +200,9 @@ public:
             poses_.push_back(manager.getCollisionObjectsTransform(id));
         }
         active_ = manager.getActiveCollisionObjects();
-        margins_ = manager.getCollisionMarginData();
+        const tcommon::CollisionMarginData& margins = manager.getCollisionMarginData();
+        default_margin_ = margins.getDefaultCollisionMargin();
+        pair_margins_ = margins.getCollisionMarginPairData().getCollisionMargins();
         validator_ = manager.getContactAllowedValidator();
     }
 
@@ -186,7 +219,12 @@ public:
                 return Change::STRUCTURE;
         }
         if (manager.getActiveCollisionObjects() != active_) return Change::STRUCTURE;
-        if (!(manager.getCollisionMarginData() == margins_)) return Change::STRUCTURE;
+        // Exactly: CollisionMarginData::operator== compares with a 1e-5 relative-and-absolute
+        // tolerance (tesseract common, collision_margin_data.cpp), and a margin moved by less would
+        // leave the clones on the old one. The maxima derive from these two, so they follow.
+        const tcommon::CollisionMarginData& margins = manager.getCollisionMarginData();
+        if (margins.getDefaultCollisionMargin() != default_margin_) return Change::STRUCTURE;
+        if (margins.getCollisionMarginPairData().getCollisionMargins() != pair_margins_) return Change::STRUCTURE;
         if (!same_object(validator_, manager.getContactAllowedValidator())) return Change::STRUCTURE;
         for (std::size_t i = 0; i < objects_.size(); ++i)
             if (manager.getCollisionObjectsTransform(objects_[i]).matrix() != poses_[i].matrix())
@@ -220,7 +258,8 @@ private:
     std::vector<Object> state_;  // state_[i]: objects_[i]
     tcommon::VectorIsometry3d poses_;  // poses_[i]: objects_[i]'s world pose
     std::unordered_set<tcommon::LinkId> active_;
-    tcommon::CollisionMarginData margins_;
+    double default_margin_ = 0.0;
+    tcommon::PairsCollisionMarginData pair_margins_;
     std::weak_ptr<const tcommon::ContactAllowedValidator> validator_;
 };
 
@@ -244,21 +283,23 @@ struct Stats {
 
 // A worker pool bound to one manager, with one clone of it per worker, kept between calls.
 //
-// Cache: every call first compares the manager with the record taken when the clones were built
-// (ManagerRecord). Objects added, removed, enabled or disabled, geometry or shape poses replaced,
-// the active set, the margins or the validator changed: the clones are dropped and rebuilt, each
-// by its worker, on its first chunk. Only world poses changed, or the ids differ from the last
-// call's (whose objects the clones left at that call's last configuration): every clone is reset
-// to the manager's poses on its first chunk. Nothing else a clone holds is visible through the
+// Cache: every call but the first compares the manager with the record taken when the clones were
+// built (ManagerRecord; O(objects) per call, set and map comparisons included: microseconds at a
+// few hundred objects, worth measuring at tens of thousands). Objects added, removed, enabled or
+// disabled, geometry or shape poses replaced, the active set, the margins or the validator
+// changed: the clones are dropped and rebuilt, each by its worker, on its first chunk. Only world
+// poses changed, or the ids differ from the last call's (whose objects the clones left at that
+// call's last configuration): every clone is reset to the manager's poses on its first chunk. Nothing else a clone holds is visible through the
 // DiscreteContactManager interface, so nothing else is compared. The manager must not change
 // while a call runs (as for clone()).
 //
 // Per-configuration loop, allocation-free once warm: each worker keeps its poses, its
 // ContactResultMap (its keys and vectors kept between configurations: flattenMoveResults empties
-// the vectors and keeps their capacity, as ContactResultMap::clear() does; never release()), a staging vector, and the rows and read order of every
-// configuration it ran this call, appended. A buffer grows geometrically and keeps its capacity
-// between calls; every growth is counted (Stats::scratch_growths). What contactTest allocates
-// inside the backend is the backend's.
+// the vectors and keeps their capacity, as ContactResultMap::clear() does; never release()), a
+// staging vector, and the rows and read order of every configuration it ran this call, appended.
+// A buffer grows geometrically and keeps its capacity between calls, up to
+// RETAINED_ROWS_PER_WORKER rows; every growth is counted (Stats::scratch_growths). What
+// contactTest allocates inside the backend is the backend's.
 //
 // Calls are serialized: one at a time per engine (a mutex), so several Python threads may share a
 // handle. Different engines run at once.
@@ -267,7 +308,6 @@ public:
     Engine(const tc::DiscreteContactManager& source, std::size_t threads) : source_(source), threads_(threads) {
         workers_.reserve(threads_);
         for (std::size_t w = 0; w < threads_; ++w) workers_.push_back(std::make_unique<Worker>());
-        record_.take(source_);
     }
 
     std::size_t threads() const { return threads_; }
@@ -357,8 +397,13 @@ private:
         std::size_t count = 0;
     };
 
+    // The first call takes the record (no clone exists yet: each is cloned from the manager as it
+    // is then); a later call compares the manager with it. One O(objects) pass per call, without
+    // the GIL.
     void synchronize(const std::vector<tcommon::LinkId>& ids) {
-        switch (record_.compare(source_)) {
+        const auto change = recorded_ ? record_.compare(source_) : ManagerRecord::Change::STRUCTURE;
+        recorded_ = true;
+        switch (change) {
             case ManagerRecord::Change::STRUCTURE:
                 record_.take(source_);
                 for (const auto& worker : workers_) worker->clone.reset();
@@ -381,7 +426,7 @@ private:
     template <class V>
     static void reserve_counted(V& v, std::size_t size, std::size_t& growths) {
         if (v.capacity() >= size) return;
-        v.reserve(std::max(size, 2 * v.capacity()));
+        v.reserve((std::max)(size, 2 * v.capacity()));  // parenthesised: windows.h's max macro
         ++growths;
     }
 
@@ -455,7 +500,13 @@ private:
             for (std::size_t i = span.begin; i < span.begin + span.count; ++i)
                 buffers.copy_row(r++, worker.rows[worker.order[i]], links);
         }
-        for (const auto& worker : workers_) worker->rows.clear();
+        for (const auto& worker : workers_) {
+            worker->rows.clear();
+            if (worker->rows.capacity() > RETAINED_ROWS_PER_WORKER) {
+                tc::ContactResultVector().swap(worker->rows);
+                std::vector<std::size_t>().swap(worker->order);
+            }
+        }
         return { std::move(buffers), std::move(offsets), std::move(links.links) };
     }
 
@@ -465,6 +516,7 @@ private:
     std::optional<tf::Executor> executor_;  // threads_ workers, started by the first parallel call
     std::atomic<bool> pool_started_{ false };
     ManagerRecord record_;
+    bool recorded_ = false;  // record_ taken (by the first call)
     std::vector<tcommon::LinkId> last_ids_;
     std::uint64_t generation_ = 0;  // bumped when the clones' poses must be reset
     std::mutex mutex_;  // one call at a time
@@ -512,7 +564,9 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "    transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose\n"
     "        in configuration m.\n"
     "    request: The ContactRequest of every query.\n"
-    "    threads: Worker threads, at least 1; more than M runs M.\n"
+    "    threads: Worker threads, 1 to 1024; more than M runs M. The default is 1: this call\n"
+    "        starts its threads and drops them, so it parallelises only when asked; the handle,\n"
+    "        which keeps its pool, defaults to every usable CPU.\n"
     "    full: Every field of a row. False (default): a lean row, without transform, cc_time,\n"
     "        cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids\n"
     "        and this manager's for the rest, and a discrete test has no cast.\n\n"
@@ -522,7 +576,7 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "Raises:\n"
     "    TransformCountMismatchError: len(ids) is not transforms.shape[1].\n"
     "    NotRotationError: transforms[m, k] is not a rigid transform (named in the message).\n"
-    "    ThreadCountError: threads < 1.";
+    "    ThreadCountError: threads outside 1 to 1024.";
 
 constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "contactTest_each with its worker pool and manager clones kept between calls.\n\n"
@@ -538,13 +592,21 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "(a Python validator's error) drops its clone. The pool's threads do not survive os.fork():\n"
     "make the handle in the process that uses it.\n\n"
     "Calls on one handle run one at a time (several Python threads may share it); calls on\n"
-    "different handles run at once. A worker keeps the capacity of its buffers between calls:\n"
-    "once warm, the per-configuration loop allocates nothing outside the backend's contactTest.\n\n"
+    "different handles run at once. A Python validator must not call run() on the handle that\n"
+    "is running it: the inner call waits for the outer one, which waits for the validator.\n\n"
+    "A worker keeps the capacity of its buffers between calls: once warm, the per-configuration\n"
+    "loop allocates nothing outside the backend's contactTest. A worker holds a whole\n"
+    "ContactResult (~784 B) per row until the copy, about 5x the lean output row (up to 10x\n"
+    "reserved); a worker past 65536 rows frees them after the call. For a very large batch,\n"
+    "several run() calls bound the peak.\n\n"
     "Args:\n"
     "    manager: The manager whose objects, poses and settings every run() uses.\n"
-    "    threads: Worker threads, at least 1; None (default): the hardware concurrency.\n\n"
+    "    threads: Worker threads, 1 to 1024. None (default): the CPUs this process may run on\n"
+    "        (its affinity mask on Linux, else the hardware concurrency). CPU quotas (cgroup\n"
+    "        cpu.max, docker --cpus) are not seen: under a quota pass threads.\n\n"
     "Raises:\n"
-    "    ThreadCountError: threads < 1, or threads None and the hardware concurrency unknown.";
+    "    ThreadCountError: threads outside 1 to 1024, or threads None and the usable CPU count\n"
+    "        unknown.";
 
 constexpr const char* CONTACT_TEST_EACH_RUN_DOC =
     "Contact test at each of M configurations, on the kept workers and clones.\n\n"

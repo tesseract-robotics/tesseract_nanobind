@@ -361,7 +361,7 @@ class TransformCountMismatchError(ValueError):
 
 class ThreadCountError(ValueError):
     """
-    contactTest_each or ContactTestEach got threads < 1, or ContactTestEach found no hardware concurrency to default to.
+    contactTest_each or ContactTestEach got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
     """
 
 class EmptyContactResultsError(ValueError):
@@ -895,7 +895,9 @@ class DiscreteContactManager:
             transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
                 in configuration m.
             request: The ContactRequest of every query.
-            threads: Worker threads, at least 1; more than M runs M.
+            threads: Worker threads, 1 to 1024; more than M runs M. The default is 1: this call
+                starts its threads and drops them, so it parallelises only when asked; the handle,
+                which keeps its pool, defaults to every usable CPU.
             full: Every field of a row. False (default): a lean row, without transform, cc_time,
                 cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids
                 and this manager's for the rest, and a discrete test has no cast.
@@ -907,7 +909,7 @@ class DiscreteContactManager:
         Raises:
             TransformCountMismatchError: len(ids) is not transforms.shape[1].
             NotRotationError: transforms[m, k] is not a rigid transform (named in the message).
-            ThreadCountError: threads < 1.
+            ThreadCountError: threads outside 1 to 1024.
         """
 
     def clone(self) -> DiscreteContactManager:
@@ -954,15 +956,24 @@ class ContactTestEach:
     make the handle in the process that uses it.
 
     Calls on one handle run one at a time (several Python threads may share it); calls on
-    different handles run at once. A worker keeps the capacity of its buffers between calls:
-    once warm, the per-configuration loop allocates nothing outside the backend's contactTest.
+    different handles run at once. A Python validator must not call run() on the handle that
+    is running it: the inner call waits for the outer one, which waits for the validator.
+
+    A worker keeps the capacity of its buffers between calls: once warm, the per-configuration
+    loop allocates nothing outside the backend's contactTest. A worker holds a whole
+    ContactResult (~784 B) per row until the copy, about 5x the lean output row (up to 10x
+    reserved); a worker past 65536 rows frees them after the call. For a very large batch,
+    several run() calls bound the peak.
 
     Args:
         manager: The manager whose objects, poses and settings every run() uses.
-        threads: Worker threads, at least 1; None (default): the hardware concurrency.
+        threads: Worker threads, 1 to 1024. None (default): the CPUs this process may run on
+            (its affinity mask on Linux, else the hardware concurrency). CPU quotas (cgroup
+            cpu.max, docker --cpus) are not seen: under a quota pass threads.
 
     Raises:
-        ThreadCountError: threads < 1, or threads None and the hardware concurrency unknown.
+        ThreadCountError: threads outside 1 to 1024, or threads None and the usable CPU count
+            unknown.
     """
 
     def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None) -> None: ...
