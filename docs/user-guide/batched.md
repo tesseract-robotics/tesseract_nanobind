@@ -250,15 +250,67 @@ held, one `ContactResult` per row, until the handle is dropped.
 
 ### Measured
 
-Measured on 2026-12-16, with full rows (the default before the lean row), on an Apple M5 Pro (6 "Super" and 12 performance cores) with Python
-3.14. The scene is the ABB IRB2400's 7 link hulls against 300 primitives (boxes, spheres and
-cylinders, 3 to 10 cm) scattered within its reach, with 4000 random joint states and a CLOSEST
-request at 5 cm. That gives 5.6 contacts a configuration, and 18 % of the configurations are
-free. Each time is the best of 5 runs. Other sessions were running (load average 4.5 to 6), and
-macOS does not report which core a thread runs on, so the absolute times move by up to 2×
-between runs as threads land on Super or performance cores. Read the ratios.
+Measured on 2026-12-17 on an Apple M5 Pro (6 "Super" and 12 performance cores), Python 3.14,
+Coal. The scene is the ABB IRB2400's 7 link hulls against 300 primitives (boxes, spheres and
+cylinders, 3 to 10 cm) scattered within its reach; the batch is 4000 consecutive states of a
+smooth joint-space path of the arm (`--traj sinusoid`), so neighbouring configurations are
+coherent, as a planner's edge or an optimizer's trajectory is. CLOSEST at 5 cm: 10.2 contacts a
+configuration, none free. Rows were checked against the Python loop (256 configurations, 18
+threads: bitwise equal).
 
-One configuration through the Python loop, on one thread, in µs:
+The machine was shared: the load average was 41 to 57 on 18 cores in every run (logged with
+each round), so a process got about a third of the machine. No absolute time here is a claim.
+Each implementation ran once per round, in an order rotated round by round, for 20 rounds after
+2 warm-up runs; every figure is the median and interquartile range of the per-round ratio. CPU
+time (`time.process_time`, all threads) was recorded beside wall time.
+
+**Speed-up over the serial Python loop** (`setCollisionObjectsTransform`, `contactTest`,
+`to_arrays()` per configuration), by batch size M. `dynamic@t` is the control: that loop on t
+threads, one clone each, claiming chunks of 8 from a shared counter. `each@t` is a one-shot
+`contactTest_each(threads=t)`, `handle@t` a warm `ContactTestEach(threads=t)`:
+
+| M | `dynamic@8` | `each@8` | `handle@8` | `handle@18` |
+|---:|---:|---:|---:|---:|
+| 16 | 0.67× [0.35, 0.92] | 0.58× [0.52, 0.66] | 1.10× [1.01, 1.19] | 1.16× [1.13, 1.20] |
+| 64 | 1.29× [0.84, 1.45] | 0.84× [0.79, 0.97] | 2.31× [1.10, 3.59] | 0.96× [0.58, 2.33] |
+| 256 | 1.60× [0.73, 1.92] | 1.04× [0.70, 2.18] | 4.19× [2.28, 4.99] | 4.10× [1.81, 5.13] |
+| 4000 | 1.14× [1.01, 1.24] | 2.97× [2.53, 3.67] | 3.76× [2.64, 4.94] | 3.72× [3.12, 8.10] |
+
+**Threads against the process ceiling**, M = 4000. The ceiling is P independent processes, each
+running the batch on one thread at once (nothing shared), P × wall(1) / wall(P); it is what this
+machine, at this load, gives P-way work. Threads are against `handle@1`:
+
+| t or P | `handle@t` | `dynamic@t` | ceiling, P processes |
+|---:|---:|---:|---:|
+| 1 | 1.00× | 0.81× [0.75, 0.83] | 1.00× |
+| 2 | 1.62× [1.54, 1.72] | 0.86× [0.84, 0.90] | 1.64× [1.51, 1.73] |
+| 4 | 2.14× [1.87, 2.34] | 0.85× [0.78, 0.95] | 2.38× [2.23, 2.50] |
+| 8 | 2.58× [2.40, 3.34] | 0.83× [0.75, 0.89] | 2.90× [2.72, 3.23] |
+| 12 | 3.16× [2.67, 3.81] | 0.77× [0.69, 0.82] | 3.23× [2.83, 3.36] |
+| 18 | 2.88× [2.63, 3.58] | 0.74× [0.71, 0.80] | 3.32× [2.93, 3.47] |
+
+What the numbers show:
+
+- **The handle runs at the process ceiling.** At 8 threads it reaches 2.58× against the
+  ceiling's 2.90× (89 %), at 18 threads 2.88× against 3.32× (87 %). What is left is the machine,
+  not the design: a profile at 8 and 18 threads (samply) puts 73 % (8) and 62 % (18) of the
+  workers' CPU in Coal, 2 % in the binding's own code (loop, canonical form, row copy, Taskflow)
+  and none in `clone()` on a warm handle; the rest is the workers waiting for a core.
+- **The threaded Python loop does not scale under load.** `dynamic@t` never beats the handle on
+  one thread. Paired against it at M = 4000, the handle is 2.99× [2.40, 4.59] faster on 8
+  threads and 4.03× [3.08, 7.27] on 18, and the loop burns 1.29× [1.24, 1.37] (8) and 1.42×
+  [1.33, 1.55] (18) the handle's CPU time for the same work.
+- **Keep the handle for small batches.** Below `inline_below` (64) the handle runs on the calling
+  thread with its kept clone: 1.10× the serial loop at M = 16. A one-shot `contactTest_each`
+  clones the manager per call (0.1 ms for these 307 objects on Coal) and loses to the loop there
+  (0.58×). At M = 64 the pool starts; waking 18 workers on a loaded machine costs as much as it
+  gains (0.96× [0.58, 2.33]), 8 workers gain (2.31×). Neither the inline bound nor the chunk of 8
+  was swept; they rest on the argument in [the design](#contact-queries).
+- **Bullet**, M = 4000: `handle@8` 3.18× [2.90, 3.30] the serial loop, 2.25× [2.07, 2.39] the
+  dynamic control on 8 threads.
+
+One configuration through the Python loop, on one thread, in µs (2026-12-16, 4000 random joint
+states, full rows, load 4.5 to 6):
 
 | Manager | Transform update | `contactTest` | `to_arrays()` | Python glue | Total | GIL held |
 |---|---:|---:|---:|---:|---:|---:|
@@ -268,41 +320,13 @@ One configuration through the Python loop, on one thread, in µs:
 The GIL is held through the glue and `to_arrays()`, and through the argument handling of the two
 calls that release it; the share lies between those two bounds.
 
-µs per configuration on 1 to 18 threads. The loop runs one clone per thread over fixed chunks
-(`np.array_split`, a `ThreadPoolExecutor`). `contactTest_each` runs with `threads=t`:
-
-| Threads | Coal, loop | Coal, `contactTest_each` | Ratio | Bullet, loop | Bullet, `contactTest_each` | Ratio |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 35.4 | 34.8 | 1.0× | 113.0 | 109.6 | 1.0× |
-| 2 | 20.4 | 18.4 | 1.1× | 61.0 | 55.4 | 1.1× |
-| 4 | 15.0 | 10.4 | 1.4× | 34.4 | 31.8 | 1.1× |
-| 6 | 20.0 | 8.0 | 2.5× | 33.7 | 23.3 | 1.4× |
-| 8 | 21.6 | 6.8 | 3.2× | 31.8 | 19.6 | 1.6× |
-| 12 | 22.6 | 6.0 | 3.8× | 32.6 | 15.5 | 2.1× |
-| 18 | 22.8 | 5.5 | 4.2× | 32.9 | 12.2 | 2.7× |
-
-What the numbers show:
-
-- **The loop stops scaling at 4 threads, and more threads make it slower.** Coal's loop reaches
-  2.4× at 4 threads and falls back to 1.6× at 8, though it holds the GIL for at most 14 % of
-  the time. That share alone would allow 4× at 8 threads; where the rest goes is not measured
-  yet.
-- **The batched call keeps scaling.** On Coal it gives 5.1× at 8 threads and 6.3× at 18 over one
-  thread, and 3.2× (8 threads) to 4.2× (18) over the loop on as many threads. Bullet, whose
-  queries cost 3.9× Coal's, scales to 9× at 18 threads. Neither is linear past the 6 Super
-  cores: the performance cores are slower.
-- **On one thread, batching saves little here.** With 7 moving objects, the calls around the
-  query cost 14 % of a Coal configuration; the one-thread times above differ by less than the
-  run-to-run spread. With more moving objects those calls cost more. The threaded gain does
-  not depend on them.
-- **A clone costs 0.1 ms (Coal) to 0.3 ms (Bullet)** for these 307 objects, once per worker and
-  call, in parallel. Batches of a few hundred configurations or more amortize it;
-  `ContactTestEach` pays it once per handle.
-
-Reproduce with `pixi run bench-contact-test-each -- --manager CoalDiscreteBVHManager --each --out
-build/contact_test_each.json` (data of this run: `docs/assets/figures/data/contact_test_each.json`).
-`tests/benchmarks/test_contact_test_each.py` asserts about half the 8-thread ratios: 1.5× over
-the threaded loop and 2.5× over one thread.
+Reproduce with `pixi run bench-contact-test-each msweep --traj sinusoid --ms 16,64,256,4000
+--threads 8,18 --check --out build/msweep.json`, then the `ceiling --procs 1,2,4,8,12,18` and
+`threads --max-threads 18` modes and `msweep --manager BulletDiscreteBVHManager --ms 4000`
+(data of these runs: `docs/assets/figures/data/contact_test_each.json`).
+`tests/benchmarks/test_contact_test_each.py` asserts lower bounds on the 8-thread ratios of the
+one-shot call, 1.5× over the threaded loop and 2.5× over one thread, scaled down by the share of
+8 CPUs the process may use and by the 1-minute load average over the CPU count.
 
 ## Split rows across threads
 
