@@ -24,6 +24,7 @@ multiplies the gain. With 8 threads on one group, forward kinematics costs **85 
 | `ContactManager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | (sets) | the `(ids, list[Isometry3d])` overload |
 | `ContactResultMap.to_arrays()` | (reads) | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
+| `ContactTestEach(manager, threads).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
 
 Any C-contiguous float64 array is read in place; any other layout or dtype is converted first.
 The batched calls refuse input the single call would refuse, and they check it before computing
@@ -153,15 +154,28 @@ How it works, and the rules it keeps:
   narrow phase, copying the results into the output buffers), and takes it back only to hand the
   buffers to numpy. Threads calling it, or anything else, run in parallel.
 - **The manager is not changed.** The batch runs on `clone()`s of the manager, one per worker
-  thread, made inside the call. Objects other than `ids` keep the poses, enabled state, margins
+  thread, made inside the call (or kept by a [`ContactTestEach`](#keeping-the-workers-contacttesteach)). Objects other than `ids` keep the poses, enabled state, margins
   and validators they have in the manager. Afterwards the manager is as it was, so it is safe to
   call from several Python threads at once (a concurrent `setCollisionObjectsTransform` or
   `addCollisionObject` on the same manager is not).
-- **Dynamic scheduling.** `threads` workers take configurations one at a time from a shared
-  counter, so a worker on a slower core, or one that draws costly configurations, takes fewer.
-  No fixed chunks: on a machine with mixed core types (an M5 Pro's "Super" and performance
-  cores) the slow cores do not set the wall time. `threads` above M runs M workers.
-  `threads=1` runs on the calling thread.
+- **Dynamic scheduling.** `threads` workers (a [Taskflow](https://taskflow.github.io/) executor)
+  claim configurations in chunks of `ContactTestEach.chunk` (8) from a shared counter, so a
+  worker on a slower core, or one that draws costly configurations, takes fewer. No fixed split:
+  on a machine with mixed core types (an M5 Pro's "Super" and performance cores) the slow cores
+  do not set the wall time. A chunk of 8 makes the claim (one atomic add on a counter all
+  workers share) cheap against 8 contact tests, and still gives 32 chunks for M = 256 on 18
+  workers. `threads` above M runs M workers. The calling thread waits while the workers run
+  the batch. Below `ContactTestEach.inline_below` (64) configurations, or with `threads=1`, the
+  calling thread runs the batch itself and no worker is woken: 64 configurations are 8 chunks,
+  and fewer leave most workers idle while the wake-up and join still cost tens of
+  microseconds on a loaded machine. The worker pool starts at the first call that needs it, so
+  `contactTest_each` on a small batch starts no thread.
+- **No allocation per configuration.** Each worker keeps its poses, its `ContactResultMap`
+  (keys and vectors kept from one configuration to the next), and the rows and read order of
+  the configurations it ran, in buffers that grow geometrically. The canonical order is an index
+  sort (`std::sort` on a total key, no temporary buffer). What the backend's `contactTest`
+  allocates inside is the backend's. `ContactTestEach` keeps the buffers between calls, so a
+  warm call grows none of them; a test counts the growths.
 - **Canonical form.** Which worker's clone runs a configuration must not show in the result,
   and three things in a plain `contactTest` depend on the manager's history: the row order (a
   `ContactResultMap` is an `unordered_map`, and its buckets follow the order the pairs were
@@ -179,11 +193,15 @@ How it works, and the rules it keeps:
 - **Same contacts as the serial path.** Tests check, on Bullet (BVH and simple), FCL and Coal,
   with CLOSEST and ALL, that the loop above, put in canonical form, gives the same rows, slots,
   ids and shapes exactly, and the same distances, points, normals and (`full=True`) transforms
-  within 1e-12 m;
-  also free configurations, M = 0, K = 0, `threads` > M and a Python validator.
+  within 1e-12 m (FCL: see the next point), for `contactTest_each` and `ContactTestEach` alike;
+  also free configurations, M = 0, K = 0, `threads` > M, a Python validator, a scene of
+  triangle meshes, and M = 20,000 (checked on 200 configurations).
 - **`threads` changes nothing but the time.** Rows, slots, ids and shapes are identical for any
-  `threads`. The floats are identical on Bullet, and on FCL and Coal agree to round-off: there a
-  distance can differ in its last bits with the queries the clone ran before.
+  `threads`, and on Bullet and Coal so are the floats, to 1e-12 m. FCL does not reproduce its
+  own floats: the same Python loop run twice on two clones in one process, 6 loops of 2000
+  configurations, gives the same pairs but distances up to 4.6e-7 m apart, normal components
+  up to 6.3e-3 and nearest points up to 4.7e-4 m (Bullet and Coal: bitwise equal). The tests
+  compare FCL within about twice that (`FCL_LOOP_SPREAD`) and keep the measurement as a test.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
   the manager's history, in the loop as in the batch. The batch reports one row exactly for the
   configurations in contact, and its pair is one that ALL reports.
@@ -195,6 +213,33 @@ How it works, and the rules it keeps:
 A Python `ContactResultValidator` on the request, or a Python contact-allowed validator on the
 manager, still works, but it takes the GIL for every pair it judges, so the threads take turns
 again. Keep validators in C++ (the ACM's) for a threaded batch.
+
+### Keeping the workers: ContactTestEach
+
+`contactTest_each` starts its workers and clones the manager once per worker at every call, and
+drops them after. A caller that checks batch after batch against the same scene (a planner
+validating edges, an optimizer checking each iterate) keeps them with a handle:
+
+```python
+from tesseract_robotics.collision import ContactTestEach
+
+checker = ContactTestEach(manager)        # threads=None: the hardware concurrency
+for T in batches:                          # each (M, K, 4, 4)
+    arrays, offsets = checker.run(link_ids, T, request)
+```
+
+`run()` gives what `manager.contactTest_each(link_ids, T, request, threads=checker.threads)`
+gives. The handle keeps the manager alive and re-reads it at every `run()`: objects added or
+removed, enabled or disabled, a geometry or shape pose replaced, the active set, the margins or
+the contact-allowed validator changed, and the clones are rebuilt; only object poses changed,
+and they are applied to the clones as they are. Each is tested, as is a call with other `ids`
+than the last (the objects the last call moved stand at the manager's poses again). The manager
+must not be changed while a `run()` is under way. Calls on one handle run one at a time, so
+Python threads may share it; calls on different handles run at once (tested with six threads on
+one shared handle and two others).
+
+A worker keeps the capacity of its buffers between calls, the high-water mark of the rows it
+held, one `ContactResult` per row, until the handle is dropped.
 
 ### Measured
 
@@ -244,7 +289,8 @@ What the numbers show:
   run-to-run spread. With more moving objects those calls cost more. The threaded gain does
   not depend on them.
 - **A clone costs 0.1 ms (Coal) to 0.3 ms (Bullet)** for these 307 objects, once per worker and
-  call, in parallel. Batches of a few hundred configurations or more amortize it.
+  call, in parallel. Batches of a few hundred configurations or more amortize it;
+  `ContactTestEach` pays it once per handle.
 
 Reproduce with `pixi run bench-contact-test-each -- --manager CoalDiscreteBVHManager --each --out
 build/contact_test_each.json` (data of this run: `docs/assets/figures/data/contact_test_each.json`).

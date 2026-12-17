@@ -879,8 +879,11 @@ class DiscreteContactManager:
         contact, which one depending on the order the broad phase meets them.
 
         The batch runs on clones of this manager, one per worker thread, which is left unchanged.
-        Workers take configurations one at a time (dynamic scheduling). The GIL is released from the
-        first clone to the last row copied; a Python validator takes it for each pair it judges.
+        Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
+        than ContactTestEach.inline_below configurations run on the calling thread alone. The
+        GIL is released from the first clone to the last row copied; a Python validator takes it
+        for each pair it judges. This call builds its workers and clones and drops them after; to
+        keep them between calls, use ContactTestEach(manager), which gives the same result.
 
         Args:
             ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
@@ -927,6 +930,49 @@ class DiscreteContactManager:
         """
         The object's world transform; raises IndexError for an id the manager does not hold.
         """
+
+class ContactTestEach:
+    """
+    contactTest_each with its worker pool and manager clones kept between calls.
+
+    Bound to one DiscreteContactManager, which it keeps alive. Owns a pool of `threads` worker
+    threads and, once a worker has run, that worker's clone of the manager and its buffers.
+    run() gives what manager.contactTest_each gives for the same arguments.
+
+    Every run() first compares the manager with what the clones were built from. Objects added,
+    removed, enabled or disabled, their geometry or shape poses, the active set, the margins or
+    the contact-allowed validator changed: the clones are rebuilt. Only object poses changed:
+    they are applied to the clones. The manager must not be changed while a run() is under way.
+
+    Calls on one handle run one at a time (several Python threads may share it); calls on
+    different handles run at once. A worker keeps the capacity of its buffers between calls:
+    once warm, the per-configuration loop allocates nothing outside the backend's contactTest.
+
+    Args:
+        manager: The manager whose objects, poses and settings every run() uses.
+        threads: Worker threads, at least 1; None (default): the hardware concurrency.
+
+    Raises:
+        ThreadCountError: threads < 1.
+    """
+
+    def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None) -> None: ...
+
+    @property
+    def threads(self) -> int:
+        """Worker threads of this handle."""
+
+    def run(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Contact test at each of M configurations, on the kept workers and clones.
+
+        Same arguments, result and errors as DiscreteContactManager.contactTest_each, without
+        `threads` (the handle's).
+        """
+
+    chunk: int = 8
+
+    inline_below: int = 64
 
 class ContinuousContactManager:
     def getName(self) -> str: ...

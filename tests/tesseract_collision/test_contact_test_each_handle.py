@@ -1,0 +1,458 @@
+"""ContactTestEach: the persistent contactTest_each handle, against the Python loop.
+
+A handle is bound to one manager. It owns a worker pool and one clone of the manager per worker,
+kept between calls, and re-reads the manager at every call: a change the clones lack (objects,
+geometry, enabled flags, the active set, margins, the validator) rebuilds them, and a pose change
+is applied to them. Every test runs once per discrete backend (tests/contact_manager_backends.py);
+the reference is the per-configuration loop of test_contact_test_each.py.
+"""
+
+import gc
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+from tesseract_robotics import get_tesseract_support_path
+from tesseract_robotics.collision import (
+    ContactRequest,
+    ContactResultValidator,
+    ContactTestEach,
+    ContactTestType,
+    ThreadCountError,
+    TransformCountMismatchError,
+)
+from tesseract_robotics.common import (
+    ACMContactAllowedValidator,
+    AllowedCollisionMatrix,
+    CollisionMarginData,
+    Isometry3d,
+)
+from tesseract_robotics.geometry import Box, Sphere, createMeshFromPath
+
+from .test_contact_test_each import (
+    CONFIGS,
+    MARGIN_M,
+    MOVING,
+    TEST_TYPES,
+    _assert_matches_loop,
+    _configurations,
+    _float_tolerance,
+    _loop,
+    _pose_matrix,
+    _scene,
+)
+
+# Configurations of the large batch, and how many of them are checked against the loop (evenly
+# spaced, first and last included): the loop costs a Python round trip per configuration.
+LARGE_M = 20_000
+LARGE_SAMPLE = 200
+# Python threads calling handles at once, and the configurations each one sends.
+CALLERS = 6
+CALLER_CONFIGS = 64
+# Configurations of the scratch-growth check at several workers, and the bound on the growths
+# of one call: a per-worker buffer grows geometrically, so a worker grows each of its buffers
+# O(log rows) times; one allocation per configuration would give at least LARGE_GROWTH_M.
+LARGE_GROWTH_M = 4000
+MAX_GROWTHS_PER_WORKER = 64
+
+
+@pytest.fixture
+def scene(discrete_manager):
+    return _scene(discrete_manager)
+
+
+def _same_result(a, b, tolerance):
+    """Two (arrays, offsets) results are the same rows: ids exact, distance within the
+    backend's `tolerance` (_float_tolerance)."""
+    (arrays_a, offsets_a), (arrays_b, offsets_b) = a, b
+    if not np.array_equal(offsets_a, offsets_b) or arrays_a.links != arrays_b.links:
+        return False
+    return all(
+        np.array_equal(getattr(arrays_a, f), getattr(arrays_b, f))
+        for f in ("link_index", "shape_id", "subshape_id")
+    ) and np.allclose(arrays_a.distance, arrays_b.distance, rtol=0.0, atol=tolerance["distance"])
+
+
+@pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
+@pytest.mark.parametrize("threads", [1, 3, 8])
+@pytest.mark.parametrize("full", [False, True], ids=["lean", "full"])
+def test_matches_the_per_configuration_loop(scene, test_type, threads, full):
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(test_type)
+    handle = ContactTestEach(scene, threads=threads)
+    reference = _loop(scene.clone(), MOVING, poses, request)
+    for _ in range(2):  # the second call runs on the kept clones
+        arrays, offsets = handle.run(list(MOVING), poses, request, full=full)
+        assert offsets[-1] > 0
+        _assert_matches_loop(arrays, offsets, reference)
+
+
+def test_the_free_method_and_the_handle_agree(scene):
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    free = scene.contactTest_each(list(MOVING), poses, request, threads=4, full=True)
+    handle = ContactTestEach(scene, threads=4).run(list(MOVING), poses, request, full=True)
+    assert _same_result(free, handle, _float_tolerance(scene))
+
+
+def test_clones_are_kept_between_calls(scene):
+    handle = ContactTestEach(scene, threads=4)
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    handle.run(list(MOVING), poses, request)
+    built = handle._stats()["clones_built"]
+    assert 1 <= built <= 4
+    for _ in range(3):
+        handle.run(list(MOVING), poses, request)
+    stats = handle._stats()
+    # a worker that ran no chunk before may clone now; none clones twice
+    assert built <= stats["clones_built"] <= 4
+    assert stats["clones_live"] == stats["clones_built"]
+
+
+def _add_object(manager):
+    assert manager.addCollisionObject("added", 20, [Box(0.6, 0.6, 0.6)], [Isometry3d()])
+
+
+def _remove_object(manager):
+    assert manager.removeCollisionObject("fixed_0")
+
+
+def _disable_object(manager):
+    assert manager.disableCollisionObject("fixed_1")
+
+
+def _enable_object(manager):
+    # disabled before the handle is built (see _BEFORE), enabled after
+    assert manager.enableCollisionObject("fixed_1")
+
+
+def _margins(manager):
+    manager.setCollisionMarginData(CollisionMarginData(2.0 * MARGIN_M))
+
+
+def _active_set(manager):
+    manager.setActiveCollisionObjects(["mover_a", "mover_b"])
+
+
+def _replace_geometry(manager):
+    assert manager.removeCollisionObject("fixed_1")
+    assert manager.addCollisionObject("fixed_1", 11, [Sphere(0.3)], [Isometry3d()])
+    manager.setCollisionObjectsTransform("fixed_1", Isometry3d(_pose_matrix([-0.35, 0.1, 0.0])))
+
+
+def _move_a_fixed_object(manager):
+    manager.setCollisionObjectsTransform("fixed_2", Isometry3d(_pose_matrix([0.0, 0.0, 0.0])))
+
+
+def _validator(manager):
+    acm = AllowedCollisionMatrix()
+    for name in manager.getCollisionObjects():
+        if name.name() != "mover_c":
+            acm.addAllowedCollision("mover_c", name.name(), "test")
+    manager.setContactAllowedValidator(ACMContactAllowedValidator(acm))
+
+
+# what changes the manager, and whether the handle rebuilds its clones for it (False: the poses
+# are applied to the clones it has)
+CHANGES = [
+    (_add_object, True),
+    (_remove_object, True),
+    (_disable_object, True),
+    (_enable_object, True),
+    (_margins, True),
+    (_active_set, True),
+    (_replace_geometry, True),
+    (_validator, True),
+    (_move_a_fixed_object, False),
+]
+_BEFORE = {_enable_object: lambda manager: manager.disableCollisionObject("fixed_1")}
+
+
+@pytest.mark.parametrize(("change", "rebuilds"), CHANGES, ids=lambda c: getattr(c, "__name__", ""))
+def test_a_change_to_the_manager_reaches_the_handle(scene, change, rebuilds):
+    """The handle's next call sees the change, as the loop on the changed manager does."""
+    if change in _BEFORE:
+        _BEFORE[change](scene)
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    handle = ContactTestEach(scene, threads=3)
+    before = handle.run(list(MOVING), poses, request)
+    built = handle._stats()["clones_built"]
+    change(scene)
+    after = handle.run(list(MOVING), poses, request)
+    assert not _same_result(before, after, _float_tolerance(scene)), (
+        "the change must change the result"
+    )
+    _assert_matches_loop(*after, _loop(scene.clone(), MOVING, poses, request))
+    if rebuilds:
+        assert handle._stats()["clones_built"] > built
+    else:
+        assert handle._stats()["clones_built"] <= 3
+
+
+def test_other_ids_find_the_previous_ids_at_the_managers_poses(scene):
+    """Objects moved by one call and not by the next stand at the manager's poses again."""
+    handle = ContactTestEach(scene, threads=1)
+    near = _configurations(CONFIGS)[:-2]  # every configuration within the spread
+    request = ContactRequest(ContactTestType.ALL)
+    handle.run(list(MOVING), near, request)
+    only_a = np.ascontiguousarray(near[:, :1])
+    arrays, offsets = handle.run(["mover_a"], only_a, request)
+    _assert_matches_loop(arrays, offsets, _loop(scene.clone(), ["mover_a"], only_a, request))
+    assert "mover_b" not in {link.name() for link in arrays.links}  # at its start, far apart
+
+
+def test_concurrent_callers_on_one_and_several_handles(scene):
+    """Python threads calling the same handle and others at once each get their own result."""
+    request = ContactRequest(ContactTestType.ALL)
+    shared = ContactTestEach(scene, threads=3)
+    own = [ContactTestEach(scene, threads=2) for _ in range(2)]
+    batches = [_configurations(CALLER_CONFIGS, seed=100 + c) for c in range(CALLERS)]
+    expected = [
+        scene.contactTest_each(list(MOVING), b, request, threads=1, full=True) for b in batches
+    ]
+    handles = [shared] * (CALLERS - len(own)) + own
+    start = threading.Barrier(CALLERS)
+
+    def call(c):
+        start.wait()
+        return [handles[c].run(list(MOVING), batches[c], request, full=True) for _ in range(3)]
+
+    with ThreadPoolExecutor(CALLERS) as pool:
+        results = list(pool.map(call, range(CALLERS)))
+    for c, runs in enumerate(results):
+        for got in runs:
+            np.testing.assert_array_equal(got[1], expected[c][1], err_msg=f"caller {c}")
+            assert got[0].links == expected[c][0].links
+            np.testing.assert_array_equal(got[0].link_index, expected[c][0].link_index)
+
+
+class _RecordThreads(ContactResultValidator):
+    """Accepts every contact and records the thread that judged it."""
+
+    def __init__(self):
+        super().__init__()
+        self.threads = set()
+
+    def __call__(self, result):
+        self.threads.add(threading.get_ident())
+        return True
+
+
+def test_the_default_thread_count_is_the_hardware_concurrency_and_is_used(scene):
+    handle = ContactTestEach(scene)
+    assert handle.threads == os.cpu_count()
+    recorder = _RecordThreads()
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = recorder
+    poses = _configurations(2000)
+    arrays, offsets = handle.run(list(MOVING), poses, request)
+    stats = handle._stats()
+    assert offsets[-1] > 0
+    assert threading.get_ident() not in recorder.threads  # the caller only waits
+    assert 2 <= len(recorder.threads) <= stats["workers_used"] <= handle.threads
+
+
+def test_the_free_method_defaults_to_one_worker(scene):
+    recorder = _RecordThreads()
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = recorder
+    _, offsets = scene.contactTest_each(list(MOVING), _configurations(200), request)
+    assert offsets[-1] > 0
+    assert len(recorder.threads) == 1
+
+
+def test_a_large_batch_matches_the_loop_on_a_sample(scene):
+    poses = _configurations(LARGE_M, seed=11)
+    request = ContactRequest(ContactTestType.ALL)
+    arrays, offsets = ContactTestEach(scene).run(list(MOVING), poses, request)
+    assert offsets.shape == (LARGE_M + 1,)
+    assert np.all(np.diff(offsets) >= 0)
+    assert offsets[-1] == arrays.distance.shape[0]
+    sample = np.unique(np.linspace(0, LARGE_M - 1, LARGE_SAMPLE).astype(int))
+    reference = _loop(scene.clone(), MOVING, poses[sample], request)
+    sampled = scene.contactTest_each(list(MOVING), poses[sample], request)
+    _assert_matches_loop(*sampled, reference)
+    for i, m in enumerate(sample):
+        got = slice(int(offsets[m]), int(offsets[m + 1]))
+        want = slice(int(sampled[1][i]), int(sampled[1][i + 1]))
+        assert [arrays.links[j].name() for j in arrays.link_index[got].ravel()] == [
+            sampled[0].links[j].name() for j in sampled[0].link_index[want].ravel()
+        ], f"configuration {m}"
+        np.testing.assert_array_equal(arrays.distance[got], sampled[0].distance[want])
+
+
+def _mesh(path, scale):
+    (mesh,) = createMeshFromPath(str(get_tesseract_support_path() / "meshes" / path), scale)
+    return mesh
+
+
+def _mesh_scene(manager):
+    """The scene of _scene with every body a triangle mesh."""
+    sphere = "sphere_p25m.ply"  # radius 0.25 m
+    box = "box_2m.ply"  # 2 m cube
+    assert manager.addCollisionObject(
+        "mover_a",
+        1,
+        [_mesh(box, [0.05, 0.05, 0.05]), _mesh(sphere, [0.16, 0.16, 0.16])],
+        [Isometry3d(), Isometry3d(_pose_matrix([0, 0, 0.1]))],
+    )
+    assert manager.addCollisionObject(
+        "mover_b", 2, [_mesh(box, [0.02, 0.02, 0.15])], [Isometry3d()]
+    )
+    assert manager.addCollisionObject(
+        "mover_c", 3, [_mesh(sphere, [0.24, 0.24, 0.24])], [Isometry3d()]
+    )
+    fixed = [
+        _mesh(box, [0.1, 0.1, 0.1]),
+        _mesh(sphere, [0.4, 0.4, 0.4]),
+        _mesh(box, [0.025, 0.025, 0.15]),
+        _mesh(box, [0.15, 0.025, 0.05]),
+    ]
+    for i, shape in enumerate(fixed):
+        name = f"fixed_{i}"
+        assert manager.addCollisionObject(name, 10 + i, [shape], [Isometry3d()])
+        manager.setCollisionObjectsTransform(
+            name, Isometry3d(_pose_matrix([0.3 * i - 0.45, 0.1 * (i % 3), 0.0], 0.3 * i))
+        )
+    for k, name in enumerate(MOVING):
+        manager.setCollisionObjectsTransform(name, Isometry3d(_pose_matrix([0.5 * k, -1.0, 0.0])))
+    manager.setActiveCollisionObjects(list(MOVING))
+    manager.setCollisionMarginData(CollisionMarginData(MARGIN_M))
+    return manager
+
+
+@pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
+def test_a_mesh_scene_matches_the_loop(discrete_manager, test_type):
+    manager = _mesh_scene(discrete_manager)
+    poses = _configurations(CONFIGS, seed=5)
+    request = ContactRequest(test_type)
+    reference = _loop(manager.clone(), MOVING, poses, request)
+    handle = ContactTestEach(manager, threads=4)
+    for _ in range(2):
+        arrays, offsets = handle.run(list(MOVING), poses, request)
+        assert offsets[-1] > 0
+        assert np.any(np.diff(offsets) == 0)
+        _assert_matches_loop(arrays, offsets, reference)
+    _assert_matches_loop(
+        *manager.contactTest_each(list(MOVING), poses, request, threads=4), reference
+    )
+
+
+def test_a_warm_call_grows_no_scratch(scene):
+    """One worker, the same batch again: no buffer of the per-configuration loop grows."""
+    handle = ContactTestEach(scene, threads=1)
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["scratch_growths"] > 0
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["scratch_growths"] == 0
+
+
+def test_scratch_growth_does_not_scale_with_the_batch(scene):
+    handle = ContactTestEach(scene, threads=4)
+    poses = _configurations(LARGE_GROWTH_M, seed=3)
+    _, offsets = handle.run(list(MOVING), poses, ContactRequest(ContactTestType.ALL))
+    stats = handle._stats()
+    bound = MAX_GROWTHS_PER_WORKER * stats["workers_used"]
+    # one allocation per row or configuration would exceed the bound tenfold
+    assert offsets[-1] > 10 * bound
+    assert 0 < stats["scratch_growths"] <= bound
+
+
+def test_the_chunk_is_8_to_16_configurations():
+    assert 8 <= ContactTestEach.chunk <= 16
+
+
+def test_the_tests_batch_runs_on_the_pool():
+    assert CONFIGS >= ContactTestEach.inline_below
+
+
+def test_a_small_batch_runs_on_the_caller_and_starts_no_pool(scene):
+    recorder = _RecordThreads()
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = recorder
+    handle = ContactTestEach(scene, threads=4)
+    poses = _configurations(ContactTestEach.inline_below - 1)
+    small = handle.run(list(MOVING), poses, request, full=True)
+    assert small[1][-1] > 0
+    assert recorder.threads == {threading.get_ident()}
+    assert not handle._stats()["pool_started"]
+    assert handle._stats()["workers_used"] == 1
+    _assert_matches_loop(*small, _loop(scene.clone(), MOVING, poses, request))
+
+
+def test_inline_and_pool_give_the_same_rows(scene):
+    """The last inline batch and the first pooled one: the same rows for their common part."""
+    request = ContactRequest(ContactTestType.ALL)
+    handle = ContactTestEach(scene, threads=4)
+    n = ContactTestEach.inline_below
+    poses = _configurations(n, seed=21)
+    inline = handle.run(list(MOVING), poses[: n - 1], request, full=True)
+    assert not handle._stats()["pool_started"]
+    pooled = handle.run(list(MOVING), poses, request, full=True)
+    assert handle._stats()["pool_started"]
+    rows = int(inline[1][-1])
+    np.testing.assert_array_equal(pooled[1][:n], inline[1])
+    for field in ("link_index", "shape_id", "subshape_id", "distance", "normal", "nearest_points"):
+        a = getattr(inline[0], field)
+        b = getattr(pooled[0], field)[:rows]
+        if field == "link_index":
+            a = [[inline[0].links[j].name() for j in row] for row in a]
+            b = [[pooled[0].links[j].name() for j in row] for row in b]
+            assert a == b
+        else:
+            np.testing.assert_array_equal(a, b, err_msg=field)
+
+
+def test_one_thread_never_starts_a_pool(scene):
+    handle = ContactTestEach(scene, threads=1)
+    handle.run(list(MOVING), _configurations(4 * ContactTestEach.inline_below), ContactRequest())
+    assert not handle._stats()["pool_started"]
+
+
+def test_the_handle_keeps_its_manager_alive(discrete_manager):
+    manager = _scene(discrete_manager)
+    handle = ContactTestEach(manager, threads=2)
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    want = handle.run(list(MOVING), poses, request)
+    tolerance = _float_tolerance(manager)
+    del manager, discrete_manager
+    gc.collect()
+    assert _same_result(handle.run(list(MOVING), poses, request), want, tolerance)
+
+
+@pytest.mark.parametrize("threads", [0, -2])
+def test_thread_count_below_one_is_refused(scene, threads):
+    with pytest.raises(ThreadCountError, match="threads"):
+        ContactTestEach(scene, threads=threads)
+
+
+def test_id_count_must_match_axis_1(scene):
+    with pytest.raises(TransformCountMismatchError, match="2 ids but 3 transforms"):
+        ContactTestEach(scene, threads=1).run(
+            ["mover_a", "mover_b"], _configurations(4), ContactRequest()
+        )
+
+
+def test_a_python_validator_error_leaves_the_handle_usable(scene):
+    class Raising(ContactResultValidator):
+        def __call__(self, result):
+            raise ValueError("validator rejected loudly")
+
+    handle = ContactTestEach(scene, threads=4)
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = Raising()
+    poses = _configurations(CONFIGS)
+    with pytest.raises(ValueError, match="validator rejected loudly"):
+        handle.run(list(MOVING), poses, request)
+    _assert_matches_loop(
+        *handle.run(list(MOVING), poses, ContactRequest(ContactTestType.ALL)),
+        _loop(scene.clone(), MOVING, poses, ContactRequest(ContactTestType.ALL)),
+    )

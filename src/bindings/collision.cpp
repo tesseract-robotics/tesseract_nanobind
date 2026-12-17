@@ -31,6 +31,7 @@
 #include <cerrno>
 #include <limits>
 #include <optional>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <tesseract/common/types.h>
@@ -306,41 +307,59 @@ void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::
     manager.contactTest(collisions, held);
 }
 
-// DiscreteContactManager.contactTest_each (contact_test_each.h). Checks with the GIL held, so
-// nothing runs when any argument is refused, and copies the request with it (see
-// contact_request_traverse); runs the batch without it.
-std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
-    const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
-    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
-    bool full) {
-    constexpr const char* NAME = "contactTest_each(ids, transforms)";
+// The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
+std::size_t checked_threads(long threads, const char* name) {
     if (threads < 1)
-        throw contact_test_each::ThreadCountError("contactTest_each: threads must be at least 1, got " +
+        throw contact_test_each::ThreadCountError(std::string(name) + ": threads must be at least 1, got " +
                                                   std::to_string(threads));
+    return static_cast<std::size_t>(threads);
+}
+
+// The ids and poses of contactTest_each and ContactTestEach.run, checked with the GIL held, so
+// that nothing runs when any of them is refused.
+void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_each::TransformBatchIn& transforms,
+                 const char* name) {
     const std::size_t configurations = transforms.shape(0);
     const std::size_t k_count = transforms.shape(1);
     if (ids.size() != k_count)
-        throw TransformCountMismatchError(std::string(NAME) + ": " + std::to_string(ids.size()) + " ids but " +
+        throw TransformCountMismatchError(std::string(name) + ": " + std::to_string(ids.size()) + " ids but " +
                                           std::to_string(k_count) + " transforms per configuration");
     for (std::size_t m = 0; m < configurations; ++m)
         for (std::size_t k = 0; k < k_count; ++k) {
             const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * (k_count * m + k));
             if (const auto defect = rigid_transform_defect(matrix))
-                raise_not_rotation(std::string(NAME) + ": transforms[" + std::to_string(m) + ", " +
+                raise_not_rotation(std::string(name) + ": transforms[" + std::to_string(m) + ", " +
                                    std::to_string(k) + "]: " + *defect);
         }
-    const tc::ContactRequest held = request;
+}
 
-    contact_test_each::Batch batch(self, ids, transforms, held,
-                                   full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN);
-    std::optional<std::pair<contact_arrays::ContactBuffers, std::unique_ptr<std::int64_t[]>>> collected;
+// One batch on `engine` (contact_test_each.h), the one path of contactTest_each and
+// ContactTestEach.run: copies the request with the GIL held (see contact_request_traverse), runs
+// the batch without it, and hands the buffers to numpy with it again.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
+    contact_test_each::Engine& engine, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+    const tc::ContactRequest held = request;
+    const std::size_t configurations = transforms.shape(0);
+    std::optional<contact_test_each::Collected> collected;
     {
         nb::gil_scoped_release release;
-        batch.run(static_cast<std::size_t>(threads));
-        collected.emplace(batch.collect());
+        collected.emplace(engine.run(ids, transforms.data(), configurations, held,
+                                     full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN));
     }
-    return { std::move(collected->first).wrap(std::move(batch.links())),
-             contact_arrays::own<contact_test_each::Offsets>(std::move(collected->second), { configurations + 1 }) };
+    return { std::move(collected->buffers).wrap(std::move(collected->links)),
+             contact_arrays::own<contact_test_each::Offsets>(std::move(collected->offsets), { configurations + 1 }) };
+}
+
+// DiscreteContactManager.contactTest_each: an engine for this call alone, min(threads, M) workers.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
+    const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
+    bool full) {
+    const std::size_t workers = checked_threads(threads, "contactTest_each");
+    check_batch(ids, transforms, "contactTest_each(ids, transforms)");
+    contact_test_each::Engine engine(self, std::min(workers, std::max<std::size_t>(transforms.shape(0), 1)));
+    return run_batch(engine, ids, transforms, request, full);
 }
 
 }  // namespace
@@ -788,6 +807,48 @@ NB_MODULE(collision, m) {
     // After the single-object overloads: nanobind tries overloads in order, and a dict converts to
     // the batch (ids, state) overload's id set.
     bind_batch_collision_objects(discrete_contact_manager);
+
+    // ========== ContactTestEach: contactTest_each with its workers and clones kept ==========
+    nb::class_<contact_test_each::Engine> contact_test_each_class(m, "ContactTestEach",
+                                                                   contact_test_each::CONTACT_TEST_EACH_CLASS_DOC);
+    contact_test_each_class
+        .def("__init__",
+             [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
+                std::optional<long> threads) {
+                 // hardware_concurrency() may report 0 (unknown): one worker then
+                 const long fallback = std::max(1L, static_cast<long>(std::thread::hardware_concurrency()));
+                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(fallback),
+                                                                               "ContactTestEach"));
+             },
+             "manager"_a, nb::kw_only(), "threads"_a = nb::none(), nb::keep_alive<1, 2>())
+        .def_prop_ro("threads", &contact_test_each::Engine::threads, "Worker threads of this handle.")
+        .def("run",
+             [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
+                const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+                 check_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
+                 return run_batch(self, ids, transforms, request, full);
+             },
+             "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "full"_a = false,
+             contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
+        .def("_stats",
+             [](const contact_test_each::Engine& self) {
+                 const contact_test_each::Stats stats = self.stats();
+                 nb::dict out;
+                 out["clones_built"] = stats.clones_built;
+                 out["clones_live"] = stats.clones_live;
+                 out["scratch_growths"] = stats.scratch_growths;
+                 out["workers_used"] = stats.workers_used;
+                 out["pool_started"] = self.pool_started();
+                 out["tests_ns"] = stats.tests_ns;
+                 out["collect_ns"] = stats.collect_ns;
+                 return out;
+             },
+             "Counters for the tests: clones built over the handle's life and live now; in the last\n"
+             "run(), the growths of per-worker buffers and the workers that ran a chunk; whether the\n"
+             "worker pool has started; the wall time of the last run()'s contact tests and of its row copy\n"
+             "(tests_ns, collect_ns).");
+    contact_test_each_class.attr("chunk") = contact_test_each::CHUNK_CONFIGURATIONS;
+    contact_test_each_class.attr("inline_below") = contact_test_each::INLINE_BELOW_CONFIGURATIONS;
 
     // ========== ContinuousContactManager (abstract, expose key methods) ==========
     // The three cast (start+end pose) overloads, each registered under two names below.
