@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -57,62 +58,121 @@ struct ContactArrays {
     std::vector<tcommon::LinkId> links;
 };
 
-// A zero-initialized C-order array of `shape` that owns its buffer. Built with the GIL held: the
-// capsule is a Python object.
-template <class A>
-A new_array(std::initializer_list<std::size_t> shape) {
-    using T = typename A::Scalar;
-    std::size_t count = 1;
-    for (const std::size_t extent : shape) count *= extent;
-    T* data = new T[count]();
-    nb::capsule owner(data, [](void* p) noexcept { delete[] static_cast<T*>(p); });
-    return A(data, shape, owner);
+// A zero-initialized C-order buffer of `count` elements, allocated without the GIL.
+template <class T>
+std::unique_ptr<T[]> new_buffer(std::size_t count) {
+    return std::unique_ptr<T[]>(new T[count]());
 }
 
-// One pass over `results` (any range whose elements bind to const ContactResult&), in its order.
-// The GIL stays held: the arrays' owners are Python capsules, and a row is a copy of 93 scalars.
-template <class Range>
-ContactArrays to_arrays(const Range& results, std::size_t n) {
-    ContactArrays out;
-    out.distance = new_array<Rows>({n});
-    out.normal = new_array<Vectors>({n, 3});
-    out.nearest_points = new_array<PairPoints>({n, 2, 3});
-    out.nearest_points_local = new_array<PairPoints>({n, 2, 3});
-    out.transform = new_array<PairTransforms>({n, 2, 4, 4});
-    out.type_id = new_array<PairInts>({n, 2});
-    out.shape_id = new_array<PairInts>({n, 2});
-    out.subshape_id = new_array<PairInts>({n, 2});
-    out.single_contact_point = new_array<RowsBool>({n});
-    out.cc_time = new_array<PairDoubles>({n, 2});
-    out.cc_type = new_array<PairCCTypes>({n, 2});
-    out.cc_transform = new_array<PairTransforms>({n, 2, 4, 4});
-    out.link_index = new_array<PairInts>({n, 2});
+// `data` as an array of `shape` that owns it from here on. Built with the GIL held: the capsule is
+// a Python object.
+template <class A>
+A own(std::unique_ptr<typename A::Scalar[]> data, std::initializer_list<std::size_t> shape) {
+    using T = typename A::Scalar;
+    T* raw = data.release();
+    nb::capsule owner(raw, [](void* p) noexcept { delete[] static_cast<T*>(p); });
+    return A(raw, shape, owner);
+}
 
-    std::unordered_map<tcommon::LinkId, std::int32_t> index_of;  // link -> its index in out.links
-    std::size_t r = 0;
-    for (const tc::ContactResult& c : results) {
-        out.distance.data()[r] = c.distance;
-        Eigen::Map<Eigen::Vector3d>(out.normal.data() + 3 * r) = c.normal;
-        out.single_contact_point.data()[r] = c.single_contact_point;
+// Gives each distinct link its index in `links`, in order of first appearance.
+class LinkTable {
+public:
+    std::int32_t index(const tcommon::LinkId& link) {
+        const auto [it, inserted] = index_of_.try_emplace(link, static_cast<std::int32_t>(links.size()));
+        if (inserted) links.push_back(link);
+        return it->second;
+    }
+
+    std::vector<tcommon::LinkId> links;
+
+private:
+    std::unordered_map<tcommon::LinkId, std::int32_t> index_of_;
+};
+
+// The buffers of n rows of every ContactArrays field. Allocated and filled without the GIL (pure
+// C++); wrap() hands them to numpy with it.
+struct ContactBuffers {
+    explicit ContactBuffers(std::size_t rows)
+        : n(rows),
+          distance(new_buffer<double>(n)),
+          normal(new_buffer<double>(3 * n)),
+          nearest_points(new_buffer<double>(6 * n)),
+          nearest_points_local(new_buffer<double>(6 * n)),
+          transform(new_buffer<double>(32 * n)),
+          type_id(new_buffer<std::int32_t>(2 * n)),
+          shape_id(new_buffer<std::int32_t>(2 * n)),
+          subshape_id(new_buffer<std::int32_t>(2 * n)),
+          single_contact_point(new_buffer<bool>(n)),
+          cc_time(new_buffer<double>(2 * n)),
+          cc_type(new_buffer<CCTypeInt>(2 * n)),
+          cc_transform(new_buffer<double>(32 * n)),
+          link_index(new_buffer<std::int32_t>(2 * n)) {}
+
+    // Row r from `c`; the link ids go through `table`.
+    void copy_row(std::size_t r, const tc::ContactResult& c, LinkTable& table) {
+        distance[r] = c.distance;
+        Eigen::Map<Eigen::Vector3d>(normal.get() + 3 * r) = c.normal;
+        single_contact_point[r] = c.single_contact_point;
         for (std::size_t k = 0; k < 2; ++k) {
             const std::size_t rk = 2 * r + k;
-            Eigen::Map<Eigen::Vector3d>(out.nearest_points.data() + 3 * rk) = c.nearest_points[k];
-            Eigen::Map<Eigen::Vector3d>(out.nearest_points_local.data() + 3 * rk) = c.nearest_points_local[k];
-            Eigen::Map<RowMajor4d>(out.transform.data() + 16 * rk) = c.transform[k].matrix();
-            Eigen::Map<RowMajor4d>(out.cc_transform.data() + 16 * rk) = c.cc_transform[k].matrix();
-            out.type_id.data()[rk] = c.type_id[k];
-            out.shape_id.data()[rk] = c.shape_id[k];
-            out.subshape_id.data()[rk] = c.subshape_id[k];
-            out.cc_time.data()[rk] = c.cc_time[k];
-            out.cc_type.data()[rk] = static_cast<CCTypeInt>(c.cc_type[k]);
-            const auto [it, inserted] =
-                index_of.try_emplace(c.link_ids[k], static_cast<std::int32_t>(out.links.size()));
-            if (inserted) out.links.push_back(c.link_ids[k]);
-            out.link_index.data()[rk] = it->second;
+            Eigen::Map<Eigen::Vector3d>(nearest_points.get() + 3 * rk) = c.nearest_points[k];
+            Eigen::Map<Eigen::Vector3d>(nearest_points_local.get() + 3 * rk) = c.nearest_points_local[k];
+            Eigen::Map<RowMajor4d>(transform.get() + 16 * rk) = c.transform[k].matrix();
+            Eigen::Map<RowMajor4d>(cc_transform.get() + 16 * rk) = c.cc_transform[k].matrix();
+            type_id[rk] = c.type_id[k];
+            shape_id[rk] = c.shape_id[k];
+            subshape_id[rk] = c.subshape_id[k];
+            cc_time[rk] = c.cc_time[k];
+            cc_type[rk] = static_cast<CCTypeInt>(c.cc_type[k]);
+            link_index[rk] = table.index(c.link_ids[k]);
         }
-        ++r;
     }
-    return out;
+
+    // The arrays, owning these buffers. With the GIL held; leaves this object empty.
+    ContactArrays wrap(std::vector<tcommon::LinkId> links) && {
+        ContactArrays out;
+        out.distance = own<Rows>(std::move(distance), {n});
+        out.normal = own<Vectors>(std::move(normal), {n, 3});
+        out.nearest_points = own<PairPoints>(std::move(nearest_points), {n, 2, 3});
+        out.nearest_points_local = own<PairPoints>(std::move(nearest_points_local), {n, 2, 3});
+        out.transform = own<PairTransforms>(std::move(transform), {n, 2, 4, 4});
+        out.type_id = own<PairInts>(std::move(type_id), {n, 2});
+        out.shape_id = own<PairInts>(std::move(shape_id), {n, 2});
+        out.subshape_id = own<PairInts>(std::move(subshape_id), {n, 2});
+        out.single_contact_point = own<RowsBool>(std::move(single_contact_point), {n});
+        out.cc_time = own<PairDoubles>(std::move(cc_time), {n, 2});
+        out.cc_type = own<PairCCTypes>(std::move(cc_type), {n, 2});
+        out.cc_transform = own<PairTransforms>(std::move(cc_transform), {n, 2, 4, 4});
+        out.link_index = own<PairInts>(std::move(link_index), {n, 2});
+        out.links = std::move(links);
+        return out;
+    }
+
+    std::size_t n;
+    std::unique_ptr<double[]> distance;
+    std::unique_ptr<double[]> normal;
+    std::unique_ptr<double[]> nearest_points;
+    std::unique_ptr<double[]> nearest_points_local;
+    std::unique_ptr<double[]> transform;
+    std::unique_ptr<std::int32_t[]> type_id;
+    std::unique_ptr<std::int32_t[]> shape_id;
+    std::unique_ptr<std::int32_t[]> subshape_id;
+    std::unique_ptr<bool[]> single_contact_point;
+    std::unique_ptr<double[]> cc_time;
+    std::unique_ptr<CCTypeInt[]> cc_type;
+    std::unique_ptr<double[]> cc_transform;
+    std::unique_ptr<std::int32_t[]> link_index;
+};
+
+// One pass over `results` (any range whose elements bind to const ContactResult&), in its order.
+// The GIL stays held: a row is a copy of 93 scalars, cheaper than releasing it.
+template <class Range>
+ContactArrays to_arrays(const Range& results, std::size_t n) {
+    ContactBuffers buffers(n);
+    LinkTable table;
+    std::size_t r = 0;
+    for (const tc::ContactResult& c : results) buffers.copy_row(r++, c, table);
+    return std::move(buffers).wrap(std::move(table.links));
 }
 
 inline ContactArrays to_arrays(const tc::ContactResultVector& results) { return to_arrays(results, results.size()); }
