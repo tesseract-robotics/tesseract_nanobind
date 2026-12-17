@@ -356,8 +356,11 @@ class ContactResultVector:
 
 class TransformCountMismatchError(ValueError):
     """
-    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms.
+    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) transforms have per configuration.
     """
+
+class ThreadCountError(ValueError):
+    """contactTest_each got threads < 1."""
 
 class EmptyContactResultsError(ValueError):
     """A ContactResultMap vector overload got an empty ContactResultVector."""
@@ -860,6 +863,44 @@ class DiscreteContactManager:
     def getCollisionObjectGeometriesTransforms(self, name: tesseract_robotics.common.LinkId | str) -> list[tesseract_robotics.common.Isometry3d]: ...
 
     def contactTest(self, collisions: ContactResultMap, request: ContactRequest) -> None: ...
+
+    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Contact test at each of M configurations: every configuration's contacts as one ContactArrays.
+
+        Configuration m sets the K objects `ids` to `transforms[m]` and runs contactTest(request);
+        every other object keeps its pose in this manager. The result equals, configuration by
+        configuration, setCollisionObjectsTransform(ids, transforms[m]), contactTest into a fresh
+        ContactResultMap and to_arrays(), in canonical form: in each row, slot 0 is the link whose
+        name sorts first (the slots swapped and the normal negated where the manager chose the
+        other); a configuration's rows are sorted by the two link names, shape_id and subshape_id
+        of both slots, then distance. Rows, slots and ids do not depend on `threads`; the floats only
+        to round-off (on FCL and Coal they can differ in the last bits). FIRST reports one pair in
+        contact, which one depending on the order the broad phase meets them.
+
+        The batch runs on clones of this manager, one per worker thread, which is left unchanged.
+        Workers take configurations one at a time (dynamic scheduling). The GIL is released from the
+        first clone to the last row copied; a Python validator takes it for each pair it judges.
+
+        Args:
+            ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
+            transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
+                in configuration m.
+            request: The ContactRequest of every query.
+            threads: Worker threads, at least 1; more than M runs M.
+            full: Every field of a row. False (default): a lean row, without transform, cc_time,
+                cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids
+                and this manager's for the rest, and a discrete test has no cast.
+
+        Returns:
+            (arrays, offsets): configuration m's contacts are rows offsets[m]:offsets[m + 1] of
+            every field of arrays; offsets is (M + 1,) int64, offsets[0] == 0.
+
+        Raises:
+            TransformCountMismatchError: len(ids) is not transforms.shape[1].
+            NotRotationError: transforms[m, k] is not a rigid transform (named in the message).
+            ThreadCountError: threads < 1.
+        """
 
     def clone(self) -> DiscreteContactManager:
         """An independent copy; it keeps this object alive (gh-72)."""

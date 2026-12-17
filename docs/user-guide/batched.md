@@ -23,6 +23,7 @@ multiplies the gain. With 8 threads on one group, forward kinematics costs **85 
 | `orthonormality_residual_each(T)`, `rotation_determinant_each(T)`, `norm_each(v)` | `(M, 4, 4)` / `(M, 3)` | `(M,)` | the single readout of row `m` |
 | `ContactManager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | (sets) | the `(ids, list[Isometry3d])` overload |
 | `ContactResultMap.to_arrays()` | (reads) | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
+| `DiscreteContactManager.contactTest_each(ids, T, request, threads)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
 
 Any C-contiguous float64 array is read in place; any other layout or dtype is converted first.
 The batched calls refuse input the single call would refuse, and they check it before computing
@@ -111,6 +112,144 @@ group's limits.
 
 `seed` is one `(N,)` seed for every pose or an `(M, N)` array with one seed per pose. OPW and UR
 ignore the seed; numerical solvers such as KDL start from it.
+
+## Contact queries
+
+`DiscreteContactManager.contactTest_each` checks M configurations of the same scene in one call.
+A configuration is a pose for each of K collision objects, typically a robot's links at one
+joint state (`link_transforms_batch` gives them in the world frame). For each configuration it
+does what this loop does, and returns every configuration's contacts as one `ContactArrays`
+plus `(M + 1,)` offsets:
+
+```python
+from tesseract_robotics.collision import ContactRequest, ContactResultMap, ContactTestType
+
+manager = env.getDiscreteContactManager()
+manager.setDefaultCollisionMargin(0.05)                       # m: report pairs within 5 cm
+link_ids = list(manager.getActiveCollisionObjects())          # K moving objects
+T = env.link_transforms_batch(manip.getJointIds(), qs, link_ids)  # (M, K, 4, 4), world frame, m
+request = ContactRequest(ContactTestType.ALL)
+arrays, offsets = manager.contactTest_each(link_ids, T, request, threads=8)
+assert offsets.shape == (len(qs) + 1,)
+
+# the same contacts, one configuration at a time
+for m in range(5):
+    manager.setCollisionObjectsTransform(link_ids, T[m])
+    results = ContactResultMap()
+    manager.contactTest(results, request)
+    rows = results.to_arrays()  # arrays rows offsets[m]:offsets[m + 1], up to canonical form
+    assert len(rows.distance) == offsets[m + 1] - offsets[m]
+```
+
+Configuration `m`'s contacts are rows `offsets[m]:offsets[m + 1]` of every `ContactArrays`
+field; `np.diff(offsets)` counts them, 0 for a free configuration. `links` and `link_index`
+span the whole batch.
+
+How it works, and the rules it keeps:
+
+- **One C++ call, the GIL released throughout.** The call checks its arguments with the GIL
+  held (K ids against axis 1 of `T`, every pose by `Isometry3d(matrix)`'s rule, so nothing runs
+  if any pose is refused), releases the GIL for the whole batch (transform updates, broad and
+  narrow phase, copying the results into the output buffers), and takes it back only to hand the
+  buffers to numpy. Threads calling it, or anything else, run in parallel.
+- **The manager is not changed.** The batch runs on `clone()`s of the manager, one per worker
+  thread, made inside the call. Objects other than `ids` keep the poses, enabled state, margins
+  and validators they have in the manager. Afterwards the manager is as it was, so it is safe to
+  call from several Python threads at once (a concurrent `setCollisionObjectsTransform` or
+  `addCollisionObject` on the same manager is not).
+- **Dynamic scheduling.** `threads` workers take configurations one at a time from a shared
+  counter, so a worker on a slower core, or one that draws costly configurations, takes fewer.
+  No fixed chunks: on a machine with mixed core types (an M5 Pro's "Super" and performance
+  cores) the slow cores do not set the wall time. `threads` above M runs M workers.
+  `threads=1` runs on the calling thread.
+- **Canonical form.** Which worker's clone runs a configuration must not show in the result,
+  and three things in a plain `contactTest` depend on the manager's history: the row order (a
+  `ContactResultMap` is an `unordered_map`, and its buckets follow the order the pairs were
+  inserted), which body is slot 0 (Coal picks it by its tree's traversal order for two moving
+  objects), and the order of a pair's results when a body has several shapes (FCL meets them as
+  separate broad-phase objects). So each row has slot 0 the link whose name sorts first: where
+  the manager chose the other, every two-slot field is swapped and `normal` negated, which
+  describes the same contact from the other body. A configuration's rows are sorted by the two
+  link names, `shape_id` and `subshape_id` of both slots, then `distance`; distance last, so
+  that several contacts of one pair and shapes (ALL) do not keep the manager's order. This is
+  the order of [`Robot.contacts`](collision.md#check-one-state) (`link_a < link_b`).
+- **A lean row by default.** `transform`, `cc_time`, `cc_type` and `cc_transform` come back
+  with 0 rows: the poses are `T[m]` for `ids` and the manager's for the rest, and a discrete
+  test has no cast, so a row carries 25 scalars instead of 93. `full=True` returns every field.
+- **Same contacts as the serial path.** Tests check, on Bullet (BVH and simple), FCL and Coal,
+  with CLOSEST and ALL, that the loop above, put in canonical form, gives the same rows, slots,
+  ids and shapes exactly, and the same distances, points, normals and (`full=True`) transforms
+  within 1e-12 m;
+  also free configurations, M = 0, K = 0, `threads` > M and a Python validator.
+- **`threads` changes nothing but the time.** Rows, slots, ids and shapes are identical for any
+  `threads`. The floats are identical on Bullet, and on FCL and Coal agree to round-off: there a
+  distance can differ in its last bits with the queries the clone ran before.
+- **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
+  the manager's history, in the loop as in the batch. The batch reports one row exactly for the
+  configurations in contact, and its pair is one that ALL reports.
+- **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
+  that is not rigid raises `NotRotationError` naming `[m, k]`, `threads < 1` raises
+  `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
+  `setCollisionObjectsTransform`.
+
+A Python `ContactResultValidator` on the request, or a Python contact-allowed validator on the
+manager, still works, but it takes the GIL for every pair it judges, so the threads take turns
+again. Keep validators in C++ (the ACM's) for a threaded batch.
+
+### Measured
+
+Measured on 2026-12-16, with full rows (the default before the lean row), on an Apple M5 Pro (6 "Super" and 12 performance cores) with Python
+3.14. The scene is the ABB IRB2400's 7 link hulls against 300 primitives (boxes, spheres and
+cylinders, 3 to 10 cm) scattered within its reach, with 4000 random joint states and a CLOSEST
+request at 5 cm. That gives 5.6 contacts a configuration, and 18 % of the configurations are
+free. Each time is the best of 5 runs. Other sessions were running (load average 4.5 to 6), and
+macOS does not report which core a thread runs on, so the absolute times move by up to 2×
+between runs as threads land on Super or performance cores. Read the ratios.
+
+One configuration through the Python loop, on one thread, in µs:
+
+| Manager | Transform update | `contactTest` | `to_arrays()` | Python glue | Total | GIL held |
+|---|---:|---:|---:|---:|---:|---:|
+| Coal | 2.3 | 27.3 | 1.9 | 0.4 | 31.8 | 7 to 14 % |
+| Bullet | 6.1 | 105.6 | 2.2 | 0.5 | 114.3 | 2 to 8 % |
+
+The GIL is held through the glue and `to_arrays()`, and through the argument handling of the two
+calls that release it; the share lies between those two bounds.
+
+µs per configuration on 1 to 18 threads. The loop runs one clone per thread over fixed chunks
+(`np.array_split`, a `ThreadPoolExecutor`). `contactTest_each` runs with `threads=t`:
+
+| Threads | Coal, loop | Coal, `contactTest_each` | Ratio | Bullet, loop | Bullet, `contactTest_each` | Ratio |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 35.4 | 34.8 | 1.0× | 113.0 | 109.6 | 1.0× |
+| 2 | 20.4 | 18.4 | 1.1× | 61.0 | 55.4 | 1.1× |
+| 4 | 15.0 | 10.4 | 1.4× | 34.4 | 31.8 | 1.1× |
+| 6 | 20.0 | 8.0 | 2.5× | 33.7 | 23.3 | 1.4× |
+| 8 | 21.6 | 6.8 | 3.2× | 31.8 | 19.6 | 1.6× |
+| 12 | 22.6 | 6.0 | 3.8× | 32.6 | 15.5 | 2.1× |
+| 18 | 22.8 | 5.5 | 4.2× | 32.9 | 12.2 | 2.7× |
+
+What the numbers show:
+
+- **The loop stops scaling at 4 threads, and more threads make it slower.** Coal's loop reaches
+  2.4× at 4 threads and falls back to 1.6× at 8, though it holds the GIL for at most 14 % of
+  the time. That share alone would allow 4× at 8 threads; where the rest goes is not measured
+  yet.
+- **The batched call keeps scaling.** On Coal it gives 5.1× at 8 threads and 6.3× at 18 over one
+  thread, and 3.2× (8 threads) to 4.2× (18) over the loop on as many threads. Bullet, whose
+  queries cost 3.9× Coal's, scales to 9× at 18 threads. Neither is linear past the 6 Super
+  cores: the performance cores are slower.
+- **On one thread, batching saves little here.** With 7 moving objects, the calls around the
+  query cost 14 % of a Coal configuration; the one-thread times above differ by less than the
+  run-to-run spread. With more moving objects those calls cost more. The threaded gain does
+  not depend on them.
+- **A clone costs 0.1 ms (Coal) to 0.3 ms (Bullet)** for these 307 objects, once per worker and
+  call, in parallel. Batches of a few hundred configurations or more amortize it.
+
+Reproduce with `pixi run bench-contact-test-each -- --manager CoalDiscreteBVHManager --each --out
+build/contact_test_each.json` (data of this run: `docs/assets/figures/data/contact_test_each.json`).
+`tests/benchmarks/test_contact_test_each.py` asserts about half the 8-thread ratios: 1.5× over
+the threaded loop and 2.5× over one thread.
 
 ## Split rows across threads
 

@@ -13,7 +13,15 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+
+// A contact manager's setCollisionObjectsTransform(ids, transforms) or contactTest_each(ids,
+// transforms) got a different number of ids than transforms (per configuration). Registered as
+// tesseract_robotics.collision.TransformCountMismatchError.
+struct TransformCountMismatchError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
 
 // [dimensionless] Eigen's float64 dummy_precision (1e-12): exported as EIGEN_DEFAULT_PREC, and the
 // rigidity bound — a 3x3 is a rotation iff orthonormality_residual <= this.
