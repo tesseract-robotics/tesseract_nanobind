@@ -64,6 +64,19 @@ jobs:
     - name: mmap randomisation TSAN can map around
       run: sudo sysctl -w vm.mmap_rnd_bits=28
 
+    # descartes_light, trajopt_sco and piqp find_dependency(OpenMP); the image's clang ships
+    # without an OpenMP runtime. Install libomp for the clang that builds the bindings, and
+    # record where libomp.so.5 lives for the loader paths.
+    - name: OpenMP runtime for clang
+      shell: bash
+      run: |
+        v=$(clang -dumpversion | cut -d. -f1)
+        sudo apt-get update -q
+        sudo apt-get install -y -q "libomp-${v}-dev"
+        libomp=$(dpkg -L "libomp5-${v}" | grep -m1 '/libomp\.so\.5$')
+        [ -n "$libomp" ] || { echo "::error::libomp5-${v} installed no libomp.so.5"; exit 1; }
+        echo "LIBOMP_DIR=$(dirname "$libomp")" >> "$GITHUB_ENV"
+
     # Its own compiler cache: the instrumented objects never match the wheel build's.
     - name: restore instrumented compiler cache
       uses: actions/cache/restore@v5
@@ -84,7 +97,7 @@ jobs:
         VCPKG_PREFIX=$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release
         export TESSERACT_CPP_PREFIX=$GITHUB_WORKSPACE/ws/install
         export CMAKE_PREFIX_PATH=$TESSERACT_CPP_PREFIX:$VCPKG_PREFIX
-        export LD_LIBRARY_PATH=$TESSERACT_CPP_PREFIX/lib:$VCPKG_PREFIX/lib
+        export LD_LIBRARY_PATH=$TESSERACT_CPP_PREFIX/lib:$VCPKG_PREFIX/lib:$LIBOMP_DIR
         python -m pip wheel . -w dist-tsan --no-build-isolation --no-deps \
           -Ccmake.define.CMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -Ccmake.define.CMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -110,7 +123,7 @@ jobs:
         TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1 history_size=4
       run: |
         source $GITHUB_WORKSPACE/venv/bin/activate
-        export LD_LIBRARY_PATH=$GITHUB_WORKSPACE/ws/install/lib:$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release/lib
+        export LD_LIBRARY_PATH=$GITHUB_WORKSPACE/ws/install/lib:$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release/lib:$LIBOMP_DIR
         runtime=$(clang -print-file-name=libclang_rt.tsan-x86_64.so)
         [ -f "$runtime" ] || runtime=$(clang -print-file-name=libclang_rt.tsan.so)
         [ -f "$runtime" ] || { echo "::error::no TSAN runtime in clang's resource dir"; exit 1; }
