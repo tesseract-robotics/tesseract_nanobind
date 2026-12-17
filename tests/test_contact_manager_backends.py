@@ -46,6 +46,7 @@ BACKEND_SPECIFIC = {
     "tesseract_collision/test_contact_result_arrays.py": (
         "the object each discrete manager reports in slot 0"
     ),
+    "tesseract_collision/test_distance_accuracy.py": "how exact each manager's distance is",
     "tesseract_collision/test_geometry_types_backends.py": (
         "what each manager does with each geometry type (#486)"
     ),
