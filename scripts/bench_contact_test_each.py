@@ -425,7 +425,7 @@ def build_of() -> dict[str, str]:
     """The tesseract_robotics this process imported: version and package directory."""
     return {
         "version": tesseract_robotics.__version__,
-        "path": str(Path(tesseract_robotics.__file__).resolve().parent),
+        "path": repo_relative(Path(tesseract_robotics.__file__).resolve().parent),
     }
 
 
@@ -824,6 +824,15 @@ def check_each(scene: Scene, m: int, threads: int, atol_m: float) -> dict[str, o
 # --------------------------------------------------------------------------- machine record
 
 
+def repo_relative(path: Path) -> str:
+    """`path` relative to the repository where it lies inside it (a record carries no home
+    directory or checkout location), else as given."""
+    resolved = path.resolve()
+    if resolved.is_relative_to(REPO):
+        return str(resolved.relative_to(REPO))
+    return str(path)
+
+
 def usable_cpus() -> int:
     """CPUs this process may run on: its affinity mask where the OS has one, else all."""
     if hasattr(os, "sched_getaffinity"):
@@ -883,7 +892,7 @@ def machine() -> dict[str, object]:
         "python": sys.version.split()[0],
         "versions": {
             "tesseract_robotics": tesseract_robotics.__version__,
-            "tesseract_robotics_path": str(Path(tesseract_robotics.__file__).parent),
+            "tesseract_robotics_path": repo_relative(Path(tesseract_robotics.__file__).parent),
             "numpy": importlib.metadata.version("numpy"),
             "upstream": {u.repository: u.sha for u in UPSTREAM_SOURCES},
             "bench_source_git": git,
