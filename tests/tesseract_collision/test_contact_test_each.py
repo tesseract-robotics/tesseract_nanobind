@@ -9,6 +9,8 @@ manager's history, so it is checked for which configurations are in contact and 
 pair that ALL reports. Every test runs once per discrete backend (tests/contact_manager_backends.py).
 """
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -179,6 +181,57 @@ def _canonical_rows(arrays, rows):
     return out
 
 
+# Rows of one (pair, shapes) group matched as a set when a group is at most this big: every
+# pairing is tried (6! = 720); a larger group is matched greedily, nearest row first.
+GROUP_EXHAUSTIVE_MAX = 6
+
+
+def _group_order(got, want):
+    """The order of `want`'s rows that pairs each with `got`'s row of the same index.
+
+    Within a group of rows with equal pair, shape_id and subshape_id the rows are sorted by
+    distance alone; where the backend does not reproduce its floats (FCL), two rows closer than
+    its spread may come back in either order. Such a group is matched as a set: the pairing of
+    least worst float difference, in units of the field's tolerance. Elsewhere the identity.
+    """
+    rows = len(want["pairs"])
+    if want["atol"]["distance"] <= ROUND_OFF_M or rows != len(got["pairs"]):
+        return list(range(rows))
+
+    def key(d, r):
+        return (d["pairs"][r], *d["shape_id"][r], *d["subshape_id"][r])
+
+    def cost(g, w):
+        return max(
+            float(np.max(np.abs(got[f][g] - want[f][w]))) / want["atol"][f]
+            for f in FIELDS_FLOAT
+            if f in got
+        )
+
+    order = list(range(rows))
+    start = 0
+    while start < rows:
+        stop = start + 1
+        while stop < rows and key(want, stop) == key(want, start):
+            stop += 1
+        group = list(range(start, stop))
+        if len(group) > 1:
+            if len(group) <= GROUP_EXHAUSTIVE_MAX:
+                best = min(
+                    itertools.permutations(group),
+                    key=lambda perm: max(cost(g, w) for g, w in zip(group, perm)),
+                )
+            else:
+                free, best = set(group), []
+                for g in group:
+                    w = min(free, key=lambda w: cost(g, w))
+                    free.remove(w)
+                    best.append(w)
+            order[start:stop] = best
+        start = stop
+    return order
+
+
 def _assert_matches_loop(arrays, offsets, reference):
     assert isinstance(arrays, ContactArrays)
     assert offsets.dtype == np.int64
@@ -201,10 +254,11 @@ def _assert_matches_loop(arrays, offsets, reference):
             np.testing.assert_array_equal(
                 got[field], want[field], err_msg=f"{field}, configuration {m}"
             )
+        paired = _group_order(got, want)
         for field in (f for f in (*FIELDS_FLOAT, "transform") if f in got):
             np.testing.assert_allclose(
                 got[field],
-                want[field],
+                want[field][paired],
                 rtol=0.0,
                 atol=want["atol"][field],
                 err_msg=f"{field}, configuration {m}",
@@ -250,10 +304,10 @@ def test_first_finds_the_configurations_in_contact(scene, threads):
 
 
 def test_threads_do_not_change_the_result(scene):
-    """Rows, slots, links and shapes exactly; the floats to round-off.
+    """Rows, slots, links and shapes exactly; on Bullet and Coal the floats bit for bit.
 
-    The floats to round-off, and on FCL to FCL_LOOP_SPREAD: FCL does not reproduce its own
-    floats between two identical loops (test_fcl_loop_spread_is_bounded).
+    On FCL the floats to FCL_LOOP_SPREAD: FCL does not reproduce its own floats between two
+    identical loops (test_fcl_loop_spread_is_bounded).
     """
     poses = _configurations(CONFIGS)
     request = ContactRequest(ContactTestType.ALL)
@@ -272,6 +326,11 @@ def test_threads_do_not_change_the_result(scene):
                 getattr(arrays, field), getattr(serial, field), err_msg=f"{field}, {threads}"
             )
         for field in (*FIELDS_FLOAT, "transform", "cc_time", "cc_transform"):
+            if not scene.getName().startswith("FCL"):
+                np.testing.assert_array_equal(
+                    getattr(arrays, field), getattr(serial, field), err_msg=f"{field}, {threads}"
+                )
+                continue
             np.testing.assert_allclose(
                 getattr(arrays, field),
                 getattr(serial, field),
@@ -377,9 +436,9 @@ def test_a_non_rigid_pose_is_refused_by_its_index(scene):
         scene.contactTest_each(list(MOVING), poses, ContactRequest(), threads=1)
 
 
-@pytest.mark.parametrize("threads", [0, -1])
-def test_thread_count_below_one_is_refused(scene, threads):
-    with pytest.raises(ThreadCountError, match="threads"):
+@pytest.mark.parametrize("threads", [0, -1, 1025, 100_000])
+def test_thread_count_outside_1_to_1024_is_refused(scene, threads):
+    with pytest.raises(ThreadCountError, match="threads must be 1 to 1024"):
         scene.contactTest_each(list(MOVING), _configurations(2), ContactRequest(), threads=threads)
 
 

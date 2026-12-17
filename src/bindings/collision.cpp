@@ -309,8 +309,9 @@ void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::
 
 // The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
 std::size_t checked_threads(long threads, const char* name) {
-    if (threads < 1)
-        throw contact_test_each::ThreadCountError(std::string(name) + ": threads must be at least 1, got " +
+    if (threads < 1 || threads > contact_test_each::THREADS_MAX)
+        throw contact_test_each::ThreadCountError(std::string(name) + ": threads must be 1 to " +
+                                                  std::to_string(contact_test_each::THREADS_MAX) + ", got " +
                                                   std::to_string(threads));
     return static_cast<std::size_t>(threads);
 }
@@ -358,7 +359,7 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_tes
     bool full) {
     const std::size_t workers = checked_threads(threads, "contactTest_each");
     check_batch(ids, transforms, "contactTest_each(ids, transforms)");
-    contact_test_each::Engine engine(self, std::min(workers, std::max<std::size_t>(transforms.shape(0), 1)));
+    contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })));
     return run_batch(engine, ids, transforms, request, full);
 }
 
@@ -513,8 +514,8 @@ NB_MODULE(collision, m) {
                            "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
                            "transforms have per configuration.";
     nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
-        .attr("__doc__") = "contactTest_each or ContactTestEach got threads < 1, or ContactTestEach found no "
-                           "hardware concurrency to default to.";
+        .attr("__doc__") = "contactTest_each or ContactTestEach got threads outside 1 to 1024, or "
+                           "ContactTestEach found no usable CPU count to default to.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
@@ -816,12 +817,12 @@ NB_MODULE(collision, m) {
         .def("__init__",
              [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
                 std::optional<long> threads) {
-                 // hardware_concurrency() reports 0 where it is unknown: refused, not guessed
-                 const long hardware = static_cast<long>(std::thread::hardware_concurrency());
-                 if (!threads && hardware < 1)
+                 // usable_cpus() is 0 where it is unknown: refused, not guessed
+                 const long usable = static_cast<long>(contact_test_each::usable_cpus());
+                 if (!threads && usable < 1)
                      throw contact_test_each::ThreadCountError(
-                         "ContactTestEach: the hardware concurrency is unknown; pass threads");
-                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(hardware),
+                         "ContactTestEach: the usable CPU count is unknown; pass threads");
+                 new (self) contact_test_each::Engine(manager, checked_threads(threads.value_or(usable),
                                                                                "ContactTestEach"));
              },
              "manager"_a, nb::kw_only(), "threads"_a = nb::none(), nb::keep_alive<1, 2>())
@@ -853,6 +854,7 @@ NB_MODULE(collision, m) {
              "(tests_ns, collect_ns).");
     contact_test_each_class.attr("chunk") = contact_test_each::CHUNK_CONFIGURATIONS;
     contact_test_each_class.attr("inline_below") = contact_test_each::INLINE_BELOW_CONFIGURATIONS;
+    contact_test_each_class.attr("_retained_rows_per_worker") = contact_test_each::RETAINED_ROWS_PER_WORKER;
 
     // ========== ContinuousContactManager (abstract, expose key methods) ==========
     // The three cast (start+end pose) overloads, each registered under two names below.

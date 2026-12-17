@@ -140,6 +140,12 @@ def _margins(manager):
     manager.setCollisionMarginData(CollisionMarginData(2.0 * MARGIN_M))
 
 
+def _pair_margin(manager):
+    for name in manager.getCollisionObjects():
+        if name.name() not in MOVING:
+            manager.setCollisionMarginPair("mover_a", name.name(), 3.0 * MARGIN_M)
+
+
 def _active_set(manager):
     manager.setActiveCollisionObjects(["mover_a", "mover_b"])
 
@@ -170,6 +176,7 @@ CHANGES = [
     (_disable_object, True),
     (_enable_object, True),
     (_margins, True),
+    (_pair_margin, True),
     (_active_set, True),
     (_replace_geometry, True),
     (_validator, True),
@@ -198,6 +205,31 @@ def test_a_change_to_the_manager_reaches_the_handle(scene, change, rebuilds):
         assert handle._stats()["clones_built"] > built
     else:
         assert handle._stats()["clones_built"] <= 3
+
+
+# [m] A margin change far below CollisionMarginData::operator=='s tolerance (1e-5, relative and
+# absolute, in tesseract common): the handle compares margins exactly, so it still rebuilds.
+TINY_MARGIN_STEP_M = 1e-9
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda m: m.setDefaultCollisionMargin(MARGIN_M + TINY_MARGIN_STEP_M),
+        lambda m: m.setCollisionMarginPair("mover_a", "fixed_0", MARGIN_M + TINY_MARGIN_STEP_M),
+    ],
+    ids=["default", "pair"],
+)
+def test_a_margin_change_below_the_upstream_tolerance_rebuilds(scene, change):
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    handle = ContactTestEach(scene, threads=2)
+    handle.run(list(MOVING), poses, request)
+    built = handle._stats()["clones_built"]
+    change(scene)
+    after = handle.run(list(MOVING), poses, request)
+    assert handle._stats()["clones_built"] > built
+    _assert_matches_loop(*after, _loop(scene.clone(), MOVING, poses, request))
 
 
 def test_other_ids_find_the_previous_ids_at_the_managers_poses(scene):
@@ -272,9 +304,16 @@ class _RecordThreads(ContactResultValidator):
         return True
 
 
-def test_the_default_thread_count_is_the_hardware_concurrency_and_is_used(scene):
+def _usable_cpus():
+    """The CPUs this process may run on: its affinity mask where the platform has one."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count()
+
+
+def test_the_default_thread_count_is_the_usable_cpus_and_is_used(scene):
     handle = ContactTestEach(scene)
-    assert handle.threads == os.cpu_count()
+    assert handle.threads == _usable_cpus()
     recorder = _RecordThreads()
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = recorder
@@ -282,11 +321,12 @@ def test_the_default_thread_count_is_the_hardware_concurrency_and_is_used(scene)
     arrays, offsets = handle.run(list(MOVING), poses, request)
     stats = handle._stats()
     assert offsets[-1] > 0
-    assert threading.get_ident() not in recorder.threads  # the caller only waits
-    # on one CPU the default is one worker, and it runs inline
-    assert (
-        min(2, handle.threads) <= len(recorder.threads) <= stats["workers_used"] <= handle.threads
-    )
+    if handle.threads > 1:
+        assert threading.get_ident() not in recorder.threads  # the caller only waits
+        assert 2 <= len(recorder.threads) <= stats["workers_used"] <= handle.threads
+    else:  # one usable CPU: one worker, and it runs inline on the caller
+        assert recorder.threads == {threading.get_ident()}
+        assert stats["workers_used"] == 1
 
 
 def test_the_free_method_defaults_to_one_worker(scene):
@@ -393,6 +433,21 @@ def test_a_warm_call_grows_no_scratch(scene):
     assert handle._stats()["scratch_growths"] == 0
 
 
+def test_a_worker_past_the_retained_rows_frees_them_after_the_call(scene):
+    """A batch that grows one worker past _retained_rows_per_worker leaves no capacity pinned:
+    the same batch again grows the scratch anew, where a smaller one would grow nothing."""
+    handle = ContactTestEach(scene, threads=1)
+    request = ContactRequest(ContactTestType.ALL)
+    near = _configurations(CONFIGS)[:-2]  # the last two are contact-free
+    rows = handle.run(list(MOVING), near, request)[1][-1]
+    repeats = ContactTestEach._retained_rows_per_worker // rows + 1
+    poses = np.ascontiguousarray(np.tile(near, (repeats, 1, 1, 1)))
+    _, offsets = handle.run(list(MOVING), poses, request)
+    assert offsets[-1] > ContactTestEach._retained_rows_per_worker
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["scratch_growths"] > 0
+
+
 def test_scratch_growth_does_not_scale_with_the_batch(scene):
     handle = ContactTestEach(scene, threads=4)
     poses = _configurations(LARGE_GROWTH_M, seed=3)
@@ -467,9 +522,9 @@ def test_the_handle_keeps_its_manager_alive(discrete_manager):
     assert _same_result(handle.run(list(MOVING), poses, request), want, tolerance)
 
 
-@pytest.mark.parametrize("threads", [0, -2])
-def test_thread_count_below_one_is_refused(scene, threads):
-    with pytest.raises(ThreadCountError, match="threads"):
+@pytest.mark.parametrize("threads", [0, -2, 1025, 100_000])
+def test_thread_count_outside_1_to_1024_is_refused(scene, threads):
+    with pytest.raises(ThreadCountError, match="threads must be 1 to 1024"):
         ContactTestEach(scene, threads=threads)
 
 

@@ -58,10 +58,11 @@ struct ContactArrays {
     std::vector<tcommon::LinkId> links;
 };
 
-// A zero-initialized C-order buffer of `count` elements, allocated without the GIL.
+// An uninitialized C-order buffer of `count` elements, allocated without the GIL: copy_row
+// writes every element of every buffer it sizes, so a zero fill would be written twice.
 template <class T>
 std::unique_ptr<T[]> new_buffer(std::size_t count) {
-    return std::unique_ptr<T[]>(new T[count]());
+    return std::unique_ptr<T[]>(new T[count]);
 }
 
 // `data` as an array of `shape` that owns it from here on. Built with the GIL held: the capsule is
