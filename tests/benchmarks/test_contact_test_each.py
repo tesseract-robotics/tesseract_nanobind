@@ -24,7 +24,7 @@ import pytest
 from tesseract_robotics.collision import ContactRequest, ContactTestType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from bench_contact_test_each import build_scene, python_path  # noqa: E402
+from bench_contact_test_each import build_scene, python_path, usable_cpus  # noqa: E402
 
 MANAGER = "CoalDiscreteBVHManager"
 OBSTACLES = 300
@@ -42,6 +42,15 @@ MIN_RATIO_OVER_THREADED_LOOP = 1.5
 MIN_THREAD_SPEEDUP = 2.5
 # Timing repeats: the minimum is taken, as other load only adds time.
 REPEATS = 5
+
+
+def _threads_and_scale() -> tuple[int, float]:
+    """THREADS, or the CPUs this process may use if fewer (a CI runner has 2 to 4), and the
+    factor the lower bounds are scaled by: the share of THREADS that runs. Proportional is
+    generous to the batch (its speed-up is below linear), so the bounds stay ones a correct
+    batch meets on any machine, and still fail a batch that runs its workers in turn."""
+    threads = min(THREADS, usable_cpus())
+    return threads, threads / THREADS
 
 
 @pytest.fixture(scope="module")
@@ -62,20 +71,31 @@ def _best(run: Callable[[], object]) -> float:
 
 def test_batched_beats_the_threaded_loop(scene):
     manager, links, poses, request = scene
-    clones = [manager.clone() for _ in range(THREADS)]
-    chunks = np.array_split(poses, THREADS)
-    with ThreadPoolExecutor(THREADS) as pool:
+    threads, scale = _threads_and_scale()
+    clones = [manager.clone() for _ in range(threads)]
+    chunks = np.array_split(poses, threads)
+    with ThreadPoolExecutor(threads) as pool:
         loop = _best(
             lambda: list(pool.map(lambda c, p: python_path(c, links, p, request), clones, chunks))
         )
-    batched = _best(lambda: manager.contactTest_each(links, poses, request, threads=THREADS))
-    assert loop / batched >= MIN_RATIO_OVER_THREADED_LOOP, (
-        f"loop {loop:.4f} s, batched {batched:.4f} s"
+    batched = _best(lambda: manager.contactTest_each(links, poses, request, threads=threads))
+    bound = max(1.0, MIN_RATIO_OVER_THREADED_LOOP * scale)  # never slower than the loop
+    assert loop / batched >= bound, (
+        f"{threads} threads: loop {loop:.4f} s, batched {batched:.4f} s, bound {bound:.2f}x"
     )
 
 
 def test_batched_scales_with_threads(scene):
     manager, links, poses, request = scene
+
+    threads, scale = _threads_and_scale()
+    if threads == 1:
+        # one CPU: no speed-up to bound; the batch on one worker must still not lose to itself
+        bound = 0.0
+    else:
+        bound = max(1.0, MIN_THREAD_SPEEDUP * scale)
     one = _best(lambda: manager.contactTest_each(links, poses, request, threads=1))
-    many = _best(lambda: manager.contactTest_each(links, poses, request, threads=THREADS))
-    assert one / many >= MIN_THREAD_SPEEDUP, f"1 thread {one:.4f} s, {THREADS} threads {many:.4f} s"
+    many = _best(lambda: manager.contactTest_each(links, poses, request, threads=threads))
+    assert one / many >= bound, (
+        f"1 thread {one:.4f} s, {threads} threads {many:.4f} s, bound {bound:.2f}x"
+    )

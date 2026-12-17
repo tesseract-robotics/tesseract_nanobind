@@ -31,9 +31,25 @@ MARGIN_M = 0.1
 # on the same poses, one on a clone of the manager. 1e-12 m is ~5000 ulps at 1 m (ulp 2.2e-16);
 # a wrong pose, pair or slot is off by millimetres or more.
 ROUND_OFF_M = 1e-12
+# FCL does not reproduce itself: the same Python loop on two clones of one manager, in one
+# process, gives other floats for a few configurations (Bullet and Coal: bitwise equal). Measured
+# 2026-12-17, 6 loops of 2000 configurations, seeds 3 to 6, ALL and CLOSEST: the pairs always
+# agree; the largest spread is 4.6e-7 m in distance, 6.3e-3 in a normal component (unit
+# vector; tesseract's FCL clone suite sees off-axis components mirrored, 1.7e-3 to 3.0e-3) and
+# 4.7e-4 m in a nearest point. FCL's solver tolerance (eps^(7/8) ~ 2e-14) does not explain it.
+# Rows on FCL are compared to the loop within these bounds, about twice the measurement;
+# test_fcl_loop_spread_is_bounded keeps it.
+FCL_LOOP_SPREAD = {
+    "distance": 1e-6,  # m
+    "normal": 1e-2,  # unit vector component
+    "nearest_points": 1e-3,  # m
+    "nearest_points_local": 1e-3,  # m
+    "transform": ROUND_OFF_M,  # m, an input: exact
+}
 # Configurations per batch, and the spread of the moving bodies' positions around the
-# obstacles, m.
-CONFIGS = 40
+# obstacles, m. 160 is 20 chunks, at least ContactTestEach.inline_below (64): a batch runs on
+# the worker pool, not inline on the caller.
+CONFIGS = 160
 SPREAD_M = 0.6
 FIELDS_FLOAT = ("distance", "normal", "nearest_points", "nearest_points_local")
 # Per-pair fields of a full row only (full=True); a lean row (the default) has none of them.
@@ -109,14 +125,25 @@ def _configurations(count, seed=7):
     return out
 
 
+def _float_tolerance(manager):
+    """{field: how far a float field may be from the loop's} on this manager's backend."""
+    if manager.getName().startswith("FCL"):
+        return FCL_LOOP_SPREAD
+    return dict.fromkeys(FCL_LOOP_SPREAD, ROUND_OFF_M)
+
+
 def _loop(manager, ids, poses, request):
-    """The per-configuration path, each configuration's rows in canonical form."""
+    """The per-configuration path, each configuration's rows in canonical form.
+
+    Each configuration's dict carries "atol", the float tolerance of the manager's backend.
+    """
     out = []
+    atol = _float_tolerance(manager)
     for m in range(len(poses)):
         manager.setCollisionObjectsTransform(list(ids), poses[m])
         results = ContactResultMap()
         manager.contactTest(results, request)
-        out.append(_canonical_rows(results.to_arrays(), slice(None)))
+        out.append({**_canonical_rows(results.to_arrays(), slice(None)), "atol": atol})
     return out
 
 
@@ -179,7 +206,7 @@ def _assert_matches_loop(arrays, offsets, reference):
                 got[field],
                 want[field],
                 rtol=0.0,
-                atol=ROUND_OFF_M,
+                atol=want["atol"][field],
                 err_msg=f"{field}, configuration {m}",
             )
 
@@ -225,15 +252,15 @@ def test_first_finds_the_configurations_in_contact(scene, threads):
 def test_threads_do_not_change_the_result(scene):
     """Rows, slots, links and shapes exactly; the floats to round-off.
 
-    Not bitwise on every backend: on FCL and Coal a distance can differ in its last bits between
-    thread counts, that is with the configurations the clone checked before (observed; Bullet
-    has been bitwise).
+    The floats to round-off, and on FCL to FCL_LOOP_SPREAD: FCL does not reproduce its own
+    floats between two identical loops (test_fcl_loop_spread_is_bounded).
     """
     poses = _configurations(CONFIGS)
     request = ContactRequest(ContactTestType.ALL)
     serial, serial_offsets = scene.contactTest_each(
         list(MOVING), poses, request, threads=1, full=True
     )
+    atol = {**_float_tolerance(scene), "cc_time": ROUND_OFF_M, "cc_transform": ROUND_OFF_M}
     for threads in (2, 5, 18):
         arrays, offsets = scene.contactTest_each(
             list(MOVING), poses, request, threads=threads, full=True
@@ -249,7 +276,7 @@ def test_threads_do_not_change_the_result(scene):
                 getattr(arrays, field),
                 getattr(serial, field),
                 rtol=0.0,
-                atol=ROUND_OFF_M,
+                atol=atol[field],
                 err_msg=f"{field}, {threads}",
             )
 
@@ -280,7 +307,9 @@ def test_no_ids_checks_the_current_poses(scene):
     arrays, offsets = scene.contactTest_each([], np.empty((3, 0, 4, 4)), request, threads=2)
     results = ContactResultMap()
     scene.contactTest(results, request)
-    reference = [_canonical_rows(results.to_arrays(), slice(None))] * 3
+    reference = [
+        {**_canonical_rows(results.to_arrays(), slice(None)), "atol": _float_tolerance(scene)}
+    ] * 3
     _assert_matches_loop(arrays, offsets, reference)
 
 
@@ -392,5 +421,33 @@ def test_a_full_row_has_every_field(scene):
     n = int(full_offsets[-1])
     for field in FIELDS_FULL:
         assert getattr(full, field).shape[0] == n, field
-    for field in (*FIELDS_FLOAT, *FIELDS_EXACT, "link_index"):
+    for field in (*FIELDS_EXACT, "link_index"):
         np.testing.assert_array_equal(getattr(full, field), getattr(lean, field), err_msg=field)
+    atol = _float_tolerance(scene)  # two runs: bitwise but on FCL
+    for field in FIELDS_FLOAT:
+        np.testing.assert_allclose(
+            getattr(full, field), getattr(lean, field), rtol=0.0, atol=atol[field], err_msg=field
+        )
+
+
+# Configurations and repeats of the FCL spread measurement behind FCL_LOOP_SPREAD.
+SPREAD_CONFIGS = 2000
+SPREAD_REPEATS = 6
+
+
+def test_fcl_loop_spread_is_bounded(discrete_manager):
+    """Two identical loops agree bitwise, except on FCL, where they agree to FCL_LOOP_SPREAD."""
+    manager = _scene(discrete_manager)
+    poses = _configurations(SPREAD_CONFIGS, seed=3)
+    request = ContactRequest(ContactTestType.ALL)
+    runs = [_loop(manager.clone(), MOVING, poses, request) for _ in range(SPREAD_REPEATS)]
+    worst = dict.fromkeys(FIELDS_FLOAT, 0.0)
+    for run in runs[1:]:
+        for got, want in zip(run, runs[0]):
+            assert got["pairs"] == want["pairs"]
+            for field in FIELDS_FLOAT:
+                spread = float(np.max(np.abs(got[field] - want[field]), initial=0.0))
+                worst[field] = max(worst[field], spread)
+    fcl = manager.getName().startswith("FCL")
+    for field in FIELDS_FLOAT:
+        assert worst[field] <= (FCL_LOOP_SPREAD[field] if fcl else 0.0), field

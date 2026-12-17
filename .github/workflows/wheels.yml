@@ -771,6 +771,45 @@ jobs:
       with:
         wheel_dir: ${{ github.workspace }}/test-wheels
 
+  # scripts/bench_contact_test_each.py on Linux with the wheel just built: every mode at tiny
+  # counts on the IRB2400 with a smooth joint path, the rows checked against the Python loop.
+  # Proves the bench runs off macOS and keeps its JSON (machine, versions, load) as an
+  # artifact; the counts are far too small for its times to mean anything, and nothing here
+  # asserts on them.
+  bench-smoke:
+    needs: [build-ubuntu]
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/download-artifact@v8
+      with:
+        name: python-wheels-linux-x64
+        path: test-wheels
+    - uses: actions/download-artifact@v8
+      with:
+        name: python-wheels-support-any
+        path: test-wheels
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+    - name: install wheels
+      run: |
+        python -m venv "$RUNNER_TEMP/bench-venv"
+        "$RUNNER_TEMP/bench-venv/bin/python" -m pip install test-wheels/*.whl
+    - name: bench smoke
+      run: >-
+        "$RUNNER_TEMP/bench-venv/bin/python" scripts/bench_contact_test_each.py smoke
+        --traj sinusoid --obstacles 50 --configs 64 --rounds 2
+        --out bench-smoke/contact_test_each-linux-x64.json
+    - name: archive bench JSON
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: bench-contact-test-each-linux-x64
+        path: bench-smoke/*.json
+        retention-days: 14
+
   collect-wheels:
     timeout-minutes: 10
     needs: [build-ubuntu, build-win, build-macos]

@@ -206,7 +206,7 @@ collision:
     contactTest: Broad and narrow phase over every enabled object; called in loops.
     contactTest_each: >-
       contactTest at M configurations on worker threads, each on its own clone of the manager:
-      ~60 us a configuration (Coal, a 7-link arm against 300 primitives), so milliseconds to
+      31.8 us a configuration (Coal, a 7-link arm against 300 primitives, 2026-12-16), so ms to
       seconds a call. It checks every pose and copies the request with the GIL held; the clones,
       queries and copies into the output buffers run without it, and only the hand-over of the
       buffers to numpy takes it back. A Python validator takes the GIL per pair itself.
