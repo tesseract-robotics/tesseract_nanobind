@@ -23,8 +23,8 @@ multiplies the gain. With 8 threads on one group, forward kinematics costs **85 
 | `orthonormality_residual_each(T)`, `rotation_determinant_each(T)`, `norm_each(v)` | `(M, 4, 4)` / `(M, 3)` | `(M,)` | the single readout of row `m` |
 | `ContactManager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | (sets) | the `(ids, list[Isometry3d])` overload |
 | `ContactResultMap.to_arrays()` | (reads) | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
-| `DiscreteContactManager.contactTest_each(ids, T, request, threads)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
-| `ContactTestEach(manager, threads).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+| `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
+| `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
 
 Any C-contiguous float64 array is read in place; any other layout or dtype is converted first.
 The batched calls refuse input the single call would refuse, and they check it before computing
@@ -148,16 +148,18 @@ span the whole batch.
 
 How it works, and the rules it keeps:
 
-- **One C++ call, the GIL released throughout.** The call checks its arguments with the GIL
-  held (K ids against axis 1 of `T`, every pose by `Isometry3d(matrix)`'s rule, so nothing runs
-  if any pose is refused), releases the GIL for the whole batch (transform updates, broad and
-  narrow phase, copying the results into the output buffers), and takes it back only to hand the
-  buffers to numpy. Threads calling it, or anything else, run in parallel.
+- **One C++ call; the GIL held only to check the arguments and to hand back the arrays.** With
+  the GIL held the call checks K ids against axis 1 of `T` and every pose by
+  `Isometry3d(matrix)`'s rule (so nothing runs if any pose is refused) and copies the request;
+  it releases the GIL for the batch (the comparison of the manager with what the clones were
+  built from, the clones, transform updates, broad and narrow phase, canonical form, the copy into the output buffers)
+  and takes it back to hand the buffers to numpy. Threads calling it, or anything else, run in
+  parallel.
 - **The manager is not changed.** The batch runs on `clone()`s of the manager, one per worker
   thread, made inside the call (or kept by a [`ContactTestEach`](#keeping-the-workers-contacttesteach)). Objects other than `ids` keep the poses, enabled state, margins
   and validators they have in the manager. Afterwards the manager is as it was, so it is safe to
-  call from several Python threads at once (a concurrent `setCollisionObjectsTransform` or
-  `addCollisionObject` on the same manager is not).
+  call from several Python threads at once. Any call that changes the manager, `contactTest`
+  included (it is not `const`), must not run on the same manager at the same time.
 - **Dynamic scheduling.** `threads` workers (a [Taskflow](https://taskflow.github.io/) executor)
   claim configurations in chunks of `ContactTestEach.chunk` (8) from a shared counter, so a
   worker on a slower core, or one that draws costly configurations, takes fewer. No fixed split:
@@ -201,18 +203,26 @@ How it works, and the rules it keeps:
   M = 20,000 (checked on 200 configurations), and six Python threads calling one handle, several
   handles, or `contactTest_each` on one manager at once.
 - **`threads` changes nothing but the time, on Bullet and Coal.** Rows, slots, ids, shapes and
-  floats are identical for any `threads` (to 1e-12 m in the tests). FCL does not reproduce its
+  floats are identical for any `threads`, bit for bit (`assert_array_equal` in the tests, 1, 2,
+  5 and 18 threads). FCL does not reproduce its
   own floats: the same Python loop run twice on two clones in one process, 6 loops of 2000
   configurations, gives the same pairs but distances up to 4.6e-7 m apart, normal components
   up to 6.3e-3 and nearest points up to 4.7e-4 m (Bullet and Coal: bitwise equal). The tests
   compare FCL within about twice that (`FCL_LOOP_SPREAD`) and keep the measurement as a test.
   Since distance is a sort key, two rows of one pair and shapes whose distances lie within that
-  spread can also come back in either order on FCL.
+  spread can also come back in either order on FCL; the tests match such a group's rows as a
+  set.
+- **ThreadSanitizer.** `.github/workflows/tsan.yml` builds the bindings with
+  `-fsanitize=thread` and runs both test files on Linux. Only the bindings are instrumented:
+  tesseract, Coal, Bullet, FCL and CPython are not, so a race inside them (the workers' concurrent
+  `clone()` of one const manager is inside tesseract and the backend) is not seen. Run locally on
+  2026-12-17 (macOS, Apple clang 21, the collision module instrumented, `halt_on_error=1`): 330
+  passed, no report.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
   the manager's history, in the loop as in the batch. The batch reports one row exactly for the
   configurations in contact, and its pair is one that ALL reports.
 - **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
-  that is not rigid raises `NotRotationError` naming `[m, k]`, `threads < 1` raises
+  that is not rigid raises `NotRotationError` naming `[m, k]`, `threads` outside 1 to 1024 raises
   `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
   `setCollisionObjectsTransform`.
 
@@ -229,7 +239,7 @@ validating edges, an optimizer checking each iterate) keeps them with a handle:
 ```python
 from tesseract_robotics.collision import ContactTestEach
 
-checker = ContactTestEach(manager)        # threads=None: the hardware concurrency
+checker = ContactTestEach(manager)        # threads=None: the usable CPUs
 batches = [T[:100], T[100:]]               # e.g. a planner's edges, each (M, K, 4, 4)
 for batch in batches:
     arrays, offsets = checker.run(link_ids, batch, request)
@@ -240,74 +250,107 @@ gives. The handle keeps the manager alive and re-reads it at every `run()`: obje
 removed, enabled or disabled, a geometry or shape pose replaced, the active set, the margins or
 the contact-allowed validator changed, and the clones are rebuilt; only object poses changed,
 and they are applied to the clones as they are. Each is tested, as is a call with other `ids`
-than the last (the objects the last call moved stand at the manager's poses again). The manager
+than the last (the objects the last call moved stand at the manager's poses again). Margins are
+compared exactly: `CollisionMarginData`'s own `==` allows 1e-5, and a margin moved by 1e-9 m
+still rebuilds the clones (tested, default and pair margins). The manager
 must not be changed while a `run()` is under way. Calls on one handle run one at a time, so
 Python threads may share it; calls on different handles run at once (tested with six threads on
-one shared handle and two others).
+one shared handle and two others). A Python validator must not call `run()` on the handle that
+is running it: the inner call waits for the outer one.
 
-A worker keeps the capacity of its buffers between calls, the high-water mark of the rows it
-held, one `ContactResult` per row, until the handle is dropped.
+`threads=None` is the CPUs the process may run on: its affinity mask on Linux (`taskset`, a
+container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
+`docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
+defaults to `threads=1` instead: it starts its threads and drops them at every call, so it
+parallelises only when asked.
+
+A worker keeps the capacity of its buffers between calls. Until the copy, it holds one whole
+`ContactResult` per row (about 784 B, against about 161 B for a lean output row): the scratch is
+about 5× the lean output, up to 10× reserved after geometric growth. A worker past 65,536 rows
+(about 51 MB) frees them after the call, so one huge batch does not pin its scratch for the
+handle's life (tested); splitting a very large batch over several `run()` calls bounds the peak.
 
 ### Measured
 
 Measured on 2026-12-17 on an Apple M5 Pro (6 "Super" and 12 performance cores), Python 3.14,
-Coal. The scene is the ABB IRB2400's 7 link hulls against 300 primitives (boxes, spheres and
-cylinders, 3 to 10 cm) scattered within its reach; the batch is 4000 consecutive states of a
-smooth joint-space path of the arm (`--traj sinusoid`), so neighbouring configurations are
-coherent, as a planner's edge or an optimizer's trajectory is. CLOSEST at 5 cm: 10.2 contacts a
-configuration, none free. Rows were checked against the Python loop (256 configurations, 18
-threads: bitwise equal).
+Coal, at commit `0c484464`. The scene is the ABB IRB2400's 7 link hulls against 300 primitives
+(boxes, spheres and cylinders, 3 to 10 cm) scattered within its reach; the batch is 4000
+consecutive states of a smooth joint-space path of the arm (`--traj sinusoid`), so neighbouring
+configurations are coherent, as a planner's edge or an optimizer's trajectory is. CLOSEST at
+5 cm: 10.2 contacts a configuration, none free. Rows were checked against the Python loop (256
+configurations, 18 threads: bitwise equal).
 
-The machine was shared: the load average was 41 to 57 on 18 cores in every run (logged with
-each round), so a process got about a third of the machine. No absolute time here is a claim.
-Each implementation ran once per round, in an order rotated round by round, for 20 rounds after
-2 warm-up runs; every figure is the median and interquartile range of the per-round ratio. CPU
-time (`time.process_time`, all threads) was recorded beside wall time.
+The machine was shared. The 1-minute load average was 11 to 20 on 18 cores (logged with every
+round; it counts the bench's own threads and processes too). Each implementation ran once per
+round, in an order rotated round by round, for 20 rounds after 2 warm-up runs; every figure is
+the median and interquartile range of the per-round ratio. CPU time (`time.process_time`, all
+threads; summed over the processes of the ceiling) was recorded beside wall time; CPU time over
+wall time is the number of cores a run actually got. No absolute time here is a claim.
+
+**Threads and the process ceiling, paired**, M = 4000 (`scaling` mode). Each round runs
+`handle@t` for every t, P = t independent processes each checking the same batch on one thread
+at once (nothing shared; throughput P × wall(1) / wall(P)) and the dynamic control, so the
+share of the ceiling is a ratio within one round:
+
+| t or P | `handle@t` over `handle@1` | P processes over 1 | share of the ceiling | cores: handle | cores: processes |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 1.84× [1.65, 1.90] | 2.02× [1.82, 2.39] | 0.85 [0.74, 1.04] | 1.8 | 1.6 |
+| 4 | 2.65× [2.08, 3.40] | 3.33× [2.63, 3.79] | 0.86 [0.61, 1.02] | 2.9 | 2.6 |
+| 8 | 6.18× [2.77, 6.30] | 4.04× [3.77, 4.43] | 1.52 [0.62, 1.72] | 5.7 | 3.2 |
+| 12 | 7.91× [3.29, 9.21] | 4.66× [4.22, 5.38] | 1.59 [0.63, 1.97] | 8.5 | 4.0 |
+| 18 | 7.81× [3.15, 9.13] | 4.51× [3.80, 5.05] | 1.59 [0.75, 1.98] | 8.6 | 3.6 |
 
 **Speed-up over the serial Python loop** (`setCollisionObjectsTransform`, `contactTest`,
-`to_arrays()` per configuration), by batch size M. `dynamic@t` is the control: that loop on t
-threads, one clone each, claiming chunks of 8 from a shared counter. `each@t` is a one-shot
-`contactTest_each(threads=t)`, `handle@t` a warm `ContactTestEach(threads=t)`:
+`to_arrays()` per configuration), by batch size M (`msweep` mode). `dynamic@t` is the control:
+that loop on t threads, one clone each, claiming chunks of 8 from a shared counter. `each@t` is
+a one-shot `contactTest_each(threads=t)`, `handle@t` a warm `ContactTestEach(threads=t)`:
 
 | M | `dynamic@8` | `each@8` | `handle@8` | `handle@18` |
 |---:|---:|---:|---:|---:|
-| 16 | 0.67× [0.35, 0.92] | 0.58× [0.52, 0.66] | 1.10× [1.01, 1.19] | 1.16× [1.13, 1.20] |
-| 64 | 1.29× [0.84, 1.45] | 0.84× [0.79, 0.97] | 2.31× [1.10, 3.59] | 0.96× [0.58, 2.33] |
-| 256 | 1.60× [0.73, 1.92] | 1.04× [0.70, 2.18] | 4.19× [2.28, 4.99] | 4.10× [1.81, 5.13] |
-| 4000 | 1.14× [1.01, 1.24] | 2.97× [2.53, 3.67] | 3.76× [2.64, 4.94] | 3.72× [3.12, 8.10] |
-
-**Threads against the process ceiling**, M = 4000. The ceiling is P independent processes, each
-running the batch on one thread at once (nothing shared), P × wall(1) / wall(P); it is what this
-machine, at this load, gives P-way work. Threads are against `handle@1`:
-
-| t or P | `handle@t` | `dynamic@t` | ceiling, P processes |
-|---:|---:|---:|---:|
-| 1 | 1.00× | 0.81× [0.75, 0.83] | 1.00× |
-| 2 | 1.62× [1.54, 1.72] | 0.86× [0.84, 0.90] | 1.64× [1.51, 1.73] |
-| 4 | 2.14× [1.87, 2.34] | 0.85× [0.78, 0.95] | 2.38× [2.23, 2.50] |
-| 8 | 2.58× [2.40, 3.34] | 0.83× [0.75, 0.89] | 2.90× [2.72, 3.23] |
-| 12 | 3.16× [2.67, 3.81] | 0.77× [0.69, 0.82] | 3.23× [2.83, 3.36] |
-| 18 | 2.88× [2.63, 3.58] | 0.74× [0.71, 0.80] | 3.32× [2.93, 3.47] |
+| 16 | 0.85× [0.77, 0.90] | 0.64× [0.59, 0.69] | 1.12× [1.03, 1.25] | 1.10× [1.06, 1.17] |
+| 64 | 1.47× [1.21, 1.57] | 1.38× [1.31, 1.53] | 3.88× [3.61, 4.50] | 3.76× [3.43, 4.59] |
+| 256 | 1.66× [1.37, 1.98] | 3.25× [2.43, 3.65] | 6.20× [4.03, 7.01] | 6.44× [3.93, 7.15] |
+| 4000 | 1.46× [1.35, 1.61] | 6.32× [3.89, 7.47] | 3.11× [2.51, 5.17] | 4.18× [2.67, 10.45] |
 
 What the numbers show:
 
-- **The handle runs at the process ceiling.** At 8 threads it reaches 2.58× against the
-  ceiling's 2.90× (89 %), at 18 threads 2.88× against 3.32× (87 %). What is left is the machine,
-  not the design: a profile at 8 and 18 threads (samply) puts 73 % (8) and 62 % (18) of the
-  workers' CPU in Coal, 2 % in the binding's own code (loop, canonical form, row copy, Taskflow)
-  and none in `clone()` on a warm handle; the rest is the workers waiting for a core.
-- **The threaded Python loop does not scale under load.** `dynamic@t` never beats the handle on
-  one thread. Paired against it at M = 4000, the handle is 2.99× [2.40, 4.59] faster on 8
-  threads and 4.03× [3.08, 7.27] on 18, and the loop burns 1.29× [1.24, 1.37] (8) and 1.42×
-  [1.33, 1.55] (18) the handle's CPU time for the same work.
+- **The threads add no work.** The CPU time of `handle@8` over the serial loop's is 1.01×
+  [0.98, 1.04] at M = 4000 (18 threads: 1.03× [0.97, 1.09]; Bullet 0.99×), so the wall-time
+  speed-up is set by the cores the machine hands out, not by the design. This ratio does not
+  depend on the load; the wall-time ratios do.
+- **The wall times are bimodal under load.** At M = 4000 `handle@8` took either about 0.024 s
+  (7 cores busy, 6.1× to 8.5× one thread) or about 0.06 s (2.7 cores, 2.4× to 3.5×; once 0.11 s)
+  from round to round, and `handle@18` either about 0.018 s or up to 0.14 s: a batch waits for its last chunk,
+  and on a loaded machine the thread holding it can be descheduled for tens of milliseconds.
+  Hence the wide quartiles, and the M = 4000 row where the one-shot `each@8` beats the handle on
+  wall time (per round, `each@8` over `handle@8` is 0.63× [0.37, 2.38]) while both burn the same
+  CPU (the handle 0.98× [0.95, 1.00] of it).
+- **The process ceiling is not an upper bound here.** Up to 4 threads the handle reached 0.85
+  of the processes' throughput in the same rounds; from 8 on it exceeded it in the median
+  (1.5×), because the processes got fewer cores than the threads (3.2 against 5.7 at 8). With
+  quartiles from 0.6 to 2.0 this run supports "at or near the process ceiling", not a
+  percentage.
+- **The threaded Python loop does not scale.** Paired against it at M = 4000, the handle is
+  2.39× [1.62, 3.77] faster on 8 threads and 4.16× [2.44, 7.66] on 18, and the loop burns 1.63×
+  [1.56, 1.69] (8) and 1.66× [1.61, 1.80] (18) the handle's CPU time for the same work.
 - **Keep the handle for small batches.** Below `inline_below` (64) the handle runs on the calling
-  thread with its kept clone: 1.10× the serial loop at M = 16. A one-shot `contactTest_each`
+  thread with its kept clone: 1.12× the serial loop at M = 16. A one-shot `contactTest_each`
   clones the manager per call (0.1 ms for these 307 objects on Coal) and loses to the loop there
-  (0.58×). At M = 64 the pool starts; waking 18 workers on a loaded machine costs as much as it
-  gains (0.96× [0.58, 2.33]), 8 workers gain (2.31×). Neither the inline bound nor the chunk of 8
-  was swept; they rest on the argument in [the design](#contact-queries).
-- **Bullet**, M = 4000: `handle@8` 3.18× [2.90, 3.30] the serial loop, 2.25× [2.07, 2.39] the
-  dynamic control on 8 threads.
+  (0.64×). At M = 64, 3.88× on 8 threads. Neither the inline bound nor the chunk of 8 was swept;
+  they rest on the argument in [the design](#contact-queries).
+- **Bullet**, M = 4000: `handle@8` 4.50× [3.51, 4.84] the serial loop, 1.49× [1.05, 1.90] the
+  dynamic control on 8 threads (Bullet's narrow phase is 4× Coal's per configuration, so the
+  Python loop's overhead is a smaller share).
+- **Earlier runs, for comparison.** On 2026-12-16, at load 4.5 to 6, the one-shot call on 8
+  threads ran 5.1× over itself on one thread (best of 5, older code without the handle;
+  `tests/benchmarks/test_contact_test_each.py`). On 2026-12-17 morning, at load 41 to 57 (about
+  3 cores delivered to the process), `handle@8` ran 2.58× over one thread. The speed-up follows
+  the cores the machine gives; the CPU-time ratio above is the load-independent statement.
+
+A profile at 8 and 18 threads (samply, commit `da230df8`, the same per-configuration loop) put
+73 % (8) and 62 % (18) of the workers' CPU in Coal, 2 % in the binding's own code (loop,
+canonical form, row copy, Taskflow) and none in `clone()` on a warm handle; the rest was the
+workers waiting for a core.
 
 One configuration through the Python loop, on one thread, in µs (2026-12-16, 4000 random joint
 states, full rows, load 4.5 to 6):
@@ -320,10 +363,10 @@ states, full rows, load 4.5 to 6):
 The GIL is held through the glue and `to_arrays()`, and through the argument handling of the two
 calls that release it; the share lies between those two bounds.
 
-Reproduce with `pixi run bench-contact-test-each msweep --traj sinusoid --ms 16,64,256,4000
---threads 8,18 --check --out build/msweep.json`, then the `ceiling --procs 1,2,4,8,12,18` and
-`threads --max-threads 18` modes and `msweep --manager BulletDiscreteBVHManager --ms 4000`
-(data of these runs: `docs/assets/figures/data/contact_test_each.json`).
+Reproduce with `pixi run bench-contact-test-each scaling --traj sinusoid --counts
+1,2,4,8,12,18 --out build/scaling.json`, `msweep --traj sinusoid --ms 16,64,256,4000 --threads
+8,18 --check` and `msweep --manager BulletDiscreteBVHManager --ms 4000` (data of these runs,
+with the paired statistics quoted above: `docs/assets/figures/data/contact_test_each.json`).
 `tests/benchmarks/test_contact_test_each.py` asserts lower bounds on the 8-thread ratios of the
 one-shot call, 1.5× over the threaded loop and 2.5× over one thread, scaled down by the share of
 8 CPUs the process may use and by the 1-minute load average over the CPU count.
