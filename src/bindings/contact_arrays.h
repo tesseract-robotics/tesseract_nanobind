@@ -89,27 +89,35 @@ private:
     std::unordered_map<tcommon::LinkId, std::int32_t> index_of_;
 };
 
-// The buffers of n rows of every ContactArrays field. Allocated and filled without the GIL (pure
-// C++); wrap() hands them to numpy with it.
+// Which fields a row carries. FULL: every ContactResult field. LEAN: all but the per-pair poses and
+// cast fields (transform, cc_time, cc_type, cc_transform), which then have 0 rows: 25 of a row's
+// 93 scalars, for a caller that has the poses already and runs a discrete test.
+enum class RowFields : std::uint8_t { FULL, LEAN };
+
+// The buffers of n rows of every ContactArrays field (of the LEAN ones only, the rest with 0
+// rows, for RowFields::LEAN). Allocated and filled without the GIL (pure C++); wrap() hands them
+// to numpy with it.
 struct ContactBuffers {
-    explicit ContactBuffers(std::size_t rows)
+    explicit ContactBuffers(std::size_t rows, RowFields fields = RowFields::FULL)
         : n(rows),
+          full_rows(fields == RowFields::FULL ? rows : 0),
           distance(new_buffer<double>(n)),
           normal(new_buffer<double>(3 * n)),
           nearest_points(new_buffer<double>(6 * n)),
           nearest_points_local(new_buffer<double>(6 * n)),
-          transform(new_buffer<double>(32 * n)),
+          transform(new_buffer<double>(32 * full_rows)),
           type_id(new_buffer<std::int32_t>(2 * n)),
           shape_id(new_buffer<std::int32_t>(2 * n)),
           subshape_id(new_buffer<std::int32_t>(2 * n)),
           single_contact_point(new_buffer<bool>(n)),
-          cc_time(new_buffer<double>(2 * n)),
-          cc_type(new_buffer<CCTypeInt>(2 * n)),
-          cc_transform(new_buffer<double>(32 * n)),
+          cc_time(new_buffer<double>(2 * full_rows)),
+          cc_type(new_buffer<CCTypeInt>(2 * full_rows)),
+          cc_transform(new_buffer<double>(32 * full_rows)),
           link_index(new_buffer<std::int32_t>(2 * n)) {}
 
     // Row r from `c`; the link ids go through `table`.
     void copy_row(std::size_t r, const tc::ContactResult& c, LinkTable& table) {
+        const bool full = full_rows == n;
         distance[r] = c.distance;
         Eigen::Map<Eigen::Vector3d>(normal.get() + 3 * r) = c.normal;
         single_contact_point[r] = c.single_contact_point;
@@ -117,14 +125,16 @@ struct ContactBuffers {
             const std::size_t rk = 2 * r + k;
             Eigen::Map<Eigen::Vector3d>(nearest_points.get() + 3 * rk) = c.nearest_points[k];
             Eigen::Map<Eigen::Vector3d>(nearest_points_local.get() + 3 * rk) = c.nearest_points_local[k];
-            Eigen::Map<RowMajor4d>(transform.get() + 16 * rk) = c.transform[k].matrix();
-            Eigen::Map<RowMajor4d>(cc_transform.get() + 16 * rk) = c.cc_transform[k].matrix();
             type_id[rk] = c.type_id[k];
             shape_id[rk] = c.shape_id[k];
             subshape_id[rk] = c.subshape_id[k];
-            cc_time[rk] = c.cc_time[k];
-            cc_type[rk] = static_cast<CCTypeInt>(c.cc_type[k]);
             link_index[rk] = table.index(c.link_ids[k]);
+            if (full) {
+                Eigen::Map<RowMajor4d>(transform.get() + 16 * rk) = c.transform[k].matrix();
+                Eigen::Map<RowMajor4d>(cc_transform.get() + 16 * rk) = c.cc_transform[k].matrix();
+                cc_time[rk] = c.cc_time[k];
+                cc_type[rk] = static_cast<CCTypeInt>(c.cc_type[k]);
+            }
         }
     }
 
@@ -135,20 +145,21 @@ struct ContactBuffers {
         out.normal = own<Vectors>(std::move(normal), {n, 3});
         out.nearest_points = own<PairPoints>(std::move(nearest_points), {n, 2, 3});
         out.nearest_points_local = own<PairPoints>(std::move(nearest_points_local), {n, 2, 3});
-        out.transform = own<PairTransforms>(std::move(transform), {n, 2, 4, 4});
+        out.transform = own<PairTransforms>(std::move(transform), {full_rows, 2, 4, 4});
         out.type_id = own<PairInts>(std::move(type_id), {n, 2});
         out.shape_id = own<PairInts>(std::move(shape_id), {n, 2});
         out.subshape_id = own<PairInts>(std::move(subshape_id), {n, 2});
         out.single_contact_point = own<RowsBool>(std::move(single_contact_point), {n});
-        out.cc_time = own<PairDoubles>(std::move(cc_time), {n, 2});
-        out.cc_type = own<PairCCTypes>(std::move(cc_type), {n, 2});
-        out.cc_transform = own<PairTransforms>(std::move(cc_transform), {n, 2, 4, 4});
+        out.cc_time = own<PairDoubles>(std::move(cc_time), {full_rows, 2});
+        out.cc_type = own<PairCCTypes>(std::move(cc_type), {full_rows, 2});
+        out.cc_transform = own<PairTransforms>(std::move(cc_transform), {full_rows, 2, 4, 4});
         out.link_index = own<PairInts>(std::move(link_index), {n, 2});
         out.links = std::move(links);
         return out;
     }
 
     std::size_t n;
+    std::size_t full_rows;  // n for RowFields::FULL, 0 for LEAN: the rows of the per-pair pose and cast fields
     std::unique_ptr<double[]> distance;
     std::unique_ptr<double[]> normal;
     std::unique_ptr<double[]> nearest_points;

@@ -8,6 +8,7 @@
 #include "python_gc.h"
 #include "transform_stack.h"
 #include "contact_arrays.h"
+#include "contact_test_each.h"
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unordered_map.h>
@@ -29,6 +30,7 @@
 #include <tesseract/common/resource_locator.h>
 #include <cerrno>
 #include <limits>
+#include <optional>
 #include <filesystem>
 #include <fstream>
 #include <tesseract/common/types.h>
@@ -121,11 +123,6 @@ void bind_batch_collision_objects(Class& cls) {
              "ids"_a, "state"_a,
              "Set each id's transform from `state`; raises IndexError if `state` lacks an id.");
 }
-
-// setCollisionObjectsTransform(ids, transforms) got a different number of ids than transforms.
-struct TransformCountMismatchError : std::invalid_argument {
-    using std::invalid_argument::invalid_argument;
-};
 
 // setCollisionObjectsTransform(ids, transforms) for a (K, 4, 4) stack. With the GIL held: the
 // count, then every transform by Isometry3d(matrix)'s rule, so nothing moves when any is refused.
@@ -309,6 +306,43 @@ void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::
     manager.contactTest(collisions, held);
 }
 
+// DiscreteContactManager.contactTest_each (contact_test_each.h). Checks with the GIL held, so
+// nothing runs when any argument is refused, and copies the request with it (see
+// contact_request_traverse); runs the batch without it.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
+    const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
+    bool full) {
+    constexpr const char* NAME = "contactTest_each(ids, transforms)";
+    if (threads < 1)
+        throw contact_test_each::ThreadCountError("contactTest_each: threads must be at least 1, got " +
+                                                  std::to_string(threads));
+    const std::size_t configurations = transforms.shape(0);
+    const std::size_t k_count = transforms.shape(1);
+    if (ids.size() != k_count)
+        throw TransformCountMismatchError(std::string(NAME) + ": " + std::to_string(ids.size()) + " ids but " +
+                                          std::to_string(k_count) + " transforms per configuration");
+    for (std::size_t m = 0; m < configurations; ++m)
+        for (std::size_t k = 0; k < k_count; ++k) {
+            const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * (k_count * m + k));
+            if (const auto defect = rigid_transform_defect(matrix))
+                raise_not_rotation(std::string(NAME) + ": transforms[" + std::to_string(m) + ", " +
+                                   std::to_string(k) + "]: " + *defect);
+        }
+    const tc::ContactRequest held = request;
+
+    contact_test_each::Batch batch(self, ids, transforms, held,
+                                   full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN);
+    std::optional<std::pair<contact_arrays::ContactBuffers, std::unique_ptr<std::int64_t[]>>> collected;
+    {
+        nb::gil_scoped_release release;
+        batch.run(static_cast<std::size_t>(threads));
+        collected.emplace(batch.collect());
+    }
+    return { std::move(collected->first).wrap(std::move(batch.links())),
+             contact_arrays::own<contact_test_each::Offsets>(std::move(collected->second), { configurations + 1 }) };
+}
+
 }  // namespace
 
 NB_MODULE(collision, m) {
@@ -457,7 +491,10 @@ NB_MODULE(collision, m) {
     // ========== ContactResultMap ==========
     nb::exception<TransformCountMismatchError>(m, "TransformCountMismatchError", PyExc_ValueError)
         .attr("__doc__") = "setCollisionObjectsTransform(ids, transforms) got a different number of ids "
-                           "than (K, 4, 4) transforms.";
+                           "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
+                           "transforms have per configuration.";
+    nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
+        .attr("__doc__") = "contactTest_each got threads < 1.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
@@ -742,6 +779,8 @@ NB_MODULE(collision, m) {
         // background worker thread can sweep a whole trajectory without blocking
         // the Python UI thread — mirrors the motion planners' solve() guards.
         .def("contactTest", &contact_test<tc::DiscreteContactManager>, "collisions"_a, "request"_a)
+        .def("contactTest_each", &contact_test_each_binding, "ids"_a, "transforms"_a, "request"_a,
+             nb::kw_only(), "threads"_a = 1, "full"_a = false, contact_test_each::CONTACT_TEST_EACH_DOC)
         .def("clone", [](const tc::DiscreteContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.
