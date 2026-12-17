@@ -32,7 +32,7 @@ def quartiles(values: Sequence[float]) -> dict[str, float]:
 
 def commit_of(runs: dict[str, dict]) -> str:
     """The one clean `git describe` every run was made at."""
-    described = {name: run["machine"]["bench_source_git"] for name, run in runs.items()}
+    described = {name: run["machine"]["versions"]["bench_source_git"] for name, run in runs.items()}
     dirty = [name for name, d in described.items() if d.endswith("-dirty")]
     if dirty:
         raise EvidenceProvenanceError(f"made from a dirty tree: {dirty} ({described})")

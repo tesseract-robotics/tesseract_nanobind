@@ -39,8 +39,9 @@ THREADS = 8
 # Lower bounds, about half the ratios of the one-shot call measured at THREADS on 2026-12-16
 # (Apple M5 Pro, load 4.5 to 6, best of 5): against the Python loop split over THREADS threads
 # (3.2x), and against itself on one thread (5.1x). On 2026-12-17 the paired medians of the
-# warm handle on 8 threads were 2.58x over one thread at load 41 to 57 and 6.18x at load 11 to
-# 20 (docs/user-guide/batched.md, "Measured"): the ratio follows the cores the load leaves,
+# warm handle on 8 threads were 2.58x over one thread at load 41 to 57, 6.18x at load 11 to 20
+# and 6.19x at load 8 to 10.5 (docs/user-guide/batched.md, "Measured"): the ratio follows the
+# cores the load leaves,
 # hence the load scaling in _threads_and_scale.
 MIN_RATIO_OVER_THREADED_LOOP = 1.5
 MIN_THREAD_SPEEDUP = 2.5
