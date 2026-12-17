@@ -356,8 +356,8 @@ contact_manager_plugins:
         class: CoalCastBVHManagerFactory
 ```
 
-On primitives and convex shapes the backends report the same pairs and the same distances. They
-differ in:
+On primitives and convex shapes the backends report the same pairs, and the same distances to
+within the errors below. They differ in:
 
 | | Bullet | FCL | Coal |
 | --- | --- | --- | --- |
@@ -365,9 +365,14 @@ differ in:
 | Geometry beyond primitives and convex shapes | see [Collision geometry](#collision-geometry) | see there | see there |
 | Object in slot 0 ([the two slots](#which-body-is-which-the-two-slots)) | BVH: added last; Simple: added first | the lower `LinkId` | added first |
 | [Narrowphase counters](#counting-narrowphase-tests) | counts | does not count | counts |
+| Worst distance error, a cylinder above a box | 1.7e-9 m | 1.5e-10 m | 1.4e-11 m |
+| Worst distance error, the same above an octree of boxes | 4.4e-7 m, always too far | 4.6e-12 m | 1.3e-11 m |
 | A 0.1 m gap between two boxes | exact | exact | about 5e-11 m short, and about 4e-11 m apart between two queries of one manager (warm start) |
 | Contact time and local point of a cast | from the hull vertices within 1 mm of the support | no cast | from those within 1 µm: the exact time of closest approach |
 | Two links that both move within one cast | each link's own swept hull, tested without time | no cast | one link swept relative to the other |
+
+The distance errors are the worst of 240 poses, 0.05 to 0.4 m apart;
+`tests/tesseract_collision/test_distance_accuracy.py` bounds them for each backend.
 
 What follows from the last three rows, all measured on macOS arm64:
 

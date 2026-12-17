@@ -86,8 +86,9 @@ BIT_EXACT_MANAGERS = (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE, FCL_DISCRETE_
 # float32 eps is 1.2e-7; at the 1 m scale of these scenes, ten eps bounds the rounding, in m.
 BULLET_DISTANCE_TOL = 1.2e-6
 # Bound on Coal's history-dependent digits (below 1e-14 over 10 random walks) and on both
-# backends against two spheres' closed form, in m. Not a bound on FCL's error in general: its GJK stops
-# when a step gains less than 1e-6 m, which says nothing about the distance left.
+# backends against two spheres' closed form, in m. FCL finds the depth of overlapping spheres to
+# about 1e-6 m; its distance between separated shapes is bounded in
+# tests/tesseract_collision/test_distance_accuracy.py.
 FCL_DISTANCE_TOL = 1e-5
 # Witness points are less well conditioned than the distance: near-parallel faces have no unique
 # nearest point. Worst seen on the same walk: 1.8e-3 m and 4.4e-3 on a normal's components, at

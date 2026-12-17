@@ -7,7 +7,7 @@
 [submodule "upstream/tesseract"]
 	path = upstream/tesseract
 	url = https://github.com/jf---/tesseract.git
-	branch = nanobind-pin/c0b93a14
+	branch = nanobind-pin/3b03871a
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/jf---/trajopt.git
