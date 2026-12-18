@@ -66,6 +66,8 @@ def test_pixi_requirement_spells_pep_508() -> None:
     assert pins.pixi_requirement(pyproject, "ty", feature="a") == "ty>=0.0.101,<0.0.102"
     with pytest.raises(pins.ConflictingPinError):
         pins.pixi_requirement(pyproject, "ty")
+    pyproject["tool"]["pixi"]["feature"]["a"]["dependencies"]["pip"] = ">=26"
+    assert pins.pixi_requirement(pyproject, "pip", feature="default") == "pip"
     with pytest.raises(pins.MissingPinError):
         pins.pixi_requirement(pyproject, "numpy")
     with pytest.raises(pins.UnsupportedSpecError):

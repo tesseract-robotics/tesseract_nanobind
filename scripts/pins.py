@@ -7,6 +7,7 @@ only the standard library, so it runs on a runner's bare ``python3`` before any 
     python scripts/pins.py build-system     # [build-system].requires, one PEP 508 string each
     python scripts/pins.py pixi nanobind     # a name's pixi spec as a PEP 508 requirement
     python scripts/pins.py pixi --feature typecheck ty  # ... from one feature's tables
+    python scripts/pins.py pixi --feature default pytest  # ... from the top-level tables
     python scripts/pins.py check            # fail if a package's two pins in pyproject.toml differ
 
 Output is space-separated and has no shell metacharacters other than ``<``/``>``: consume it as an
@@ -32,6 +33,7 @@ PYPROJECT = REPO / "pyproject.toml"
 SPECIFIER_SET = re.compile(
     r"^\s*(?:(?:===|==|!=|~=|>=|<=|>|<)\s*[0-9A-Za-z.*+!-]+\s*)(?:,\s*(?:===|==|!=|~=|>=|<=|>|<)\s*[0-9A-Za-z.*+!-]+\s*)*$"
 )
+DEFAULT_FEATURE = "default"  # pixi's name for the top-level [tool.pixi.*dependencies] tables
 REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*?)\s*$")
 
 
@@ -101,14 +103,23 @@ def pixi_pins(pyproject: Mapping[str, object]) -> list[PixiPin]:
     return pins
 
 
+def _in_feature(table: str, feature: str | None) -> bool:
+    """Whether a table belongs to ``feature``; "default" is pixi's default feature (no
+    ``.feature.`` in the path)."""
+    if feature is None:
+        return True
+    if feature == DEFAULT_FEATURE:
+        return ".feature." not in table
+    return f".feature.{feature}." in table
+
+
 def pixi_requirement(pyproject: Mapping[str, object], name: str, feature: str | None = None) -> str:
     """``name``'s pixi spec as a PEP 508 requirement; its specifier must be the same in every table
     (of ``feature`` only, when given: ty is pinned per feature, one version for each checker job)."""
     found = [
         pin
         for pin in pixi_pins(pyproject)
-        if normalize(pin.name) == normalize(name)
-        and (feature is None or f".feature.{feature}." in pin.table)
+        if normalize(pin.name) == normalize(name) and _in_feature(pin.table, feature)
     ]
     if not found:
         raise MissingPinError(f"{PYPROJECT}: {name} has no pixi dependency entry")
@@ -148,7 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("build-system", help="print [build-system].requires")
     pixi = sub.add_parser("pixi", help="print each name's pixi spec as a PEP 508 requirement")
-    pixi.add_argument("--feature", help="only the tables of this pixi feature")
+    pixi.add_argument(
+        "--feature", help="only the tables of this pixi feature (default: the top-level tables)"
+    )
     pixi.add_argument("names", nargs="+")
     sub.add_parser("check", help="fail if a package's build-system and pixi pins disagree")
     args = parser.parse_args(argv)
