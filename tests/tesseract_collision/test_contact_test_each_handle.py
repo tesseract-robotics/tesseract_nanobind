@@ -327,9 +327,11 @@ class _RecordThreads(ContactResultValidator):
     def __init__(self):
         super().__init__()
         self.threads = set()
+        self.native_ids = set()  # kernel thread ids: not reused while the process lives (macOS)
 
     def __call__(self, result):
         self.threads.add(threading.get_ident())
+        self.native_ids.add(threading.get_native_id())
         return True
 
 
@@ -800,15 +802,26 @@ def test_many_calls_with_varying_threads_and_sizes(scene):
         np.testing.assert_array_equal(np.asarray(got[0].link_index), np.asarray(want[0].link_index))
 
 
+# Lanes of each call in the pool test.
+POOL_TEST_THREADS = 4
+
+
 def test_the_free_method_runs_on_threads_it_did_not_start(scene):
-    """contactTest_each(threads=t) runs on the process-wide pool: a second call meets the same threads."""
-    seen = []
-    for _ in range(2):
-        recorder = _RecordThreads()
-        request = ContactRequest(ContactTestType.ALL)
-        request.is_valid = recorder
-        scene.contactTest_each(list(MOVING), _configurations(2000), request, threads=4)
-        seen.append(recorder.threads)
-    assert threading.get_ident() not in seen[0] | seen[1]
-    if _usable_cpus() > 1:
-        assert seen[0] & seen[1], "the second call ran on new threads"
+    """contactTest_each(threads=t) runs on the process-wide pool of one thread per usable CPU.
+
+    More calls than the pool could serve with new threads each: had a call started its own
+    threads, the calls together would have run on more distinct kernel threads than the pool
+    holds. Which of the pool's threads a call lands on is the scheduler's.
+    """
+    calls = _usable_cpus() // POOL_TEST_THREADS + 2
+    recorder = _RecordThreads()
+    request = ContactRequest(ContactTestType.ALL)
+    request.is_valid = recorder
+    for _ in range(calls):
+        scene.contactTest_each(
+            list(MOVING), _configurations(2000), request, threads=POOL_TEST_THREADS
+        )
+    assert threading.get_ident() not in recorder.threads
+    assert threading.get_native_id() not in recorder.native_ids
+    assert calls * POOL_TEST_THREADS > _usable_cpus()
+    assert len(recorder.native_ids) <= _usable_cpus(), "calls ran on threads outside the pool"
