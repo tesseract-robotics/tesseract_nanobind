@@ -7,10 +7,25 @@
 // checks the arguments and releases the GIL around Engine::run, so that scripts/audit_gil.py,
 // which reads the binding TU, sees the release.
 //
-// One engine serves both entry points. ContactTestEach keeps one Engine between calls (its worker
-// pool, its clones and their scratch); contactTest_each builds one for the call and drops it. The
-// pool is started at the first call of INLINE_BELOW_CONFIGURATIONS or more on two or more threads:
-// a smaller call, or a one-thread engine, starts no thread.
+// One engine serves both entry points. ContactTestEach keeps one Engine between calls (its own
+// executor, its clones and their scratch); contactTest_each builds one for the call (its clones)
+// and runs it on the process-wide executor (shared_executor). An executor is started at the first
+// call of INLINE_BELOW_CONFIGURATIONS or more on two or more lanes: a smaller call, or a one-lane
+// engine, runs on the calling thread and starts no thread.
+//
+// Shared state: the clones share the manager's geometry (Coal's coal::CollisionGeometry, Bullet's
+// btCollisionShape, FCL's fcl::CollisionGeometry) and validators. The clones are built on the
+// calling thread before any lane runs (Engine::build_clones), and the discrete query path only
+// reads what they share. In the pinned sources (scripts/native_stack.py), for Coal:
+// tesseract_collision_coal coal_utils.cpp createShapePrimitive computes a geometry's local AABB
+// once, before it enters the geometry cache (:453), and objects are built over it without
+// recomputing it (:1968); a clone copy-constructs each coal::CollisionObject, which shares cgeom,
+// and writes only its own world AABB (cloneFrom, :2056-2080); coal::CollisionObject::computeAABB
+// reads cgeom->aabb_local (coal collision_object.h:275-290). Convex neighbours and support warm
+// starts are built with the geometry, GJK/EPA state lives in each manager, scratch is
+// thread_local, and the lazily built SDF data is behind std::call_once. Bullet and FCL: the same
+// shape (docs/user-guide/batched.md, "Contact queries"). So no geometry is copied per lane and the
+// query path takes no lock.
 
 #include "contact_arrays.h"
 #include "tesseract_nb.h"
@@ -27,12 +42,14 @@
 #include <tesseract/geometry/geometry.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -47,6 +64,9 @@
 
 #if defined(__linux__)
 #include <sched.h>
+#endif
+#if !defined(_WIN32)
+#include <unistd.h>
 #endif
 
 namespace contact_test_each {
@@ -275,57 +295,153 @@ struct Collected {
     std::vector<tcommon::LinkId> links;
 };
 
-// Counters for the tests (ContactTestEach._stats).
-struct Stats {
-    std::size_t clones_built;     // over the engine's life
-    std::size_t clones_live;      // after the last call
-    std::size_t scratch_growths;  // in the last call: times a per-worker buffer had to grow
-    std::size_t workers_used;     // in the last call: workers that ran at least one chunk
-    std::int64_t tests_ns;        // in the last call: wall time of the contact tests (all workers)
-    std::int64_t collect_ns;      // in the last call: wall time of the row copy (the caller alone)
+// A contact named a link the manager does not hold: a backend broke the interface's contract.
+struct UnknownContactLinkError : std::logic_error {
+    using std::logic_error::logic_error;
 };
 
-// A worker pool bound to one manager, with one clone of it per worker, kept between calls.
+// How a lane claims its next configurations from the shared counter.
+enum class Schedule : std::uint8_t {
+    DYNAMIC,  // `chunk` configurations at a time
+    GUIDED,   // max(chunk, remaining / (2 * lanes)) at a time: large claims first, `chunk` at the end
+};
+
+// Counters for the tests and the benchmark (ContactTestEach._stats).
+struct Stats {
+    std::size_t clones_built = 0;     // over the engine's life
+    std::size_t clones_live = 0;      // after the last call
+    std::size_t scratch_growths = 0;  // in the last call: times a per-lane buffer had to grow
+    std::size_t workers_used = 0;     // in the last call: lanes that ran at least one configuration
+    std::int64_t clone_ns = 0;        // in the last call: wall time of the clones built before the lanes start
+    std::int64_t tests_ns = 0;        // in the last call: wall time from the start to the last lane's last test
+    std::int64_t collect_ns = 0;      // in the last call: wall time of the numbering and the row copy
+    std::vector<std::int64_t> lane_finish_ns;  // in the last call: per used lane, its last test's end
+    std::vector<std::int64_t> lane_busy_ns;    // in the last call: per used lane, time inside its chunks
+};
+
+// The process-wide executor of DiscreteContactManager.contactTest_each, built at the first call
+// that runs on more than one thread, with one worker per usable CPU; a call's `threads` bounds its
+// lanes, not this pool. Never destroyed: a child of os.fork() inherits the object but not its
+// threads, so destroying it there would wait on threads that do not exist; the child builds its
+// own (the pid check) and the parent's copy stays unreferenced. Windows has no fork.
+inline tf::Executor& shared_executor() {
+    static std::mutex mutex;
+    static tf::Executor* executor = nullptr;
+#if !defined(_WIN32)
+    static pid_t owner = 0;
+    const std::scoped_lock lock(mutex);
+    if (executor == nullptr || owner != getpid()) {
+        executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
+        owner = getpid();
+    }
+#else
+    const std::scoped_lock lock(mutex);
+    if (executor == nullptr) executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
+#endif
+    return *executor;
+}
+
+// The batch engine: `lanes` lanes, each with its own clone of one manager and its own scratch,
+// run as tasks of a Taskflow executor (the engine's own, or the process-wide one).
 //
-// Cache: every call but the first compares the manager with the record taken when the clones were
-// built (ManagerRecord; O(objects) per call, set and map comparisons included: microseconds at a
-// few hundred objects, worth measuring at tens of thousands). Objects added, removed, enabled or
-// disabled, geometry or shape poses replaced, the active set, the margins or the validator
-// changed: the clones are dropped and rebuilt, each by its worker, on its first chunk. Only world
-// poses changed, or the ids differ from the last call's (whose objects the clones left at that
-// call's last configuration): every clone is reset to the manager's poses on its first chunk.
-// Nothing else a clone holds is visible through the DiscreteContactManager interface, so nothing
-// else is compared. The manager must not change while a call runs (as for clone()).
+// A call is one task graph: `lanes` test tasks, one numbering task, `lanes` copy tasks.
+//   1. Test. Each lane claims configurations from a shared counter (Schedule; one fetch-add per
+//      claim) and, for each, poses its clone, runs contactTest into its ContactResultMap, puts the
+//      rows in canonical form (an index sort, canonicalize) and appends them to its scratch. For
+//      every row it also records which manager objects the two links are and where in the batch
+//      each object first appears.
+//   2. Number. One task, O(M + lanes * objects): the offsets by an exclusive prefix sum of the
+//      configurations' row counts, the links numbered in order of first appearance over the
+//      batch (a min over the lanes' records, then a sort), the output buffers allocated.
+//   3. Copy. The lanes claim configurations again and copy each one's rows to rows
+//      offsets[m]:offsets[m + 1] of the output: disjoint rows, no lock.
+// The rows of one configuration come from the one lane that ran it, so neither the lane count
+// nor the schedule changes the output (Stats aside).
 //
-// Per-configuration loop, allocation-free once warm: each worker keeps its poses, its
-// ContactResultMap (its keys and vectors kept between configurations: flattenMoveResults empties
-// the vectors and keeps their capacity, as ContactResultMap::clear() does; never release()), a
-// staging vector, and the rows and read order of every configuration it ran this call, appended.
-// A buffer grows geometrically and keeps its capacity between calls, unless the worker held more
-// than retained_rows rows in the call; every growth is counted (Stats::scratch_growths). What
-// contactTest allocates inside the backend is the backend's.
+// Lanes, not Taskflow's for_each_index: a lane's state is indexed by the lane, so the engine
+// runs on any executor, the process-wide one included, with exactly `lanes`-way parallelism;
+// for_each_index's partitioners run on every worker of the executor and give no index a task
+// can own state by except the worker id. The claim loop is the dynamic (or guided) partitioner.
 //
-// Calls are serialized: one at a time per engine (a mutex), so several Python threads may share a
-// handle. Different engines run at once.
+// Cache: every call but the first compares the manager with the record taken when the clones
+// were built (ManagerRecord; O(objects) per call). Objects added, removed, enabled or disabled,
+// geometry or shape poses replaced, the active set, the margins or the validator changed: the
+// clones are dropped and rebuilt. Only world poses changed, or the ids differ from the last
+// call's: every clone is reset to the manager's poses by its lane, on its first claim. The
+// manager must not change while a call runs (as for clone()).
+//
+// Clones are built on the calling thread, before the graph runs (build_clones): one per lane that
+// can get work, min(lanes, ceil(M / chunk)), so the manager is only ever read by that thread, and
+// whatever clone() computes on the geometry the clones share is computed before any query runs.
+//
+// Who touches what during a call (the graph's edges, test tasks -> numbering -> copy tasks, and
+// executor.run().wait() order everything else; there is no other synchronisation):
+//   member                        written by                       read by
+//   source_, record_,             calling thread, before the graph calling thread; record_ and
+//     object_index_, generation_,                                  object_index_ also by lanes
+//     ids_, transforms_, request_,                                 (read-only)
+//     configurations_, fields_,
+//     schedule_, chunk_, active_lanes_
+//   lane_state_[l] (clone, poses, lane l in phase 1                lane l; numbering (first_seen,
+//     results, staging, rows,     (calling thread: build_clones,   used); every copy task (rows,
+//     order, objects, first_seen) begin_call, finish_call)         order, objects), after phase 1
+//   next_test_, next_copy_        lanes: fetch-add (atomic)        lanes
+//   spans_[m]                     the one lane that claimed m      numbering, copy tasks
+//   failed_                       any task (atomic: a hint; the    every task, to stop early
+//                                 error itself is error_)
+//   error_                        any task, under error_mutex_     calling thread, after the graph
+//   first_, seen_, link_of_,      numbering                        copy tasks; calling thread
+//     collected_, tested_
+//   stats_, clones_built_,        calling thread, under mutex_     stats(), under mutex_
+//     clone_ns_
+// The geometry and validators the clones share are read by every lane and written by none: see
+// the head of this file.
+//
+// Per-configuration loop, allocation-free once warm: each lane keeps its poses, its
+// ContactResultMap (flattenMoveResults empties its vectors and keeps their capacity, as
+// ContactResultMap::clear() does; never release()), a staging vector, and the rows, read order
+// and object indices of every configuration it ran this call, appended. A buffer grows
+// geometrically and never shrinks inside a call; after the call, a lane that held more than
+// retained_rows rows frees them (the handle's policy). Every growth is counted
+// (Stats::scratch_growths). What contactTest allocates inside the backend is the backend's.
+//
+// Calls are serialized: one at a time per engine (a mutex), so several Python threads may share
+// a handle. Different engines run at once, on the process-wide executor too.
 class Engine {
 public:
-    Engine(const tc::DiscreteContactManager& source, std::size_t threads,
-           std::size_t retained_rows = RETAINED_ROWS_PER_WORKER)
-      : source_(source), threads_(threads), retained_rows_(retained_rows) {
-        workers_.reserve(threads_);
-        for (std::size_t w = 0; w < threads_; ++w) workers_.push_back(std::make_unique<Worker>());
+    // Where the lanes run when a call runs more than one.
+    enum class Pool : std::uint8_t {
+        OWN,     // the engine's own executor of `lanes` workers, built at the first such call (ContactTestEach)
+        SHARED,  // shared_executor() (contactTest_each)
+    };
+
+    Engine(const tc::DiscreteContactManager& source, std::size_t lanes,
+           std::size_t retained_rows = RETAINED_ROWS_PER_WORKER, Pool pool = Pool::OWN)
+      : source_(source), lanes_(lanes), retained_rows_(retained_rows), pool_(pool) {
+        lane_state_.reserve(lanes_);
+        for (std::size_t l = 0; l < lanes_; ++l) lane_state_.push_back(std::make_unique<Lane>());
     }
 
-    std::size_t threads() const { return threads_; }
+    std::size_t threads() const { return lanes_; }
 
     std::size_t retained_rows() const { return retained_rows_; }
 
-    // Whether the worker pool runs (it starts at the first call that needs it).
-    bool pool_started() const { return pool_started_.load(); }
+    // Whether this engine's own executor runs (it starts at the first call that needs it).
+    bool pool_started() const {
+        const std::scoped_lock lock(mutex_);
+        return own_.has_value();
+    }
+
+    // The claim policy, for the benchmark (ContactTestEach._set_schedule).
+    void set_schedule(Schedule schedule, std::size_t chunk) {
+        const std::scoped_lock lock(mutex_);
+        schedule_ = schedule;
+        chunk_ = (std::max)(chunk, std::size_t{ 1 });
+    }
 
     Stats stats() const {
-        return { clones_built_.load(), clones_live_.load(), scratch_growths_.load(), workers_used_.load(),
-                 tests_ns_.load(),     collect_ns_.load() };
+        const std::scoped_lock lock(mutex_);
+        return stats_;
     }
 
     // Every configuration, then every row into new buffers. ids and request are the caller's and
@@ -337,56 +453,56 @@ public:
         ids_ = &ids;
         transforms_ = transforms;
         request_ = &request;
+        configurations_ = configurations;
+        fields_ = fields;
         spans_.resize(configurations);
-        for (const auto& worker : workers_) {
-            worker->rows.clear();
-            worker->order.clear();
-            worker->growths = 0;
-            worker->used = false;
-        }
+        for (const auto& lane : lane_state_) lane->begin_call();
+        next_test_ = 0;
+        next_copy_ = 0;
         failed_ = false;
-        const auto started = std::chrono::steady_clock::now();
-        if (configurations > 0 && (configurations < INLINE_BELOW_CONFIGURATIONS || threads_ == 1)) {
-            run_chunk(0, 0, configurations);
-        } else if (configurations > 0) {
-            if (!executor_) {
-                executor_.emplace(threads_);
-                pool_started_ = true;
-            }
-            tf::Taskflow flow;
-            flow.for_each_by_index(
-                tf::IndexRange<std::size_t>(0, configurations, 1),
-                [this](tf::IndexRange<std::size_t> range) {
-                    run_chunk(static_cast<std::size_t>(executor_->this_worker_id()), range.begin(), range.end());
-                },
-                tf::DynamicPartitioner(CHUNK_CONFIGURATIONS));
-            executor_->run(flow).wait();
+        collected_.reset();
+        tested_ = Clock::time_point{};
+        const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || lanes_ == 1;
+        // Lanes that can get work: one per chunk at most (a guided claim is a chunk or more).
+        active_lanes_ = configurations == 0 ? 0
+                        : inline_call       ? 1
+                                            : (std::min)(lanes_, (configurations + chunk_ - 1) / chunk_);
+        build_clones();
+        started_ = Clock::now();
+        if (inline_call) {
+            run_tests(0);
+            number();
+            run_copies();
+        } else {
+            tf::Executor& executor = executor_for_call();
+            build_flow();
+            // From a worker of the same executor (a Python validator calling contactTest_each),
+            // corun keeps that worker working instead of blocking it.
+            if (executor.this_worker_id() >= 0)
+                executor.corun(*flow_);
+            else
+                executor.run(*flow_).wait();
         }
-        const auto tested = std::chrono::steady_clock::now();
-        tests_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(tested - started).count();
-        std::size_t growths = 0;
-        std::size_t used = 0;
-        std::size_t live = 0;
-        for (const auto& worker : workers_) {
-            growths += worker->growths;
-            used += worker->used ? 1 : 0;
-            live += worker->clone ? 1 : 0;
-        }
-        scratch_growths_ = growths;
-        workers_used_ = used;
-        clones_live_ = live;
-        // A worker's exception (a Python validator's error) is rethrown here, every worker idle;
-        // its object lives in the exception until the GIL is held again.
+        finish_call();
+        // A lane's exception (a Python validator's error) is rethrown here, every lane idle; its
+        // object lives in the exception until the GIL is held again.
         if (error_) std::rethrow_exception(std::exchange(error_, nullptr));
-        Collected collected = collect(configurations, fields);
-        collect_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - tested)
-                          .count();
+        Collected collected = std::move(*collected_);
+        collected_.reset();
         return collected;
     }
 
 private:
-    // The per-worker state, one cache line apart from the next worker's.
-    struct alignas(WORKER_STRIDE_BYTES) Worker {
+    using Clock = std::chrono::steady_clock;
+
+    // (configuration, 2 * canonical row + slot): where in the batch a link is first met, in the
+    // order the output rows are numbered.
+    using FirstSeen = std::pair<std::uint64_t, std::uint64_t>;
+    static constexpr FirstSeen NEVER_SEEN{ std::numeric_limits<std::uint64_t>::max(),
+                                           std::numeric_limits<std::uint64_t>::max() };
+
+    // One lane's state, one cache line apart from the next lane's.
+    struct alignas(WORKER_STRIDE_BYTES) Lane {
         std::unique_ptr<tc::DiscreteContactManager> clone;
         std::uint64_t generation = 0;  // the engine's generation_ the clone's poses are at
         tcommon::VectorIsometry3d poses;
@@ -394,27 +510,61 @@ private:
         tc::ContactResultVector staging;  // one configuration's rows, moved out of results
         tc::ContactResultVector rows;  // every configuration's rows of this call, appended
         std::vector<std::size_t> order;  // order[i]: the row to read i-th (canonicalize)
+        std::vector<std::array<std::int32_t, 2>> objects;  // objects[i]: canonical row i's links, as object indices
+        std::vector<FirstSeen> first_seen;  // first_seen[o]: object o's first appearance in this lane's rows
         std::size_t growths = 0;
         bool used = false;
+        Clock::time_point finished{};
+        std::int64_t busy_ns = 0;
+
+        void begin_call() {
+            rows.clear();
+            order.clear();
+            objects.clear();
+            growths = 0;
+            used = false;
+            busy_ns = 0;
+        }
     };
 
-    // Configuration m's rows: the worker's rows read through order[begin, begin + count).
+    // Configuration m's rows: the lane's rows read through order[begin, begin + count).
     struct Span {
-        std::size_t worker = 0;
+        std::size_t lane = 0;
         std::size_t begin = 0;
         std::size_t count = 0;
     };
 
+    tf::Executor& executor_for_call() {
+        if (pool_ == Pool::SHARED) return shared_executor();
+        if (!own_) own_.emplace(lanes_);
+        return *own_;
+    }
+
+    // lanes test tasks -> one numbering task -> lanes copy tasks; built once, run at every call.
+    void build_flow() {
+        if (flow_) return;
+        flow_.emplace();
+        tf::Task numbering = flow_->emplace([this] { number(); });
+        for (std::size_t l = 0; l < lanes_; ++l) {
+            tf::Task tests = flow_->emplace([this, l] { run_tests(l); });
+            tf::Task copies = flow_->emplace([this] { run_copies(); });
+            tests.precede(numbering);
+            numbering.precede(copies);
+        }
+    }
+
     // The first call takes the record (no clone exists yet: each is cloned from the manager as it
-    // is then); a later call compares the manager with it. One O(objects) pass per call, without
-    // the GIL.
+    // is then); a later call compares the manager with it. One O(objects) pass per call.
     void synchronize(const std::vector<tcommon::LinkId>& ids) {
         const auto change = recorded_ ? record_.compare(source_) : ManagerRecord::Change::STRUCTURE;
         recorded_ = true;
         switch (change) {
             case ManagerRecord::Change::STRUCTURE:
                 record_.take(source_);
-                for (const auto& worker : workers_) worker->clone.reset();
+                for (const auto& lane : lane_state_) lane->clone.reset();
+                object_index_.clear();
+                for (std::size_t o = 0; o < record_.objects().size(); ++o)
+                    object_index_.emplace(record_.objects()[o], static_cast<std::int32_t>(o));
                 ++generation_;
                 break;
             case ManagerRecord::Change::POSES:
@@ -438,115 +588,248 @@ private:
         ++growths;
     }
 
-    // Configurations [begin, end) on worker w: a Taskflow worker, or the caller as worker 0.
-    void run_chunk(std::size_t w, std::size_t begin, std::size_t end) {
-        if (failed_) return;
-        Worker& worker = *workers_[w];
+    // Claims the next configurations [begin, end) from `next`; false when none are left.
+    bool claim(std::atomic<std::size_t>& next, std::size_t& begin, std::size_t& end) const {
+        std::size_t current = next.load(std::memory_order_relaxed);
+        std::size_t take = 0;
+        do {
+            if (current >= configurations_) return false;
+            take = chunk_;
+            if (schedule_ == Schedule::GUIDED) take = (std::max)(take, (configurations_ - current) / (2 * lanes_));
+        } while (!next.compare_exchange_weak(current, current + take, std::memory_order_relaxed));
+        begin = current;
+        end = (std::min)(current + take, configurations_);
+        return true;
+    }
+
+    // Every active lane's missing clone, on the calling thread, one after the other, before any lane
+    // runs: no worker ever calls source_.clone(), so the manager is read by one thread at a time
+    // and the geometry the clones share is not written during the batch (clone() is where a
+    // backend may compute shared data, such as a local AABB). A clone takes the manager's current
+    // world poses, so it is at generation_ already.
+    void build_clones() {
+        const auto start = Clock::now();
+        std::size_t built = 0;
+        for (std::size_t l = 0; l < active_lanes_; ++l) {
+            Lane& lane = *lane_state_[l];
+            if (lane.clone) continue;
+            lane.clone = source_.clone();
+            lane.generation = generation_;
+            ++built;
+            ++clones_built_;
+        }
+        clone_ns_ = built == 0 ? 0 : std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    }
+
+    // Phase 1 on lane l: claims configurations until none are left. A lane past active_lanes_ has
+    // no clone and leaves at once.
+    void run_tests(std::size_t l) {
+        if (l >= active_lanes_) return;
+        Lane& lane = *lane_state_[l];
+        std::size_t begin = 0;
+        std::size_t end = 0;
         try {
-            if (!worker.clone) {
-                worker.clone = source_.clone();
-                worker.generation = generation_;
-                ++clones_built_;
-            } else if (worker.generation != generation_) {
-                worker.clone->setCollisionObjectsTransform(record_.objects(), record_.poses());
-                worker.generation = generation_;
+            while (!failed_ && claim(next_test_, begin, end)) {
+                const auto chunk_start = Clock::now();
+                if (!lane.used) prepare(lane);
+                for (std::size_t m = begin; m < end && !failed_; ++m) test(lane, l, m);
+                lane.finished = Clock::now();
+                lane.busy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(lane.finished - chunk_start).count();
             }
-            worker.used = true;
-            const std::size_t k_count = ids_->size();
-            if (worker.poses.size() != k_count) {
-                reserve_counted(worker.poses, k_count, worker.growths);
-                worker.poses.resize(k_count);
-            }
-            for (std::size_t m = begin; m < end && !failed_; ++m) test(worker, w, m);
         } catch (...) {
             // The query was unwound part way: the contacts it had added stay in the map and the
             // clone's state is the backend's guess. Both go; the next call clones afresh.
-            worker.results.clear();
-            worker.clone.reset();
-            const std::scoped_lock lock(error_mutex_);
-            if (!error_) error_ = std::current_exception();
-            failed_ = true;
+            lane.results.clear();
+            lane.clone.reset();
+            fail(std::current_exception());
         }
     }
 
-    // Configuration m on `worker` (number w). No allocation here once the buffers are warm.
-    void test(Worker& worker, std::size_t w, std::size_t m) {
+    // A lane's first claim in a call: its clone (built by build_clones) re-posed if the manager's
+    // poses or the ids changed since, its buffers sized. Writes only the lane's own state.
+    void prepare(Lane& lane) {
+        lane.used = true;
+        if (lane.generation != generation_) {
+            lane.clone->setCollisionObjectsTransform(record_.objects(), record_.poses());
+            lane.generation = generation_;
+        }
+        const std::size_t k_count = ids_->size();
+        if (lane.poses.size() != k_count) {
+            reserve_counted(lane.poses, k_count, lane.growths);
+            lane.poses.resize(k_count);
+        }
+        const std::size_t object_count = record_.objects().size();
+        reserve_counted(lane.first_seen, object_count, lane.growths);
+        lane.first_seen.assign(object_count, NEVER_SEEN);
+    }
+
+    // Configuration m on `lane` (number l). No allocation here once the buffers are warm.
+    void test(Lane& lane, std::size_t l, std::size_t m) {
         const std::size_t k_count = ids_->size();
         const double* configuration = transforms_ + 16 * k_count * m;
         for (std::size_t k = 0; k < k_count; ++k)
-            worker.poses[k].matrix() = Eigen::Map<const RowMajor4d>(configuration + 16 * k);
-        worker.clone->setCollisionObjectsTransform(*ids_, worker.poses);
-        worker.clone->contactTest(worker.results, *request_);
-        const auto count = static_cast<std::size_t>(worker.results.count());
-        reserve_counted(worker.staging, count, worker.growths);
-        worker.results.flattenMoveResults(worker.staging);
-        const std::size_t begin = worker.rows.size();
-        reserve_counted(worker.rows, begin + count, worker.growths);
-        reserve_counted(worker.order, begin + count, worker.growths);
-        std::move(worker.staging.begin(), worker.staging.end(), std::back_inserter(worker.rows));
-        worker.order.resize(begin + count);
-        canonicalize(worker.rows, worker.order, begin);
-        spans_[m] = { w, begin, count };
-    }
-
-    // Every row, configuration by configuration and in canonical order; the links are numbered in
-    // order of first appearance over the whole batch. Empties the workers' rows, keeping capacity.
-    Collected collect(std::size_t configurations, contact_arrays::RowFields fields) {
-        auto offsets = std::make_unique<std::int64_t[]>(configurations + 1);
-        std::size_t total = 0;
-        for (std::size_t m = 0; m < configurations; ++m) {
-            offsets[m] = static_cast<std::int64_t>(total);
-            total += spans_[m].count;
-        }
-        offsets[configurations] = static_cast<std::int64_t>(total);
-        contact_arrays::ContactBuffers buffers(total, fields);
-        contact_arrays::LinkTable links;
-        std::size_t r = 0;
-        for (std::size_t m = 0; m < configurations; ++m) {
-            const Span& span = spans_[m];
-            const Worker& worker = *workers_[span.worker];
-            for (std::size_t i = span.begin; i < span.begin + span.count; ++i)
-                buffers.copy_row(r++, worker.rows[worker.order[i]], links);
-        }
-        for (const auto& worker : workers_) {
-            const std::size_t held = worker->rows.size();
-            worker->rows.clear();
-            if (held > retained_rows_) {
-                tc::ContactResultVector().swap(worker->rows);
-                std::vector<std::size_t>().swap(worker->order);
+            lane.poses[k].matrix() = Eigen::Map<const RowMajor4d>(configuration + 16 * k);
+        lane.clone->setCollisionObjectsTransform(*ids_, lane.poses);
+        lane.clone->contactTest(lane.results, *request_);
+        const auto count = static_cast<std::size_t>(lane.results.count());
+        reserve_counted(lane.staging, count, lane.growths);
+        lane.results.flattenMoveResults(lane.staging);
+        const std::size_t begin = lane.rows.size();
+        reserve_counted(lane.rows, begin + count, lane.growths);
+        reserve_counted(lane.order, begin + count, lane.growths);
+        reserve_counted(lane.objects, begin + count, lane.growths);
+        std::move(lane.staging.begin(), lane.staging.end(), std::back_inserter(lane.rows));
+        lane.order.resize(begin + count);
+        canonicalize(lane.rows, lane.order, begin);
+        lane.objects.resize(begin + count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const tc::ContactResult& row = lane.rows[lane.order[begin + i]];
+            for (std::size_t k = 0; k < 2; ++k) {
+                const auto found = object_index_.find(row.link_ids[k]);
+                if (found == object_index_.end())
+                    throw UnknownContactLinkError("contactTest_each: a contact names link '" + row.link_ids[k].name() +
+                                                  "', which the manager does not hold");
+                const std::int32_t object = found->second;
+                lane.objects[begin + i][k] = object;
+                const FirstSeen seen{ m, 2 * i + k };
+                if (seen < lane.first_seen[static_cast<std::size_t>(object)])
+                    lane.first_seen[static_cast<std::size_t>(object)] = seen;
             }
         }
-        return { std::move(buffers), std::move(offsets), std::move(links.links) };
+        spans_[m] = { l, begin, count };
+    }
+
+    // Phase 2, one task: offsets, link numbering, output buffers.
+    void number() {
+        if (failed_) return;
+        try {
+            const auto numbering_start = Clock::now();
+            tested_ = numbering_start;
+            auto offsets = std::make_unique<std::int64_t[]>(configurations_ + 1);
+            std::size_t total = 0;
+            for (std::size_t m = 0; m < configurations_; ++m) {
+                offsets[m] = static_cast<std::int64_t>(total);
+                total += spans_[m].count;
+            }
+            offsets[configurations_] = static_cast<std::int64_t>(total);
+            // Object o's first appearance over the batch: the least over the lanes' records.
+            const std::size_t object_count = record_.objects().size();
+            first_.assign(object_count, NEVER_SEEN);
+            for (const auto& lane : lane_state_)
+                if (lane->used)
+                    for (std::size_t o = 0; o < object_count; ++o)
+                        first_[o] = (std::min)(first_[o], lane->first_seen[o]);
+            seen_.clear();
+            for (std::size_t o = 0; o < object_count; ++o)
+                if (first_[o] != NEVER_SEEN) seen_.push_back(static_cast<std::int32_t>(o));
+            std::sort(seen_.begin(), seen_.end(), [this](std::int32_t a, std::int32_t b) {
+                return first_[static_cast<std::size_t>(a)] < first_[static_cast<std::size_t>(b)];
+            });
+            link_of_.assign(object_count, -1);
+            std::vector<tcommon::LinkId> links;
+            links.reserve(seen_.size());
+            for (std::size_t j = 0; j < seen_.size(); ++j) {
+                link_of_[static_cast<std::size_t>(seen_[j])] = static_cast<std::int32_t>(j);
+                links.push_back(record_.objects()[static_cast<std::size_t>(seen_[j])]);
+            }
+            collected_.emplace(Collected{ contact_arrays::ContactBuffers(total, fields_), std::move(offsets),
+                                          std::move(links) });
+        } catch (...) {
+            fail(std::current_exception());
+        }
+    }
+
+    // Phase 3 on one lane: claims configurations and copies their rows to the output.
+    void run_copies() {
+        if (failed_ || !collected_) return;
+        contact_arrays::ContactBuffers& buffers = collected_->buffers;
+        const std::int64_t* offsets = collected_->offsets.get();
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        while (claim(next_copy_, begin, end))
+            for (std::size_t m = begin; m < end; ++m) {
+                const Span& span = spans_[m];
+                const Lane& lane = *lane_state_[span.lane];
+                auto r = static_cast<std::size_t>(offsets[m]);
+                for (std::size_t i = span.begin; i < span.begin + span.count; ++i, ++r) {
+                    const auto& objects = lane.objects[i];
+                    buffers.copy_row(r, lane.rows[lane.order[i]], link_of_[static_cast<std::size_t>(objects[0])],
+                                     link_of_[static_cast<std::size_t>(objects[1])]);
+                }
+            }
+    }
+
+    void fail(std::exception_ptr error) {
+        const std::scoped_lock lock(error_mutex_);
+        if (!error_) error_ = std::move(error);
+        failed_ = true;
+    }
+
+    // After the graph, every lane idle: the stats, then the release policy.
+    void finish_call() {
+        const auto done = Clock::now();
+        Stats stats;
+        stats.clones_built = clones_built_;
+        stats.clone_ns = clone_ns_;
+        for (const auto& lane : lane_state_) {
+            stats.scratch_growths += lane->growths;
+            stats.clones_live += lane->clone ? 1 : 0;
+            if (!lane->used) continue;
+            ++stats.workers_used;
+            stats.lane_finish_ns.push_back(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(lane->finished - started_).count());
+            stats.lane_busy_ns.push_back(lane->busy_ns);
+        }
+        const auto tested = tested_ == Clock::time_point{} ? done : tested_;  // phase 2 did not run: a lane failed
+        stats.tests_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(tested - started_).count();
+        stats.collect_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(done - tested).count();
+        stats_ = std::move(stats);
+        for (const auto& lane : lane_state_) {
+            if (lane->rows.size() <= retained_rows_) continue;
+            tc::ContactResultVector().swap(lane->rows);
+            std::vector<std::size_t>().swap(lane->order);
+            std::vector<std::array<std::int32_t, 2>>().swap(lane->objects);
+        }
     }
 
     const tc::DiscreteContactManager& source_;
-    std::size_t threads_;
-    std::size_t retained_rows_;  // a worker that held more rows in a call frees its rows after it
-    std::vector<std::unique_ptr<Worker>> workers_;  // workers_[w]: Taskflow worker w's; [0] also the caller's
-    std::optional<tf::Executor> executor_;  // threads_ workers, started by the first parallel call
-    std::atomic<bool> pool_started_{ false };
+    std::size_t lanes_;
+    std::size_t retained_rows_;  // a lane that held more rows in a call frees them after it
+    Pool pool_;
+    std::vector<std::unique_ptr<Lane>> lane_state_;  // lane_state_[l]: lane l's; [0] also the inline path's
+    std::optional<tf::Executor> own_;  // lanes_ workers, started by the first parallel call
+    std::optional<tf::Taskflow> flow_;  // the call graph, built by the first parallel call
+    Schedule schedule_ = Schedule::DYNAMIC;
+    std::size_t chunk_ = CHUNK_CONFIGURATIONS;
     ManagerRecord record_;
     bool recorded_ = false;  // record_ taken (by the first call)
+    std::unordered_map<tcommon::LinkId, std::int32_t> object_index_;  // record_.objects() position
     std::vector<tcommon::LinkId> last_ids_;
     std::uint64_t generation_ = 0;  // bumped when the clones' poses must be reset
-    std::mutex mutex_;  // one call at a time
+    std::size_t clones_built_ = 0;  // build_clones(), on the calling thread
+    std::int64_t clone_ns_ = 0;  // build_clones() of the last call: wall time of the clones it built
+    mutable std::mutex mutex_;  // one call at a time; stats() and the accessors wait for it
+    Stats stats_;
 
-    // The current call's: set before the workers start, read by them
+    // The current call's: set before the lanes start, read by them
     const std::vector<tcommon::LinkId>* ids_ = nullptr;
     const double* transforms_ = nullptr;
     const tc::ContactRequest* request_ = nullptr;
-    std::vector<Span> spans_;  // spans_[m]: configuration m's rows, written by the worker that ran it
+    std::size_t configurations_ = 0;
+    std::size_t active_lanes_ = 0;  // lanes [0, active_lanes_) have a clone and may claim work
+    contact_arrays::RowFields fields_ = contact_arrays::RowFields::LEAN;
+    Clock::time_point started_{};
+    Clock::time_point tested_{};  // set by number(): the end of phase 1; zero until then
+    std::atomic<std::size_t> next_test_{ 0 };  // the next unclaimed configuration, phase 1
+    std::atomic<std::size_t> next_copy_{ 0 };  // the same, phase 3
+    std::vector<Span> spans_;  // spans_[m]: configuration m's rows, written by the lane that ran it
+    std::vector<FirstSeen> first_;  // number(): first_[o], object o's first appearance
+    std::vector<std::int32_t> seen_;  // number(): the objects met, in order of first appearance
+    std::vector<std::int32_t> link_of_;  // number(): link_of_[o], object o's index in links
+    std::optional<Collected> collected_;  // number(): the output, filled by phase 3
     std::atomic<bool> failed_{ false };
     std::mutex error_mutex_;
     std::exception_ptr error_;
-
-    // Read by stats() without the lock: a call may be running
-    std::atomic<std::size_t> clones_built_{ 0 };
-    std::atomic<std::size_t> clones_live_{ 0 };
-    std::atomic<std::size_t> scratch_growths_{ 0 };
-    std::atomic<std::size_t> workers_used_{ 0 };
-    std::atomic<std::int64_t> tests_ns_{ 0 };
-    std::atomic<std::int64_t> collect_ns_{ 0 };
 };
 
 constexpr const char* CONTACT_TEST_EACH_DOC =
@@ -563,20 +846,22 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "its floats, and the order of one pair's rows closer than that, can vary between calls.\n"
     "FIRST reports one pair in contact, which one depending on the order the broad phase meets\n"
     "them.\n\n"
-    "The batch runs on clones of this manager, one per worker thread, which is left unchanged.\n"
-    "Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer\n"
+    "The batch runs on clones of this manager, one per thread, which is left unchanged. The\n"
+    "threads claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer\n"
     "than ContactTestEach.inline_below configurations run on the calling thread alone. The\n"
-    "GIL is released from the first clone to the last row copied; a Python validator takes it\n"
-    "for each pair it judges. This call builds its workers and clones and drops them after; to\n"
-    "keep them between calls, use ContactTestEach(manager), which gives the same result.\n\n"
+    "threads are a process-wide pool, one per usable CPU, started by the first call that needs\n"
+    "it; `threads` bounds how many of them one call uses. The GIL is released from the first\n"
+    "clone to the last row copied; a Python validator takes it for each pair it judges. This\n"
+    "call clones the manager and drops the clones after; to keep them between calls, use\n"
+    "ContactTestEach(manager), which gives the same result.\n\n"
     "Args:\n"
     "    ids: K object ids (LinkId or str); an id this manager does not hold is skipped.\n"
     "    transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose\n"
     "        in configuration m.\n"
     "    request: The ContactRequest of every query.\n"
-    "    threads: Worker threads, 1 to 1024; more than M runs M. The default is 1: this call\n"
-    "        starts its threads and drops them, so it parallelises only when asked; the handle,\n"
-    "        which keeps its pool, defaults to every usable CPU.\n"
+    "    threads: Threads, 1 to 1024; more than M runs M, more than the pool runs the pool's.\n"
+    "        The default is 1: every call clones the manager once per thread, so it parallelises\n"
+    "        only when asked; the handle, which keeps its clones, defaults to every usable CPU.\n"
     "    full: Every field of a row. False (default): a lean row, without transform, cc_time,\n"
     "        cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids\n"
     "        and this manager's for the rest, and a discrete test has no cast.\n\n"
@@ -591,7 +876,9 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
 constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
     "contactTest_each with its worker pool and manager clones kept between calls.\n\n"
     "Bound to one DiscreteContactManager, which it keeps alive. Owns a pool of `threads` worker\n"
-    "threads and, once a worker has run, that worker's clone of the manager and its buffers.\n"
+    "threads (started by the first run() that needs it), one clone of the manager per worker a\n"
+    "run() could give work to (built by the calling thread before the workers start), and each\n"
+    "worker's buffers.\n"
     "run() gives what manager.contactTest_each gives for the same arguments.\n\n"
     "Every run() first compares the manager with what the clones were built from. Objects added,\n"
     "removed, enabled or disabled, their geometry or shape poses, the active set, the margins or\n"

@@ -156,7 +156,14 @@ How it works, and the rules it keeps:
   and takes it back to hand the buffers to numpy. Threads calling it, or anything else, run in
   parallel.
 - **The manager is not changed.** The batch runs on `clone()`s of the manager, one per worker
-  thread, made inside the call (or kept by a [`ContactTestEach`](#keeping-the-workers-contacttesteach)). Objects other than `ids` keep the poses, enabled state, margins
+  that can get work (at most one per chunk of configurations), made by the calling thread, one
+  after another, before any worker starts (or kept by a
+  [`ContactTestEach`](#keeping-the-workers-contacttesteach)). No worker ever reads the manager,
+  and what the clones share (geometry, validators) is only read during the batch: in the pinned
+  Coal, a geometry's local bounding box is computed once, before the geometry is shared, and a
+  clone copies its collision objects over the shared geometry and writes only their own world
+  boxes (cited line by line at the head of `src/bindings/contact_test_each.h`); Bullet and FCL
+  likewise. So no geometry is copied per worker and the query takes no lock. Objects other than `ids` keep the poses, enabled state, margins
   and validators they have in the manager. Afterwards the manager is as it was, so it is safe to
   call from several Python threads at once. Any call that changes the manager, `contactTest`
   included (it is not `const`), must not run on the same manager at the same time.
@@ -213,11 +220,14 @@ How it works, and the rules it keeps:
   spread can also come back in either order on FCL; the tests match such a group's rows as a
   set.
 - **ThreadSanitizer.** `.github/workflows/tsan.yml` builds the bindings with
-  `-fsanitize=thread` and runs both test files on Linux. Only the bindings are instrumented:
-  tesseract, Coal, Bullet, FCL and CPython are not, so a race inside them (the workers' concurrent
-  `clone()` of one const manager is inside tesseract and the backend) is not seen. Run locally on
-  2026-12-17 (macOS, Apple clang 21, the collision module instrumented, `halt_on_error=1`): 330
-  passed, no report.
+  `-fsanitize=thread` and runs both test files on Linux, serially, with `halt_on_error=1`; a
+  report goes to a log file the job prints and uploads. Only the bindings are instrumented:
+  tesseract, Coal, Bullet, FCL and CPython are not, so a race wholly inside them is not seen.
+  libomp is in the process (the native libraries link it) though no OpenMP region runs; the job
+  loads LLVM's Archer as its tool so that any OpenMP synchronisation is visible to TSAN. The
+  suppression list is empty. Locally the same two files run under Apple clang's TSAN, serially
+  (xdist's workers would import the uninstrumented build), in 8 processes over a split of the
+  tests. The first serial run, in CI, found a race on a Python validator: see below.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
   the manager's history, in the loop as in the batch. The batch reports one row exactly for the
   configurations in contact, and its pair is one that ALL reports.
@@ -226,14 +236,21 @@ How it works, and the rules it keeps:
   `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
   `setCollisionObjectsTransform`.
 
-A Python `ContactResultValidator` on the request, or a Python contact-allowed validator on the
-manager, still works, but it takes the GIL for every pair it judges, so the threads take turns
-again. Keep validators in C++ (the ACM's) for a threaded batch.
+A Python `ContactResultValidator` on the request still works, but it takes the GIL for every
+pair it judges, so the threads take turns again. Keep validators in C++ (the ACM's) for a
+threaded batch. (A contact-allowed validator cannot be written in Python:
+`ContactAllowedValidator` has no Python constructor.)
+
+A Python validator takes the GIL before nanobind looks up its `__call__`. nanobind's trampoline
+(2.12, `trampoline_enter`) reads its method cache without the GIL and fills it on the first call
+with the GIL held, so workers making a fresh validator's first calls at once raced on that cache
+(ThreadSanitizer, `test_a_fresh_python_validator_first_called_from_many_workers`). Two Python
+threads calling `contactTest` on two managers with one validator met the same race.
 
 ### Keeping the workers: ContactTestEach
 
-`contactTest_each` starts its workers and clones the manager once per worker at every call, and
-drops them after. A caller that checks batch after batch against the same scene (a planner
+`contactTest_each` runs on a process-wide pool of threads, started once, but clones the manager
+once per worker at every call and drops the clones after. A caller that checks batch after batch against the same scene (a planner
 validating edges, an optimizer checking each iterate) keeps them with a handle:
 
 ```python
@@ -261,7 +278,7 @@ is running it: the inner call waits for the outer one.
 `threads=None` is the CPUs the process may run on: its affinity mask on Linux (`taskset`, a
 container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
 `docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
-defaults to `threads=1` instead: it starts its threads and drops them at every call, so it
+defaults to `threads=1` instead: it clones the manager once per thread at every call, so it
 parallelises only when asked.
 
 A worker keeps the capacity of its buffers between calls. Until the copy, it holds one whole

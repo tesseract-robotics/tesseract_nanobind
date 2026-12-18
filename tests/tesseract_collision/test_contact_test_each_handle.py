@@ -109,14 +109,43 @@ def test_clones_are_kept_between_calls(scene):
     poses = _configurations(CONFIGS)
     request = ContactRequest(ContactTestType.ALL)
     handle.run(list(MOVING), poses, request)
-    built = handle._stats()["clones_built"]
-    assert 1 <= built <= 4
+    assert handle._stats()["clones_built"] == 4
     for _ in range(3):
         handle.run(list(MOVING), poses, request)
     stats = handle._stats()
-    # a worker that ran no chunk before may clone now; none clones twice
-    assert built <= stats["clones_built"] <= 4
-    assert stats["clones_live"] == stats["clones_built"]
+    assert stats["clones_built"] == 4
+    assert stats["clones_live"] == 4
+
+
+@pytest.mark.parametrize(
+    ("count", "lanes"),
+    [
+        (0, 0),  # an empty batch clones nothing
+        (ContactTestEach.inline_below - 1, 1),  # inline: the calling thread's lane
+        (ContactTestEach.inline_below, ContactTestEach.inline_below // ContactTestEach.chunk),
+    ],
+    ids=["empty", "inline", "parallel"],
+)
+def test_a_call_clones_once_for_each_lane_that_can_get_work(scene, count, lanes):
+    """The clones are built before the lanes start, one per lane that can claim a chunk.
+
+    Twice as many threads as chunks: whichever lanes the scheduler wakes, exactly one clone per
+    chunk is built, on the calling thread; no lane clones once the batch runs.
+    """
+    handle = ContactTestEach(
+        scene, threads=2 * ContactTestEach.inline_below // ContactTestEach.chunk
+    )
+    poses = _configurations(count)
+    request = ContactRequest(ContactTestType.ALL)
+    handle.run(list(MOVING), poses, request)
+    stats = handle._stats()
+    assert stats["clones_built"] == lanes
+    assert stats["clones_live"] == lanes
+    assert stats["workers_used"] <= lanes
+    assert (stats["clone_ns"] > 0) == (lanes > 0)
+    handle.run(list(MOVING), poses, request)
+    assert handle._stats()["clones_built"] == lanes
+    assert handle._stats()["clone_ns"] == 0, "a warm call built a clone"
 
 
 def _add_object(manager):
@@ -631,3 +660,155 @@ def test_a_python_validator_error_leaves_the_handle_usable(scene):
         *handle.run(list(MOVING), poses, ContactRequest(ContactTestType.ALL)),
         _loop(scene.clone(), MOVING, poses, ContactRequest(ContactTestType.ALL)),
     )
+
+
+# Claim policies the determinism test runs under: (guided, chunk).
+SCHEDULES = ((False, 1), (False, 16), (True, 8))
+# Calls on one handle per thread count and schedule in the determinism test.
+REPEATS = 3
+
+
+def _exact_fields(arrays):
+    return {
+        f: np.asarray(getattr(arrays, f)).copy()
+        for f in (
+            "distance",
+            "normal",
+            "nearest_points",
+            "nearest_points_local",
+            "transform",
+            "type_id",
+            "shape_id",
+            "subshape_id",
+            "single_contact_point",
+            "cc_time",
+            "cc_type",
+            "cc_transform",
+            "link_index",
+        )
+    }
+
+
+def test_the_result_is_bit_identical_across_threads_schedules_and_calls(scene):
+    """Threads 1, 2, 8 and every usable CPU, three claim policies, three calls each: one result.
+
+    On Bullet and Coal every field bit for bit, and equal to the loop of M contactTest calls
+    bit for bit. FCL does not reproduce its own floats between two clones
+    (test_contact_test_each.test_fcl_loop_spread_is_bounded); there the floats are left to
+    test_threads_do_not_change_the_result and only offsets, links and integer fields are exact.
+    """
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    fcl = scene.getName().startswith("FCL")
+    want_arrays, want_offsets = ContactTestEach(scene, threads=1).run(
+        list(MOVING), poses, request, full=True
+    )
+    want = _exact_fields(want_arrays)
+    if not fcl:
+        loop = _loop(scene.clone(), MOVING, poses, request)
+        for m, rows in enumerate(loop):
+            span = slice(int(want_offsets[m]), int(want_offsets[m + 1]))
+            names = [
+                (want_arrays.links[i].name(), want_arrays.links[j].name())
+                for i, j in want_arrays.link_index[span]
+            ]
+            assert names == rows["pairs"], f"configuration {m}"
+            for field in ("distance", "normal", "nearest_points", "nearest_points_local"):
+                np.testing.assert_array_equal(
+                    want[field][span], rows[field], err_msg=f"{field}, configuration {m}"
+                )
+    exact = (
+        ("type_id", "shape_id", "subshape_id", "single_contact_point", "cc_type", "link_index")
+        if fcl
+        else tuple(want)
+    )
+    for threads in sorted({1, 2, 8, _usable_cpus()}):
+        handle = ContactTestEach(scene, threads=threads)
+        for guided, chunk in SCHEDULES:
+            handle._set_schedule(guided=guided, chunk=chunk)
+            for call in range(REPEATS):
+                arrays, offsets = handle.run(list(MOVING), poses, request, full=True)
+                where = f"threads={threads}, guided={guided}, chunk={chunk}, call {call}"
+                np.testing.assert_array_equal(offsets, want_offsets, err_msg=where)
+                assert arrays.links == want_arrays.links, where
+                got = _exact_fields(arrays)
+                for field in exact:
+                    if fcl and field != "link_index":
+                        continue  # FCL rows of one group may swap: see the docstring
+                    np.testing.assert_array_equal(
+                        got[field], want[field], err_msg=f"{field}, {where}"
+                    )
+
+
+@pytest.mark.parametrize("change", [_add_object, _disable_object], ids=lambda c: c.__name__)
+def test_after_a_structure_change_the_result_is_a_fresh_handles_bit_for_bit(scene, change):
+    """A warm handle whose clones a change rebuilt gives what a new handle gives.
+
+    Every field on Bullet and Coal; on FCL offsets, links and the integer fields (its floats
+    differ between clones: see test_the_result_is_bit_identical_across_threads_schedules_and_calls).
+    """
+    poses = _configurations(CONFIGS)
+    request = ContactRequest(ContactTestType.ALL)
+    fcl = scene.getName().startswith("FCL")
+    handle = ContactTestEach(scene, threads=8)
+    handle.run(list(MOVING), poses, request, full=True)
+    change(scene)
+    got_arrays, got_offsets = handle.run(list(MOVING), poses, request, full=True)
+    want_arrays, want_offsets = ContactTestEach(scene, threads=1).run(
+        list(MOVING), poses, request, full=True
+    )
+    np.testing.assert_array_equal(got_offsets, want_offsets)
+    assert got_arrays.links == want_arrays.links
+    got, want = _exact_fields(got_arrays), _exact_fields(want_arrays)
+    for field in ("link_index",) if fcl else tuple(want):
+        np.testing.assert_array_equal(got[field], want[field], err_msg=field)
+    _assert_matches_loop(got_arrays, got_offsets, _loop(scene.clone(), MOVING, poses, request))
+
+
+# The stress test's (threads, configurations) sequence on one handle: below and above the
+# inline bound, more threads than configurations, an empty batch.
+STRESS_SEQUENCE = ((8, 200), (2, 63), (8, 64), (3, 1), (8, 0), (5, 500), (2, 2000), (8, 65))
+
+
+def test_many_calls_with_varying_threads_and_sizes(scene):
+    """One handle per thread count, called in turns with batches of every size class.
+
+    Run under ThreadSanitizer (.github/workflows/tsan.yml), this repeats the lanes' start, the
+    numbering and the parallel copy with every shape of call.
+    """
+    request = ContactRequest(ContactTestType.ALL)
+    handles = {}
+    for round_ in range(2):
+        for threads, count in STRESS_SEQUENCE:
+            handle = handles.setdefault(threads, ContactTestEach(scene, threads=threads))
+            poses = _configurations(count, seed=100 + count + round_)
+            arrays, offsets = handle.run(list(MOVING), poses, request)
+            assert offsets.shape == (count + 1,)
+            if count in (63, 65):  # either side of the inline bound, checked against the loop
+                _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+            stats = handle._stats()
+            assert len(stats["lane_finish_ns"]) == stats["workers_used"]
+            assert len(stats["lane_busy_ns"]) == stats["workers_used"]
+            assert stats["workers_used"] <= min(threads, max(count, 1))
+    # first calls on fresh handles: where the clones are built before the lanes start
+    poses = _configurations(200, seed=7)
+    want = handles[8].run(list(MOVING), poses, request)
+    for threads in (2, 8, 8, 5):
+        got = ContactTestEach(scene, threads=threads).run(list(MOVING), poses, request)
+        np.testing.assert_array_equal(got[1], want[1])
+        assert got[0].links == want[0].links
+        np.testing.assert_array_equal(np.asarray(got[0].link_index), np.asarray(want[0].link_index))
+
+
+def test_the_free_method_runs_on_threads_it_did_not_start(scene):
+    """contactTest_each(threads=t) runs on the process-wide pool: a second call meets the same threads."""
+    seen = []
+    for _ in range(2):
+        recorder = _RecordThreads()
+        request = ContactRequest(ContactTestType.ALL)
+        request.is_valid = recorder
+        scene.contactTest_each(list(MOVING), _configurations(2000), request, threads=4)
+        seen.append(recorder.threads)
+    assert threading.get_ident() not in seen[0] | seen[1]
+    if _usable_cpus() > 1:
+        assert seen[0] & seen[1], "the second call ran on new threads"
