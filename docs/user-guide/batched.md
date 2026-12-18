@@ -292,15 +292,15 @@ large batch over several `run()` calls bounds the peak.
 
 ### Measured
 
-Measured on 2026-12-17 on an Apple M5 Pro (6 "Super" and 12 performance cores), Python 3.14,
-Coal, from a clean tree at commit `548d7a65`. The scene is the ABB IRB2400's 7 link hulls
+Measured on 2026-12-18 on an Apple M5 Pro (6 "Super" and 12 performance cores), Python 3.14,
+Coal, from a clean tree at commit `b756a90d`. The scene is the ABB IRB2400's 7 link hulls
 against 300 primitives (boxes, spheres and cylinders, 3 to 10 cm) scattered within its reach;
 the batch is 4000 consecutive states of a smooth joint-space path of the arm (`--traj
 sinusoid`), so neighbouring configurations are coherent, as a planner's edge or an optimizer's
 trajectory is. CLOSEST at 5 cm: 10.2 contacts a configuration, none free. Rows were checked
 against the Python loop (256 configurations, 18 threads: bitwise equal).
 
-The machine was shared. The 1-minute load average was 8.0 to 14.4 on 18 cores (logged with
+The machine was shared. The 1-minute load average was 6.2 to 10.4 on 18 cores (logged with
 every round; it counts the bench's own threads and processes too). Each implementation ran once
 per round, in an order rotated round by round, for 20 rounds after 2 warm-up runs; every figure
 is the median and interquartile range of the per-round ratio. CPU time (`time.process_time`, all
@@ -314,19 +314,25 @@ a one-shot `contactTest_each(threads=t)`, `handle@t` a warm `ContactTestEach(thr
 
 | M | `dynamic@8` | `each@8` | `handle@8` | `handle@18` |
 |---:|---:|---:|---:|---:|
-| 16 | 0.84× [0.77, 0.89] | 0.71× [0.69, 0.73] | 1.16× [1.14, 1.17] | 1.16× [1.14, 1.17] |
-| 64 | 1.06× [0.93, 1.19] | 1.17× [0.98, 1.32] | 3.42× [2.81, 3.73] | 3.05× [2.47, 3.79] |
-| 256 | 1.52× [1.35, 1.56] | 3.38× [2.54, 3.47] | 6.57× [4.79, 6.81] | 8.32× [6.80, 8.76] |
-| 4000 | 1.30× [0.98, 1.89] | 5.34× [2.83, 6.48] | 6.86× [5.97, 7.38] | 9.78× [8.53, 10.09] |
+| 16 | 0.94× [0.86, 0.99] | 0.69× [0.67, 0.71] | 1.14× [1.13, 1.16] | 1.15× [1.11, 1.15] |
+| 64 | 0.86× [0.78, 1.00] | 0.88× [0.79, 0.92] | 3.56× [3.02, 4.76] | 3.54× [2.86, 4.15] |
+| 256 | 1.46× [1.40, 1.49] | 2.82× [2.59, 2.95] | 6.68× [5.30, 6.88] | 7.55× [4.87, 9.16] |
+| 4000 | 1.69× [1.31, 1.83] | 7.03× [4.40, 8.57] | 7.32× [6.08, 9.95] | 12.09× [8.94, 13.14] |
 
-What holds in both runs (this one, load 8 to 14, and round 2 at commit `0c484464`, load 11 to
-20), at M = 4000 on 8 threads: the warm handle is several times faster than the serial loop
-(6.9× [6.0, 7.4] here, 3.1× [2.5, 5.2] in round 2) and 2.4× to 4.8× faster than the dynamically
-scheduled threaded loop (4.8× [3.3, 6.7] here, 2.4× [1.6, 3.8] in round 2), and the dynamic loop
-burns 1.6× the handle's CPU time for the same work (1.60 [1.55, 1.65] here, 1.63 [1.56, 1.69]
-in round 2): the CPU figure is the stable one. On 18 threads this run gives 9.8× and 6.2× [4.7,
-7.3]. The table is `msweep`, the only mode that pairs the handle with the serial loop; its rows
-were checked.
+At M = 4000 on 8 threads the warm handle is 7.3× [6.1, 10.0] faster than the serial loop and
+4.8× [4.5, 5.2] faster than the dynamically scheduled threaded loop, which burns 1.96× [1.74,
+2.06] the handle's CPU time for the same work. On 18 threads: 12.1× and 8.6× [7.8, 8.8]. The
+earlier runs at load 8 to 20 (round 3 at commit `548d7a65`, round 2 at `0c484464`) gave 6.9×
+and 3.1× over the serial loop, 4.8× and 2.4× over the dynamic loop, and 1.60 and 1.63 for its
+CPU: wall-time ratios move with the load, and this run had the least. The table is `msweep`,
+the only mode that pairs the handle with the serial loop; its rows were checked.
+
+**A handle's first call** builds its clones on the calling thread before the workers start:
+1.3 ms [0.7, 1.6] for 8 clones of these 307 objects, 3.3 ms [3.0, 3.5] for 18 (`msweep`'s
+first-call record, five new handles each, M = 4000). The one-shot `contactTest_each` pays that
+at every call, which is why it loses to the loop below M = 256 (0.88× at M = 64, where round 3,
+whose workers cloned in parallel inside the batch, gave 1.17×) and is 1.21× [1.18, 1.22]
+slower than the warm handle at M = 4000 for the same CPU time (0.98×).
 
 **Threads and the process ceiling, paired**, M = 4000 (`scaling` mode). Each round runs
 `handle@t` for every t, P = t independent processes each checking the same batch on one thread
@@ -334,59 +340,46 @@ at once (nothing shared; throughput P × wall(1) / wall(P)) and the dynamic cont
 
 | t or P | `handle@t` over `handle@1` | P processes over 1 | handle over processes | cores: handle | cores: processes |
 |---:|---:|---:|---:|---:|---:|
-| 2 | 1.90× [1.71, 2.09] | 2.03× [1.86, 2.14] | 0.98 [0.76, 1.30] | 2.0 | 2.0 |
-| 4 | 3.46× [2.99, 4.46] | 4.07× [2.85, 4.33] | 1.12 [0.72, 1.28] | 3.8 | 3.9 |
-| 8 | 6.19× [4.56, 7.21] | 4.96× [4.34, 6.18] | 1.12 [0.84, 1.32] | 7.1 | 5.5 |
-| 12 | 8.49× [6.45, 10.14] | 5.33× [4.94, 6.16] | 1.58 [1.03, 2.08] | 10.0 | 5.8 |
-| 18 | 8.69× [6.41, 10.06] | 5.04× [4.56, 5.81] | 1.56 [1.30, 2.32] | 11.2 | 5.7 |
+| 2 | 1.89× [1.41, 2.72] | 2.21× [2.07, 2.32] | 0.84 [0.68, 1.02] | 2.0 | 2.0 |
+| 4 | 3.59× [2.64, 4.27] | 4.62× [3.90, 4.96] | 0.75 [0.61, 1.24] | 3.9 | 4.0 |
+| 8 | 6.46× [4.31, 7.17] | 6.59× [5.24, 8.28] | 0.89 [0.59, 1.36] | 7.7 | 7.6 |
+| 12 | 8.01× [5.60, 9.77] | 6.45× [5.72, 7.46] | 1.24 [0.92, 1.62] | 11.3 | 6.8 |
+| 18 | 8.73× [6.62, 11.62] | 6.32× [5.40, 7.17] | 1.41 [1.09, 1.83] | 13.3 | 6.9 |
 
 What the numbers show, and what they do not:
 
-- **This run cannot place the handle against the process ceiling.** From 8 on the processes got
-  fewer cores than the threads (5.5 against 7.1 at 8, 5.7 against 11.2 at 18): a process run
-  lasts about 0.15 s up to 4 processes (0.20 s at 8, 0.48 s at 18) and a thread run 0.02 s, so the two are not exposed to the
-  load alike. The "ceiling" measured here is below the handle, and is no upper bound.
-- **The wall times are bimodal.** `handle@8` took 17 to 25 ms in 16 rounds and 35 to 57 ms in 4;
-  `handle@18` 12 to 17 ms in 16 and 53 to 101 ms in 4. The per-round ratios inherit this: a
-  wide or skewed interquartile range here is two populations, not a spread around one value.
-  The cause was not measured. (Conjecture: a batch waits for its last chunk, and the thread
-  holding it can be descheduled; a wake-up cost of the kept pool would look the same.)
-- **The two runs disagree on the same quantity, within their quartiles.** `dynamic@8` over
-  `handle@8` is 4.80× [3.30, 6.66] in `msweep` and 5.38× [4.74, 6.54] in `scaling`; `handle@8`
-  over one thread is 5.59× [4.99, 6.29] in `msweep` (over `each@1`) and 6.19× [4.56, 7.21] in
-  `scaling` (over `handle@1`). In the round-2 run (commit `0c484464`, load 11 to 20) the same
-  pairs were 2.39× against 4.64× and 2.63× against 6.18×: under load the wall-time ratios move
-  by 1.9× and 2.35× between runs. The headline takes `msweep`, for the reason above.
-- **The threads cost some CPU.** On 8 threads the handle uses 1.04× [1.01, 1.07] the serial
-  Python loop's CPU time (18: 1.05×; Bullet 0.98×), but 1.08× [0.98, 1.35] (8) and 1.18×
-  [1.09, 1.41] (18) the CPU time of the same handle on one thread (`scaling`): the serial loop
-  itself costs 1.23× [1.12, 1.29] a one-thread `contactTest_each`. The profile below, at an
-  earlier commit and a higher load, puts 14 % (8) and 27 % (18) of the workers' CPU in kernel
-  wait and yield, Taskflow's idle workers looking for work before they sleep: consistent with
-  the extra 8 to 18 %, not a measurement of it. Some CPU-time ratios are far less sensitive to the load than the
-  wall-time ratios: the handle over the serial loop [1.01, 1.07] and the dynamic loop over the
-  handle [1.55, 1.65] have tight quartiles. `handle@8` over `handle@1`, 1.08× [0.98, 1.35], does
-  not, and `msweep` gives 1.28× [1.17, 1.35] for `handle@8` over `each@1` where `scaling` gives 1.08× over
-  `handle@1`. This machine's two core types also make a CPU second not a fixed amount of work.
-- **The threaded Python loop does not scale.** Paired against it at M = 4000 it burns 1.60×
-  [1.55, 1.65] (8 threads) and 1.72× [1.64, 1.83] (18) the handle's CPU time for the same work,
-  and in `scaling` it kept 2.2 cores busy on 8 threads.
+- **Up to 8, the handle and the processes got the same cores, and their quartiles overlap**
+  (handle over processes 0.89 [0.59, 1.36] at 8 on 7.7 and 7.6 cores): this run does not
+  separate them. From 12 on the processes got fewer cores (6.8 against 11.3 at 12): a process
+  run lasts longer and meets the load differently, so the ceiling measured there is no upper
+  bound.
+- **The wall times are bimodal.** `handle@8` took 15 to 25 ms in 17 rounds and 37 to 65 ms in
+  3; `handle@18` 9 to 15 ms in 15 and 22 to 46 ms in 5. A wide or skewed interquartile range is
+  two populations, not a spread around one value. The cause was not measured.
+- **Load balance.** The lanes end within 1 to 2 % of each other at M = 4000 (latest lane end
+  over the mean: 1.01 [1.00, 1.01] on 8, 1.02 [1.01, 1.04] on 18; `schedule` mode, load 9.6 to
+  10.1), 8 % and 18 % at M = 256. Claims of 4 configurations are no faster than 8 at either size
+  (0.99× and 1.06× [1.00, 1.25] at M = 256), claims of 16 and guided claims are slower (0.82× to
+  0.96× at M = 256), so the chunk stays at 8.
+- **The numbering and row copy** take 1.8 % [1.2, 2.2] of a call at M = 4000 on 8 threads and
+  at most 5.6 % (M = 256, 18 threads); the copy already runs on every lane.
+- **The threads cost some CPU.** On 8 threads the handle uses 1.05× [0.84, 1.27] the serial
+  loop's CPU time, and 1.14× [1.06, 1.68] (8) and 1.35× [1.19, 1.75] (18) the CPU time of the
+  same handle on one thread (`scaling`). The profile below, at an earlier commit and a higher
+  load, puts 14 % (8) and 27 % (18) of the workers' CPU in kernel wait and yield, Taskflow's idle
+  workers looking for work before they sleep: consistent with the extra CPU, not a measurement
+  of it. This machine's two core types also make a CPU second not a fixed amount of work.
 - **Keep the handle for small batches.** Below `inline_below` (64) the handle runs on the calling
-  thread with its kept clone: 1.16× the serial loop at M = 16. A one-shot `contactTest_each`
-  clones the manager per call (0.1 ms for these 307 objects on Coal) and loses to the loop there
-  (0.71×). At M = 64, 3.42× on 8 threads. At M = 4000 the one-shot call is close to the handle
-  (`handle@8` over `each@8` per round 1.17× [1.14, 2.32], CPU 0.96×). Neither the inline bound
-  nor the chunk of 8 was swept; they rest on the argument in [the design](#contact-queries).
-- **Bullet**, M = 4000 (load 12.8 to 14.4): `handle@8` 4.98× [3.93, 5.53] the serial loop,
-  1.51× [1.38, 1.74] the dynamic control on 8 threads. A Bullet query costs 3.3× a Coal query
-  (`each@1` CPU per configuration, 116 against 35 µs), so the Python loop's overhead is a
-  smaller share.
+  thread with its kept clone: 1.14× the serial loop at M = 16. The inline bound was not swept,
+  the chunk only at 4, 8 and 16.
+- **Bullet**, M = 4000 (load 9.6): `handle@8` 7.40× [6.38, 8.69] the serial loop, 2.04×
+  [1.61, 2.49] the dynamic control on 8 threads. A Bullet query costs 3.6× a Coal query (`each@1`
+  CPU per configuration, 107 against 30 µs).
 - **Earlier runs, for comparison.** On 2026-12-16, at load 4.5 to 6, the one-shot call on 8
   threads ran 5.1× over itself on one thread (best of 5, older code without the handle;
-  `tests/benchmarks/test_contact_test_each.py`). On 2026-12-17 morning, at load 41 to 57 (about
-  3 cores delivered to the process), `handle@8` ran 2.58× over one thread; at commit `0c484464`
-  (load 11 to 20) 6.18×; here (load 8.0 to 10.5 during `scaling`) 6.19×. The wall-time
-  speed-up follows the cores the machine hands out.
+  `tests/benchmarks/test_contact_test_each.py`). On 2026-12-17, `handle@8` over one thread was
+  2.58× (load 41 to 57), 6.18× (load 11 to 20) and 6.19× (load 8 to 10.5); here 6.46×. The
+  wall-time speed-up follows the cores the machine hands out.
 
 A profile at 8 and 18 threads (samply, commit `da230df8`, the same per-configuration loop, load
 about 50) put 73 % (8) and 62 % (18) of the workers' CPU in Coal, 14 % and 27 % in kernel wait
@@ -414,7 +407,10 @@ build/evidence/msweep.json` and `msweep --manager BulletDiscreteBVHManager --tra
 build/evidence/msweep.json --msweep-bullet build/evidence/msweep_bullet.json`, which writes the
 three runs and the paired statistics quoted above (`paired_summary`) to
 `docs/assets/figures/data/contact_test_each.json` and refuses runs from a dirty tree or from
-different commits.
+different commits. The load-balance figures are `schedule --traj sinusoid --rounds 20 --warmup 2
+--ms 256,4000 --threads 8,18 --schedules c4,c16,g8`, committed as is to
+`docs/assets/figures/data/contact_test_each_schedule.json`; the first-call record is in the
+`msweep` run (`first_call`).
 `tests/benchmarks/test_contact_test_each.py` asserts lower bounds on the 8-thread ratios of the
 one-shot call, 1.5× over the threaded loop and 2.5× over one thread, scaled down by the share of
 8 CPUs the process may use and by the 1-minute load average over the CPU count.
