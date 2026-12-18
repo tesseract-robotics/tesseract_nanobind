@@ -258,14 +258,19 @@ CRM::FilterFn to_filter_fn(const std::optional<PyFilterFn>& maybe_fn) {
     };
 }
 
-// Python subclasses implement __call__(result) -> bool. The ticket inside NB_OVERRIDE_PURE_NAME
-// takes the GIL, which contactTest releases. The ContactResult argument is copied (nanobind's
-// default for const& arguments), so a validator that keeps a reference cannot dangle.
+// Python subclasses implement __call__(result) -> bool. The ContactResult argument is copied
+// (nanobind's default for const& arguments), so a validator that keeps a reference cannot dangle.
+// The GIL is taken here, before the ticket inside NB_OVERRIDE_PURE_NAME: nanobind's
+// trampoline_enter (nanobind 2.12, src/trampoline.cpp) reads the trampoline's method cache
+// without the GIL and fills it on the first call with the GIL held, so two threads making a
+// validator's first calls at once (contactTest_each's workers) race on that cache. With the GIL
+// held, every read follows the write. The ticket's own GIL acquire then nests.
 class PyContactResultValidator : public tc::ContactResultValidator {
 public:
     NB_TRAMPOLINE(tc::ContactResultValidator);
 
     bool operator()(const tc::ContactResult& result) const override {
+        const nb::gil_scoped_acquire gil;
         NB_OVERRIDE_PURE_NAME("__call__", operator(), result);
     }
 };

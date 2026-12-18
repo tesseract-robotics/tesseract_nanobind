@@ -9,7 +9,9 @@ manager's history, so it is checked for which configurations are in contact and 
 pair that ALL reports. Every test runs once per discrete backend (tests/contact_manager_backends.py).
 """
 
+import concurrent.futures
 import itertools
+import threading
 
 import numpy as np
 import pytest
@@ -418,6 +420,53 @@ def test_python_validator_runs_from_worker_threads(scene):
     arrays, offsets = scene.contactTest_each(list(MOVING), poses, request, threads=4)
     assert "mover_c" not in {link.name() for link in arrays.links}
     _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+
+
+FIRST_CALL_ROUNDS = 4  # fresh validators, so the first-call window opens this many times
+
+
+def test_a_fresh_python_validator_first_called_from_many_workers(scene):
+    """Many workers make a fresh validator's first call at once: no race on its method cache.
+
+    nanobind's trampoline caches the looked-up __call__ in the C++ object and reads that cache
+    before taking the GIL; the first call writes it with the GIL held. Under ThreadSanitizer this
+    test fails unless the validator takes the GIL before nanobind's lookup.
+    """
+
+    class AcceptAll(ContactResultValidator):
+        def __call__(self, result):
+            return True
+
+    poses = _configurations(CONFIGS)
+    for _ in range(FIRST_CALL_ROUNDS):
+        request = ContactRequest(ContactTestType.ALL)
+        request.is_valid = AcceptAll()
+        arrays, offsets = scene.contactTest_each(list(MOVING), poses, request, threads=8)
+        _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+
+
+def test_a_fresh_python_validator_first_called_from_two_python_threads(scene):
+    """The same cache race without contactTest_each: two threads, two clones, one validator."""
+
+    class AcceptAll(ContactResultValidator):
+        def __call__(self, result):
+            return True
+
+    poses = _configurations(CONFIGS)
+    expected = _loop(scene.clone(), MOVING, poses, ContactRequest(ContactTestType.ALL))
+    for _ in range(FIRST_CALL_ROUNDS):
+        request = ContactRequest(ContactTestType.ALL)
+        request.is_valid = AcceptAll()
+        start = threading.Barrier(2)
+
+        def loop(manager, request=request, start=start):
+            start.wait()
+            return _loop(manager, MOVING, poses, request)
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(loop, [scene.clone(), scene.clone()]))
+        for result in results:
+            assert [c["pairs"] for c in result] == [c["pairs"] for c in expected]
 
 
 @pytest.mark.parametrize("threads", [1, 4])
