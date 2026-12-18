@@ -260,17 +260,17 @@ CRM::FilterFn to_filter_fn(const std::optional<PyFilterFn>& maybe_fn) {
 
 // Python subclasses implement __call__(result) -> bool. The ContactResult argument is copied
 // (nanobind's default for const& arguments), so a validator that keeps a reference cannot dangle.
-// The GIL is taken here, before the ticket inside NB_OVERRIDE_PURE_NAME: nanobind's
-// trampoline_enter (nanobind 2.12, src/trampoline.cpp) reads the trampoline's method cache
-// without the GIL and fills it on the first call with the GIL held, so two threads making a
-// validator's first calls at once (contactTest_each's workers) race on that cache. With the GIL
-// held, every read follows the write. The ticket's own GIL acquire then nests.
+// contactTest_each's workers call it without the GIL; the ticket inside NB_OVERRIDE_PURE_NAME
+// takes it. Its method cache is safe to probe from any thread: nanobind 3.1 (src/trampoline.cpp)
+// reads an immutable per-type table through an acquire load (trampoline_probe) and publishes a
+// replacement with a release store under the GIL (trampoline_publish). nanobind 2.12 read its
+// per-instance cache with plain loads while the first call filled it, a race two workers making
+// a fresh validator's first calls hit (test_a_fresh_python_validator_first_called_from_*).
 class PyContactResultValidator : public tc::ContactResultValidator {
 public:
     NB_TRAMPOLINE(tc::ContactResultValidator);
 
     bool operator()(const tc::ContactResult& result) const override {
-        const nb::gil_scoped_acquire gil;
         NB_OVERRIDE_PURE_NAME("__call__", operator(), result);
     }
 };
