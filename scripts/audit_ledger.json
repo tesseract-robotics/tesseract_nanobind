@@ -21,6 +21,9 @@
     "ContinuousContactManager.setCollisionObjectsTransformCast": {
       "wont_fix": "deferred: compatibility alias kept until a separate breaking go (phaseB-review-decisions.md:26 #174)"
     },
+    "DiscreteContactManager.contactTest_each": {
+      "wont_fix": "Python-only batch form of `contactTest` for numpy callers over (M, K, 4, 4) arrays, threaded on clones; no C++ counterpart."
+    },
     "DiscreteContactManager.setCollisionObjectsTransform": {
       "wont_fix": "Python-only batch form for numpy callers over (K, 4, 4) arrays; no C++ counterpart."
     },

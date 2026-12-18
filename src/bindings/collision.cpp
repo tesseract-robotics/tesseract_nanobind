@@ -8,6 +8,7 @@
 #include "python_gc.h"
 #include "transform_stack.h"
 #include "contact_arrays.h"
+#include "contact_test_each.h"
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unordered_map.h>
@@ -29,6 +30,8 @@
 #include <tesseract/common/resource_locator.h>
 #include <cerrno>
 #include <limits>
+#include <optional>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <tesseract/common/types.h>
@@ -121,11 +124,6 @@ void bind_batch_collision_objects(Class& cls) {
              "ids"_a, "state"_a,
              "Set each id's transform from `state`; raises IndexError if `state` lacks an id.");
 }
-
-// setCollisionObjectsTransform(ids, transforms) got a different number of ids than transforms.
-struct TransformCountMismatchError : std::invalid_argument {
-    using std::invalid_argument::invalid_argument;
-};
 
 // setCollisionObjectsTransform(ids, transforms) for a (K, 4, 4) stack. With the GIL held: the
 // count, then every transform by Isometry3d(matrix)'s rule, so nothing moves when any is refused.
@@ -309,6 +307,62 @@ void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::
     manager.contactTest(collisions, held);
 }
 
+// The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
+std::size_t checked_threads(long threads, const char* name) {
+    if (threads < 1 || threads > contact_test_each::THREADS_MAX)
+        throw contact_test_each::ThreadCountError(std::string(name) + ": threads must be 1 to " +
+                                                  std::to_string(contact_test_each::THREADS_MAX) + ", got " +
+                                                  std::to_string(threads));
+    return static_cast<std::size_t>(threads);
+}
+
+// The ids and poses of contactTest_each and ContactTestEach.run, checked with the GIL held, so
+// that nothing runs when any of them is refused.
+void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_each::TransformBatchIn& transforms,
+                 const char* name) {
+    const std::size_t configurations = transforms.shape(0);
+    const std::size_t k_count = transforms.shape(1);
+    if (ids.size() != k_count)
+        throw TransformCountMismatchError(std::string(name) + ": " + std::to_string(ids.size()) + " ids but " +
+                                          std::to_string(k_count) + " transforms per configuration");
+    for (std::size_t m = 0; m < configurations; ++m)
+        for (std::size_t k = 0; k < k_count; ++k) {
+            const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * (k_count * m + k));
+            if (const auto defect = rigid_transform_defect(matrix))
+                raise_not_rotation(std::string(name) + ": transforms[" + std::to_string(m) + ", " +
+                                   std::to_string(k) + "]: " + *defect);
+        }
+}
+
+// One batch on `engine` (contact_test_each.h), the one path of contactTest_each and
+// ContactTestEach.run: copies the request with the GIL held (see contact_request_traverse), runs
+// the batch without it, and hands the buffers to numpy with it again.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
+    contact_test_each::Engine& engine, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+    const tc::ContactRequest held = request;
+    const std::size_t configurations = transforms.shape(0);
+    std::optional<contact_test_each::Collected> collected;
+    {
+        nb::gil_scoped_release release;
+        collected.emplace(engine.run(ids, transforms.data(), configurations, held,
+                                     full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN));
+    }
+    return { std::move(collected->buffers).wrap(std::move(collected->links)),
+             contact_arrays::own<contact_test_each::Offsets>(std::move(collected->offsets), { configurations + 1 }) };
+}
+
+// DiscreteContactManager.contactTest_each: an engine for this call alone, min(threads, M) workers.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
+    const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
+    bool full) {
+    const std::size_t workers = checked_threads(threads, "contactTest_each");
+    check_batch(ids, transforms, "contactTest_each(ids, transforms)");
+    contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })));
+    return run_batch(engine, ids, transforms, request, full);
+}
+
 }  // namespace
 
 NB_MODULE(collision, m) {
@@ -457,7 +511,11 @@ NB_MODULE(collision, m) {
     // ========== ContactResultMap ==========
     nb::exception<TransformCountMismatchError>(m, "TransformCountMismatchError", PyExc_ValueError)
         .attr("__doc__") = "setCollisionObjectsTransform(ids, transforms) got a different number of ids "
-                           "than (K, 4, 4) transforms.";
+                           "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
+                           "transforms have per configuration.";
+    nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
+        .attr("__doc__") = "contactTest_each or ContactTestEach got threads outside 1 to 1024, or "
+                           "ContactTestEach found no usable CPU count to default to.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
@@ -742,6 +800,8 @@ NB_MODULE(collision, m) {
         // background worker thread can sweep a whole trajectory without blocking
         // the Python UI thread — mirrors the motion planners' solve() guards.
         .def("contactTest", &contact_test<tc::DiscreteContactManager>, "collisions"_a, "request"_a)
+        .def("contactTest_each", &contact_test_each_binding, "ids"_a, "transforms"_a, "request"_a,
+             nb::kw_only(), "threads"_a = 1, "full"_a = false, contact_test_each::CONTACT_TEST_EACH_DOC)
         .def("clone", [](const tc::DiscreteContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.
@@ -749,6 +809,62 @@ NB_MODULE(collision, m) {
     // After the single-object overloads: nanobind tries overloads in order, and a dict converts to
     // the batch (ids, state) overload's id set.
     bind_batch_collision_objects(discrete_contact_manager);
+
+    // ========== ContactTestEach: contactTest_each with its workers and clones kept ==========
+    // No tp_traverse / tp_clear (ContactRequest has them): the engine holds no Python object. Its
+    // one reference, to the manager, is nanobind's keep_alive, which no slot can visit. A Python
+    // object reachable from it (a validator) sits in the manager, which has no traverse either. A
+    // validator that closes over the handle makes a cycle (handle -> manager -> validator ->
+    // handle) that the collector cannot break; a traverse slot here could not break it either,
+    // since the handle -> manager edge is keep_alive's. Such a cycle leaks; do not close over it.
+    nb::class_<contact_test_each::Engine> contact_test_each_class(m, "ContactTestEach",
+                                                                   contact_test_each::CONTACT_TEST_EACH_CLASS_DOC);
+    contact_test_each_class
+        .def("__init__",
+             [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
+                std::optional<long> threads, std::size_t retained_rows) {
+                 // usable_cpus() is 0 where it is unknown: refused, not guessed; above THREADS_MAX
+                 // (a machine with more CPUs than the cap) the default is the cap
+                 const long usable = (std::min)(static_cast<long>(contact_test_each::usable_cpus()),
+                                                contact_test_each::THREADS_MAX);
+                 if (!threads && usable < 1)
+                     throw contact_test_each::ThreadCountError(
+                         "ContactTestEach: the usable CPU count is unknown; pass threads");
+                 new (self) contact_test_each::Engine(
+                     manager, checked_threads(threads.value_or(usable), "ContactTestEach"), retained_rows);
+             },
+             "manager"_a, nb::kw_only(), "threads"_a = nb::none(),
+             "retained_rows"_a = contact_test_each::RETAINED_ROWS_PER_WORKER, nb::keep_alive<1, 2>())
+        .def_prop_ro("threads", &contact_test_each::Engine::threads, "Worker threads of this handle.")
+        .def_prop_ro("retained_rows", &contact_test_each::Engine::retained_rows,
+                     "Rows a worker may hold in one call and keep reserved for the next.")
+        .def("run",
+             [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
+                const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+                 check_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
+                 return run_batch(self, ids, transforms, request, full);
+             },
+             "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "full"_a = false,
+             contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
+        .def("_stats",
+             [](const contact_test_each::Engine& self) {
+                 const contact_test_each::Stats stats = self.stats();
+                 nb::dict out;
+                 out["clones_built"] = stats.clones_built;
+                 out["clones_live"] = stats.clones_live;
+                 out["scratch_growths"] = stats.scratch_growths;
+                 out["workers_used"] = stats.workers_used;
+                 out["pool_started"] = self.pool_started();
+                 out["tests_ns"] = stats.tests_ns;
+                 out["collect_ns"] = stats.collect_ns;
+                 return out;
+             },
+             "Counters for the tests: clones built over the handle's life and live now; in the last\n"
+             "run(), the growths of per-worker buffers and the workers that ran a chunk; whether the\n"
+             "worker pool has started; the wall time of the last run()'s contact tests and of its row copy\n"
+             "(tests_ns, collect_ns).");
+    contact_test_each_class.attr("chunk") = contact_test_each::CHUNK_CONFIGURATIONS;
+    contact_test_each_class.attr("inline_below") = contact_test_each::INLINE_BELOW_CONFIGURATIONS;
 
     // ========== ContinuousContactManager (abstract, expose key methods) ==========
     // The three cast (start+end pose) overloads, each registered under two names below.
