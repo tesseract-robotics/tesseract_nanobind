@@ -295,7 +295,8 @@ large batch over several `run()` calls bounds the peak.
 ### Measured
 
 Measured on 2026-12-18 on an Apple M5 Pro (6 "Super" and 12 performance cores), Python 3.14,
-Coal, from a clean tree at commit `b756a90d`. The scene is the ABB IRB2400's 7 link hulls
+Coal, from a clean tree at commit `b756a90d` (nanobind 2.12; `2a17f23f` once rebased onto
+nanobind 3.1, see below). The scene is the ABB IRB2400's 7 link hulls
 against 300 primitives (boxes, spheres and cylinders, 3 to 10 cm) scattered within its reach;
 the batch is 4000 consecutive states of a smooth joint-space path of the arm (`--traj
 sinusoid`), so neighbouring configurations are coherent, as a planner's edge or an optimizer's
@@ -328,6 +329,17 @@ earlier runs at load 8 to 20 (round 3 at commit `548d7a65`, round 2 at `0c484464
 and 3.1× over the serial loop, 4.8× and 2.4× over the dynamic loop, and 1.60 and 1.63 for its
 CPU: wall-time ratios move with the load, and this run had the least. The table is `msweep`,
 the only mode that pairs the handle with the serial loop; its rows were checked.
+
+**nanobind 3.1.** The table was measured on nanobind 2.12. Built on nanobind 3.1, the same code
+was paired with that build in one session (`paired` mode, the 2.12 build as the baseline
+interpreter, 20 rounds, load 24 to 26). 3.1 over 2.12, median [IQR] of the per-round ratio:
+the warm `handle@8` at M = 4000 takes 1.03× [0.98, 1.10] the wall-clock speed and 0.99× [0.96,
+1.02] the CPU time; at M = 16, where the binding's own cost weighs most, 1.01× [0.94, 1.15] and
+0.99× [0.87, 1.06]; the serial Python loop, one binding call per configuration, 1.05× [0.99,
+1.18] and 0.97× [0.95, 1.01]. Every interval contains 1: the move to nanobind 3.1 changes no
+cost measured here. (A full `msweep` on 3.1 at load 37 to 47 got 1.55 cores for `handle@8`
+where this table's run got 7.70; its wall-clock ratios say nothing about the code, and it is not
+quoted.) The data is `docs/assets/figures/data/contact_test_each_nanobind_ab.json`.
 
 **A handle's first call** builds its clones on the calling thread before the workers start:
 1.3 ms [0.7, 1.6] for 8 clones of these 307 objects, 3.3 ms [3.0, 3.5] for 18 (`msweep`'s
