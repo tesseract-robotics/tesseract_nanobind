@@ -115,10 +115,7 @@ class Isometry3d:
     def __init__(self, translation: Translation3d) -> None: ...
 
     @overload
-    def __init__(self, translation: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], rotation: Quaterniond) -> None:
-        """
-        Rotation `rotation`, then translation `translation` [m]. The quaternion is converted as given when |q.squaredNorm() - 1| <= 6·eps (unit to float64 rounding) and as q / |q| otherwise, so every member gives one quaternion the same rotation, bit for bit. A zero or non-finite quaternion raises DegenerateRotationError.
-        """
+    def __init__(self, translation: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], rotation: Quaterniond) -> None: ...
 
     @overload
     def __init__(self, translation: Translation3d, rotation: Quaterniond) -> None:

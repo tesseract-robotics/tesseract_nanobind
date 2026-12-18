@@ -821,10 +821,7 @@ class DiscreteContactManager:
     def setCollisionObjectsTransform(self, transforms: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None: ...
 
     @overload
-    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:
-        """
-        Set each id's transform from `state`; raises IndexError if `state` lacks an id.
-        """
+    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None: ...
 
     @overload
     def setCollisionObjectsTransform(self, ids: Set[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:
@@ -950,10 +947,7 @@ class ContinuousContactManager:
     def setCollisionObjectsTransform(self, pose1: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d], pose2: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None: ...
 
     @overload
-    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state0: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d], state1: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:
-        """
-        Cast each id from `state0` to `state1`; raises IndexError, moving nothing, if either map lacks an id. An id both maps have and the manager does not hold is skipped, with no error.
-        """
+    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state0: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d], state1: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None: ...
 
     @overload
     def setCollisionObjectsTransform(self, ids: Set[tesseract_robotics.common.LinkId | str], state0: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d], state1: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:
@@ -962,10 +956,7 @@ class ContinuousContactManager:
         """
 
     @overload
-    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:
-        """
-        Set each id's transform from `state`; raises IndexError if `state` lacks an id.
-        """
+    def setCollisionObjectsTransform(self, ids: Sequence[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None: ...
 
     @overload
     def setCollisionObjectsTransform(self, ids: Set[tesseract_robotics.common.LinkId | str], state: Mapping[tesseract_robotics.common.LinkId, tesseract_robotics.common.Isometry3d] | Mapping[str, tesseract_robotics.common.Isometry3d]) -> None:

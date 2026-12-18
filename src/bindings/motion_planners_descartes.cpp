@@ -58,7 +58,7 @@ namespace dl = descartes_light;
 template <typename FloatType>
 class PyEdgeEvaluator : public dl::EdgeEvaluator<FloatType> {
 public:
-    NB_TRAMPOLINE(dl::EdgeEvaluator<FloatType>, 1);
+    NB_TRAMPOLINE(dl::EdgeEvaluator<FloatType>);
 
     std::pair<bool, FloatType>
     evaluate(const dl::State<FloatType>& start, const dl::State<FloatType>& end) const override {
@@ -69,7 +69,7 @@ public:
 template <typename FloatType>
 class PyWaypointSampler : public dl::WaypointSampler<FloatType> {
 public:
-    NB_TRAMPOLINE(dl::WaypointSampler<FloatType>, 1);
+    NB_TRAMPOLINE(dl::WaypointSampler<FloatType>);
 
     std::vector<dl::StateSample<FloatType>> sample() const override {
         NB_OVERRIDE_PURE(sample);
@@ -79,7 +79,7 @@ public:
 template <typename FloatType>
 class PyStateEvaluator : public dl::StateEvaluator<FloatType> {
 public:
-    NB_TRAMPOLINE(dl::StateEvaluator<FloatType>, 1);
+    NB_TRAMPOLINE(dl::StateEvaluator<FloatType>);
 
     std::pair<bool, FloatType> evaluate(const dl::State<FloatType>& solution) const override {
         NB_OVERRIDE(evaluate, solution);
@@ -167,13 +167,13 @@ private:
 template <typename FloatType>
 class PyDescartesMoveProfile : public tp::DescartesMoveProfile<FloatType> {
 public:
-    NB_TRAMPOLINE(tp::DescartesMoveProfile<FloatType>, 3);
+    NB_TRAMPOLINE(tp::DescartesMoveProfile<FloatType>);
 
     std::unique_ptr<dl::WaypointSampler<FloatType>>
     createWaypointSampler(const tcl::MoveInstructionPoly& move_instruction,
                           const tc::ManipulatorInfo& composite_manip_info,
                           const std::shared_ptr<const tesseract::environment::Environment>& env) const override {
-        nb::detail::ticket t(nb_trampoline, "createWaypointSampler", true);
+        nb::detail::ticket t(nb_trampoline, "createWaypointSampler", nb::detail::str_hash("createWaypointSampler"), true);
         nb::object py_result = nb::borrow<nb::object>(
             nb_trampoline.base().attr(t.key)(move_instruction, composite_manip_info, env));
         return std::make_unique<PyHeldWaypointSampler<FloatType>>(
@@ -184,7 +184,7 @@ public:
     createEdgeEvaluator(const tcl::MoveInstructionPoly& move_instruction,
                         const tc::ManipulatorInfo& composite_manip_info,
                         const std::shared_ptr<const tesseract::environment::Environment>& env) const override {
-        nb::detail::ticket t(nb_trampoline, "createEdgeEvaluator", true);
+        nb::detail::ticket t(nb_trampoline, "createEdgeEvaluator", nb::detail::str_hash("createEdgeEvaluator"), true);
         nb::object py_result = nb::borrow<nb::object>(
             nb_trampoline.base().attr(t.key)(move_instruction, composite_manip_info, env));
         return std::make_unique<PyHeldEdgeEvaluator<FloatType>>(
@@ -195,7 +195,7 @@ public:
     createStateEvaluator(const tcl::MoveInstructionPoly& move_instruction,
                          const tc::ManipulatorInfo& composite_manip_info,
                          const std::shared_ptr<const tesseract::environment::Environment>& env) const override {
-        nb::detail::ticket t(nb_trampoline, "createStateEvaluator", true);
+        nb::detail::ticket t(nb_trampoline, "createStateEvaluator", nb::detail::str_hash("createStateEvaluator"), true);
         nb::object py_result = nb::borrow<nb::object>(
             nb_trampoline.base().attr(t.key)(move_instruction, composite_manip_info, env));
         return std::make_unique<PyHeldStateEvaluator<FloatType>>(

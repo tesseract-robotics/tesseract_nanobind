@@ -92,7 +92,7 @@ static std::size_t normalize_index(Py_ssize_t i, std::size_t size) {
 // Trampoline class for ResourceLocator
 class PyResourceLocator : public tesseract::common::ResourceLocator {
 public:
-    NB_TRAMPOLINE(tesseract::common::ResourceLocator, 1);
+    NB_TRAMPOLINE(tesseract::common::ResourceLocator);
 
     std::shared_ptr<tesseract::common::Resource> locateResource(const std::string& url) const override {
         NB_OVERRIDE_PURE(locateResource, url);
@@ -300,7 +300,7 @@ NB_MODULE(_common, m) {
     bind_value_equality(general_resource_locator);
 
     // ========== Resource Types ==========
-    // Note: In nanobind 2.x, shared_ptr holder is automatic - don't specify it
+    // Note: nanobind needs no shared_ptr holder argument (it is automatic)
     nb::class_<tesseract::common::Resource, tesseract::common::ResourceLocator>(m, "Resource")
         .def("isFile", &tesseract::common::Resource::isFile)
         .def("getUrl", &tesseract::common::Resource::getUrl)

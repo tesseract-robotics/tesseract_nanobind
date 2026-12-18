@@ -77,7 +77,7 @@ struct StateSpaceTypeError : std::invalid_argument {
 // override the C++ stateCost (Cost(1)) applies, so the integral is path length.
 class PyStateCostIntegralObjective : public ob::StateCostIntegralObjective {
 public:
-    NB_TRAMPOLINE(ob::StateCostIntegralObjective, 1);
+    NB_TRAMPOLINE(ob::StateCostIntegralObjective);
 
     PyStateCostIntegralObjective(const ob::SpaceInformationPtr& si, bool enable_motion_cost_interpolation)
         : ob::StateCostIntegralObjective(si, enable_motion_cost_interpolation) {
@@ -88,7 +88,7 @@ public:
     }
 
     ob::Cost stateCost(const ob::State* s) const override {
-        nb::detail::ticket t(nb_trampoline, "stateCost", false);
+        nb::detail::ticket t(nb_trampoline, "stateCost", nb::detail::str_hash("stateCost"), false);
         if (!t.key.is_valid())
             return ob::StateCostIntegralObjective::stateCost(s);
         const std::size_t dof = si_->getStateDimension();
@@ -118,10 +118,10 @@ struct IsSatisfiedReturnTypeError : std::invalid_argument {
 // from that call. Without an override OMPL's strict cost < threshold applies.
 class PyMultiOptimizationObjective : public ob::MultiOptimizationObjective {
 public:
-    NB_TRAMPOLINE(ob::MultiOptimizationObjective, 1);
+    NB_TRAMPOLINE(ob::MultiOptimizationObjective);
 
     bool isSatisfied(ob::Cost c) const override {
-        nb::detail::ticket t(nb_trampoline, "isSatisfied", false);
+        nb::detail::ticket t(nb_trampoline, "isSatisfied", nb::detail::str_hash("isSatisfied"), false);
         if (!t.key.is_valid())
             return ob::MultiOptimizationObjective::isSatisfied(c);
         nb::object result = nb_trampoline.base().attr(t.key)(c);
@@ -190,14 +190,14 @@ private:
 // catch it). Without an override the C++ default (path length) applies.
 class PyOMPLRealVectorMoveProfile : public tp::OMPLRealVectorMoveProfile {
 public:
-    NB_TRAMPOLINE(tp::OMPLRealVectorMoveProfile, 1);
+    NB_TRAMPOLINE(tp::OMPLRealVectorMoveProfile);
 
     std::unique_ptr<ob::OptimizationObjective>
     createOptimizationObjective(const ompl::geometric::SimpleSetup& simple_setup,
                                 const std::shared_ptr<const tesseract::environment::Environment>& env,
                                 const std::shared_ptr<const tesseract::kinematics::JointGroup>& manip,
                                 const tp::OMPLStateExtractor& state_extractor) const override {
-        nb::detail::ticket t(nb_trampoline, "createOptimizationObjective", false);
+        nb::detail::ticket t(nb_trampoline, "createOptimizationObjective", nb::detail::str_hash("createOptimizationObjective"), false);
         if (!t.key.is_valid())
             return tp::OMPLRealVectorMoveProfile::createOptimizationObjective(simple_setup, env, manip,
                                                                              state_extractor);

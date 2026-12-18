@@ -1,0 +1,66 @@
+# Keeping dependencies current
+
+Every pin of the repository is checked against its newest upstream release by one command, and
+moved by another:
+
+```bash
+pixi run deps-outdated            # one table; exit 1 if anything is behind
+pixi run deps-upgrade             # move every pin, rebuild, regenerate stubs, run the full suite
+pixi run deps-upgrade nanobind    # move only the pins named
+```
+
+`deps-upgrade` never commits: review `git status`, then commit. The weekly `deps` workflow
+(`.github/workflows/deps.yml`, Mondays and on demand) runs `deps-outdated` and fails while
+anything is behind, with the table as its job summary.
+
+## What is checked
+
+| Pins | Single source | Compared with |
+|---|---|---|
+| conda and PyPI dependencies of every pixi env | `[tool.pixi.*]` tables of `pyproject.toml`, `pixi.lock` | `pixi upgrade --dry-run --json`: the version an upgrade would lock |
+| build requirements (nanobind, scikit-build-core, setuptools-scm) | `[build-system].requires` | PyPI; a lower bound is behind only when it excludes the newest release |
+| the native stack's sources | `dependencies.rosinstall` | the newest release tag spelled like the pin; a commit pin must contain its upstream's newest release (GitHub compare), and the table shows how far it is behind the upstream default branch |
+| the vcpkg baseline | `scripts/native_stack.toml` `[vcpkg].revision` | the newest vcpkg release tag; taskflow, OMPL, FCL and Bullet are shown beside their own upstream releases (an overlay port replaces the baseline's version) |
+| GitHub Actions | `uses:` lines of `.github/` | the newest release; a major-only ref (`@v6`) is compared by major |
+
+Status `behind` fails the command; `pre` (only a newer pre-release exists) and `info` (a commit
+pin with no release tag upstream, a fork's packaging tag, a branch ref such as `release/v1`) do
+not. A query that fails is an error (exit 2), never a skipped row.
+
+## One source per pin
+
+The workflows install nanobind, ty and the build requirements with pip, outside pixi. They do not
+spell the versions: `scripts/pins.py` reads them from `pyproject.toml` with the standard library
+alone, so it runs on a runner's bare `python3`:
+
+```bash
+python scripts/pins.py build-system              # scikit-build-core>=0.11 nanobind==3.1.0 ...
+python scripts/pins.py pixi nanobind             # nanobind==3.1.0
+python scripts/pins.py pixi --feature typecheck ty
+```
+
+Consume the output as an unquoted shell variable (`$NB_BUILD_REQS`) or a command substitution.
+Never interpolate it with `${{ }}` into a `run:` script: there `>=` is a shell redirection, which
+is how the macOS and Windows wheel jobs installed scikit-build-core and setuptools-scm unpinned
+until the pins moved here. `tests/scripts/test_pins.py` fails on a literal version of these pins
+in any workflow.
+
+nanobind is pinned twice in `pyproject.toml`, in `[build-system]` and in the pixi env that
+generates the stubs. Both are exact, since the committed `.pyi` stubs are the stubgen output of
+one version (gh-159); `pins.py check` and the test above fail if they differ, and
+`deps-upgrade` moves them together (`pixi upgrade` alone would loosen the pixi one to a range).
+ty is pinned per feature on purpose (the type checker of record and the binding audit's).
+
+## Commit pins
+
+tesseract, tesseract_planning, trajopt, Coal and tesseract_collision_coal are pinned to commits
+of integration branches on the jf--- forks (`nanobind-pin/<sha8>`). `deps-upgrade` lists them and
+moves nothing: rebase the branch on upstream, then pin its new head (see
+[Building against upstream main](upstream-main.md)).
+
+## Why numpy is a conda dependency
+
+Conda packages in every dev env (matplotlib-base, trimesh) install conda's numpy. A PyPI pin of
+numpy beside them made `pixi upgrade` ask PyPI's newest numpy (2.5.5) while the conda solve had
+fixed conda-forge's (2.5.4): the upgrade was unsatisfiable in the py315 env, so neither command
+could run. numpy is declared where it comes from, in `[tool.pixi.dependencies]`.

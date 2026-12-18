@@ -204,7 +204,7 @@ class OMPLSolverConfig:
         """
 
     @cost_threshold.setter
-    def cost_threshold(self, arg: float | None) -> None: ...
+    def cost_threshold(self, arg: float | None, /) -> None: ...
 
     @property
     def cost_convergence(self) -> OMPLCostConvergence | None:
@@ -213,7 +213,7 @@ class OMPLSolverConfig:
         """
 
     @cost_convergence.setter
-    def cost_convergence(self, arg: OMPLCostConvergence | None) -> None: ...
+    def cost_convergence(self, arg: OMPLCostConvergence | None, /) -> None: ...
 
     def addPlanner(self, planner: OMPLPlannerConfigurator) -> None:
         """Add a planner configurator (each runs in parallel)"""

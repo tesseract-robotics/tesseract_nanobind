@@ -499,16 +499,17 @@ PyType_Slot trust_region_sqp_solver_slots[] = {
 // Trampoline for SQPCallback (allow Python subclasses)
 class PySQPCallback : public tsqp::SQPCallback {
 public:
-    NB_TRAMPOLINE(tsqp::SQPCallback, 1);
+    NB_TRAMPOLINE(tsqp::SQPCallback);
 
     bool execute(const tsqp::QPProblem& problem, const tsqp::SQPResults& sqp_results) override {
-        // Mirrors nanobind 2.12.0 trampoline.h NB_OVERRIDE_PURE_NAME, with explicit argument
+        // Mirrors nanobind 3.1.0 trampoline.h NB_OVERRIDE_PURE_NAME, with explicit argument
         // policies: its default for const& arguments is a copy, which aborts on a non-copyable
         // problem (TrajOptQPProblem) and deep-copied every other problem on every trial. A problem
         // with a Python object (one passed to solve() from Python) arrives as that object. One
         // without (built by a planner in C++) arrives as a QPProblemView that expires when the
         // call returns. The results stay a copy, a per-trial snapshot.
-        nanobind::detail::ticket nb_ticket(nb_trampoline, "execute", true);  // takes the GIL
+        constexpr uint64_t nb_hash = nanobind::detail::str_hash("execute");
+        nanobind::detail::ticket nb_ticket(nb_trampoline, "execute", nb_hash, true);  // takes the GIL
         nb::object results = nb::cast(sqp_results, nb::rv_policy::copy);
         nb::object existing = nb::find(problem);
         if (existing.is_valid())

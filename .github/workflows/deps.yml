@@ -1,0 +1,40 @@
+name: deps
+
+# Weekly: every pin of the repository against its newest upstream release (scripts/deps_outdated.py,
+# docs/developer/dependencies.md). The job fails while anything is behind, and the table is the
+# job summary; `pixi run deps-upgrade` applies the bumps locally.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"  # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  outdated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v6
+    - uses: prefix-dev/setup-pixi@v0.8.0
+      with:
+        environments: deps
+        cache: true
+    - name: deps-outdated
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}  # gh api: fork parents and commit comparisons
+      run: |
+        set -o pipefail
+        pixi run -e deps deps-outdated | tee deps-outdated.md
+    - name: summary
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        { echo "## deps-outdated"; echo; cat deps-outdated.md; } >> "$GITHUB_STEP_SUMMARY"
