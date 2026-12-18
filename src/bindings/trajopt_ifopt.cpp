@@ -260,10 +260,10 @@ NB_MODULE(_trajopt_ifopt, m) {
                  std::shared_ptr<ti::NodesVariables> set = std::make_shared<NodesVariablesBinding>(
                      std::move(variable_name), take_over_nodes(nodes));
                  const auto hold_set = [&set](nb::handle holder) {
-                     nb::detail::keep_alive(holder.ptr(), new std::shared_ptr<ti::NodesVariables>(set),
-                                            [](void* p) noexcept {
-                                                delete static_cast<std::shared_ptr<ti::NodesVariables>*>(p);
-                                            });
+                     nb::keep_alive_cb(holder, new std::shared_ptr<ti::NodesVariables>(set),
+                                       [](void* p) noexcept {
+                                           delete static_cast<std::shared_ptr<ti::NodesVariables>*>(p);
+                                       });
                  };
                  for (const nb::handle node : nodes)
                      hold_set(node);

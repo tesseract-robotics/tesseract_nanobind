@@ -150,7 +150,7 @@ struct PureVirtualCallError : std::logic_error {
 // as one. The ticket takes the GIL, which solve released.
 class PySimplePlannerMoveProfile : public tp::SimplePlannerMoveProfile {
 public:
-    NB_TRAMPOLINE(tp::SimplePlannerMoveProfile, 1);
+    NB_TRAMPOLINE(tp::SimplePlannerMoveProfile);
 
     std::vector<tcl::MoveInstructionPoly> generate(const tcl::MoveInstructionPoly& prev_instruction,
                                                    const tcl::MoveInstructionPoly& prev_seed,
@@ -165,7 +165,7 @@ public:
         const bool armed = pending_generate_error.armed;
         DisarmedSlot disarmed;
         try {
-            nb::detail::ticket t(nb_trampoline, "generate", false);
+            nb::detail::ticket t(nb_trampoline, "generate", nb::detail::str_hash("generate"), false);
             if (!t.key.is_valid())
                 throw PureVirtualCallError("SimplePlannerMoveProfile.generate is pure virtual: a Python subclass "
                                            "must override it");

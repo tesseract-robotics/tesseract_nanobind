@@ -325,11 +325,11 @@ class Joint:
         """Reset every field."""
 
     @overload
-    def clone(self) -> Joint:
-        """A copy, optionally under a new id."""
+    def clone(self) -> Joint: ...
 
     @overload
-    def clone(self, id: tesseract_robotics.common.JointId | str) -> Joint: ...
+    def clone(self, id: tesseract_robotics.common.JointId | str) -> Joint:
+        """A copy, optionally under a new id."""
 
     def __eq__(self, other: object, /) -> bool: ...
 
@@ -571,11 +571,11 @@ class Link:
         """Reset every field."""
 
     @overload
-    def clone(self) -> Link:
-        """A copy, optionally under a new id."""
+    def clone(self) -> Link: ...
 
     @overload
-    def clone(self, id: tesseract_robotics.common.LinkId | str) -> Link: ...
+    def clone(self, id: tesseract_robotics.common.LinkId | str) -> Link:
+        """A copy, optionally under a new id."""
 
     def __eq__(self, other: object, /) -> bool: ...
 
@@ -631,13 +631,13 @@ class SceneGraph:
         """The root link id."""
 
     @overload
-    def addLink(self, link: Link, replace_allowed: bool = False) -> bool:
+    def addLink(self, link: Link, replace_allowed: bool = False) -> bool: ...
+
+    @overload
+    def addLink(self, link: Link, joint: Joint) -> bool:
         """
         Add a link (with the joint attaching it); False if the name exists and replacement is not allowed.
         """
-
-    @overload
-    def addLink(self, link: Link, joint: Joint) -> bool: ...
 
     def getLink(self, name: tesseract_robotics.common.LinkId | str) -> Link:
         """The link `name` (shared), or None."""
@@ -712,21 +712,21 @@ class SceneGraph:
         """The limits of the joint `name` (shared), or None."""
 
     @overload
-    def addAllowedCollision(self, link_id1: tesseract_robotics.common.LinkId | str, link_id2: tesseract_robotics.common.LinkId | str, reason: str) -> None:
+    def addAllowedCollision(self, link_id1: tesseract_robotics.common.LinkId | str, link_id2: tesseract_robotics.common.LinkId | str, reason: str) -> None: ...
+
+    @overload
+    def addAllowedCollision(self, pair: tesseract_robotics.common.LinkIdPair | tuple[str, str], reason: str) -> None:
         """Allow the link pair to collide, with a reason."""
 
     @overload
-    def addAllowedCollision(self, pair: tesseract_robotics.common.LinkIdPair | tuple[str, str], reason: str) -> None: ...
-
-    @overload
-    def removeAllowedCollision(self, link_id1: tesseract_robotics.common.LinkId | str, link_id2: tesseract_robotics.common.LinkId | str) -> None:
-        """Stop allowing the link pair (or every pair of a link) to collide."""
+    def removeAllowedCollision(self, link_id1: tesseract_robotics.common.LinkId | str, link_id2: tesseract_robotics.common.LinkId | str) -> None: ...
 
     @overload
     def removeAllowedCollision(self, pair: tesseract_robotics.common.LinkIdPair | tuple[str, str]) -> None: ...
 
     @overload
-    def removeAllowedCollision(self, link_id: tesseract_robotics.common.LinkId | str) -> None: ...
+    def removeAllowedCollision(self, link_id: tesseract_robotics.common.LinkId | str) -> None:
+        """Stop allowing the link pair (or every pair of a link) to collide."""
 
     def clearAllowedCollisions(self) -> None:
         """Remove every allowed collision."""
@@ -773,11 +773,11 @@ class SceneGraph:
         """Every link below `id`."""
 
     @overload
-    def getJointChildrenIds(self, id: tesseract_robotics.common.JointId | str) -> list[tesseract_robotics.common.LinkId]:
-        """Every link below the given joint(s)."""
+    def getJointChildrenIds(self, id: tesseract_robotics.common.JointId | str) -> list[tesseract_robotics.common.LinkId]: ...
 
     @overload
-    def getJointChildrenIds(self, ids: Sequence[tesseract_robotics.common.JointId | str]) -> list[tesseract_robotics.common.LinkId]: ...
+    def getJointChildrenIds(self, ids: Sequence[tesseract_robotics.common.JointId | str]) -> list[tesseract_robotics.common.LinkId]:
+        """Every link below the given joint(s)."""
 
     def getShortestPath(self, root: tesseract_robotics.common.LinkId | str, tip: tesseract_robotics.common.LinkId | str) -> ShortestPath:
         """The links and joints from `root` to `tip`."""

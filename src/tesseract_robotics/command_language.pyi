@@ -1142,13 +1142,13 @@ class ProfileDictionary:
     def clear(self) -> None: ...
 
 @overload
-def toJointTrajectory(instruction: InstructionPoly) -> tesseract_robotics.common.JointTrajectory:
+def toJointTrajectory(instruction: InstructionPoly) -> tesseract_robotics.common.JointTrajectory: ...
+
+@overload
+def toJointTrajectory(composite_instructions: CompositeInstruction) -> tesseract_robotics.common.JointTrajectory:
     """
     The joint states of every move instruction, descending into child composites.
     """
-
-@overload
-def toJointTrajectory(composite_instructions: CompositeInstruction) -> tesseract_robotics.common.JointTrajectory: ...
 
 @overload
 def getJointPosition(waypoint: WaypointPoly) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:

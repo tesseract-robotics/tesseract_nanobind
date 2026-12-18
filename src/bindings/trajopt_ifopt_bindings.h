@@ -64,7 +64,7 @@ namespace tc = trajopt_common;
 // Pure virtuals from Differentiable: update(), getCoefficients(), getJacobian()
 class PyConstraintSet : public ti::ConstraintSet {
 public:
-    NB_TRAMPOLINE(ti::ConstraintSet, 5);
+    NB_TRAMPOLINE(ti::ConstraintSet);
 
     // getNonZeros() is a Jacobian reservation hint, and a Python set cannot set the protected
     // non_zeros_. trajopt leaves it at -1 (component.h:292) and asserts that a subclass set it
@@ -403,9 +403,9 @@ inline nb::object node_object(const ti::Node* node, nb::handle owner) {
 
 // NodesVariables takes its Nodes by unique_ptr. All are checked before any is taken over, so a
 // rejected call leaves every Node with its caller.
-// nb_type_relinquish_ownership / nb_type_restore_ownership are nanobind::detail API
-// (nanobind/nb_lib.h, nanobind 2.12.0 as pinned in pixi.lock), the calls nanobind's own unique_ptr
-// caster makes. tests/trajopt_ifopt/test_variable_set_lifetimes.py pins their behaviour
+// nb_type_relinquish_ownership / nb_type_restore_ownership are nanobind backend slots
+// (nanobind/nb_backend_slots.h, nanobind 3.1.0 as pinned in pixi.lock), the calls nanobind's own
+// unique_ptr caster makes. tests/trajopt_ifopt/test_variable_set_lifetimes.py pins their behaviour
 // (test_a_kept_node_is_unusable_after_handover, test_handing_the_same_node_over_twice_raises,
 // test_result_keeps_its_owner_alive[set_getters_while_caller_keeps_node]); rerun it on a bump.
 inline std::vector<std::unique_ptr<ti::Node>> take_over_nodes(const std::vector<nb::handle>& nodes) {
@@ -428,10 +428,10 @@ inline std::vector<std::unique_ptr<ti::Node>> take_over_nodes(const std::vector<
     std::vector<std::unique_ptr<ti::Node>> owned_nodes;
     owned_nodes.reserve(nodes.size());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        // nanobind::detail API (nanobind/nb_lib.h, nanobind 2.12.0 pinned here); recheck on a bump
-        if (!nb::detail::nb_type_relinquish_ownership(nodes[i].ptr(), true)) {
+        // nanobind backend slot (nanobind/nb_backend_slots.h, nanobind 3.1.0); recheck on a bump
+        if (!NB_CALL(nb_type_relinquish_ownership)(nodes[i].ptr(), true)) {
             for (std::size_t j = 0; j < i; ++j)
-                nb::detail::nb_type_restore_ownership(nodes[j].ptr(), true);
+                NB_CALL(nb_type_restore_ownership)(nodes[j].ptr(), true);
             for (auto& node : owned_nodes)
                 node.release();  // back with their Python objects
             throw NodeOwnershipError("NodesVariables: nodes[" + std::to_string(i) +

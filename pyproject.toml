@@ -1,7 +1,7 @@
 [build-system]
 requires = [
     "scikit-build-core >=0.11",  # PEP 639 License-Expression / License-File
-    "nanobind ==2.12.0",  # exact: committed .pyi stubs are stubgen output of this version (gh-159)
+    "nanobind ==3.1.0",  # exact: committed .pyi stubs are stubgen output of this version (gh-159)
     "setuptools-scm >=10.1.1",  # first to read [tool.setuptools_scm] tag.regex (vcs-versioning >=2)
 ]
 build-backend = "scikit_build_core.build"
@@ -211,6 +211,10 @@ platforms = ["osx-arm64", "linux-64", "win-64", "linux-aarch64"]
 
 [tool.pixi.dependencies]
 python = ">=3.12"
+# From conda, not PyPI: conda packages in every dev env (matplotlib-base, trimesh, ...) already
+# install conda's numpy, and a PyPI pin of it made `pixi upgrade` ask PyPI's newer release of a
+# package the conda solve had fixed (unsatisfiable in py315).
+numpy = ">=2.0"
 
 # Build tools (scripts/native_stack.py and the bindings build). The compiler is the system's:
 # Apple clang, gcc/g++ on Linux, MSVC on Windows.
@@ -227,7 +231,7 @@ setuptools = ">=68,<82"
 setuptools-scm = ">=10.1.1"  # first to read [tool.setuptools_scm] tag.regex
 wheel = "*"
 scikit-build-core = ">=0.11,<1"
-nanobind = "==2.12.0"  # exact: committed .pyi stubs are stubgen output of this version (gh-159)
+nanobind = "==3.1.0"  # exact: committed .pyi stubs are stubgen output of this version (gh-159)
 
 # Dev/test deps
 pytest = ">=7.0"
@@ -261,7 +265,6 @@ patchelf = "*"
 
 [tool.pixi.pypi-dependencies]
 # Note: tesseract-robotics-nanobind NOT here - use `pixi run install` (pip install -e .)
-numpy = ">=2.0"
 loguru = ">=0.7.0"
 scipy = ">=1.17.1"             # Required for nanobind Eigen sparse matrix conversion
 
@@ -456,6 +459,18 @@ audit-typecheck = { cmd = "ty check scripts/audit_*.py tests/audit", description
 audit-telemetry = { cmd = "python scripts/audit_telemetry_report.py", description = "Print each audit step's fact-cache hits and misses and its timed phases (CI, from BINDING_AUDIT_EVENTS logs)" }
 audit-cache-prune = { cmd = "python scripts/audit_cache_prune.py", description = "Drop the libclang fact-cache entries a run did not use (CI, before saving the cache)" }
 
+# Dependency upkeep (docs/developer/dependencies.md): every pin against its newest upstream
+# release, and the bump. Its own small env: the weekly deps workflow needs no C++ toolchain.
+# deps-upgrade calls `pixi run install` and the suite in the default env itself.
+[tool.pixi.feature.deps.dependencies]
+python = ">=3.12"
+packaging = "*"
+pyyaml = ">=6.0"
+
+[tool.pixi.feature.deps.tasks]
+deps-outdated = { cmd = "python scripts/deps_outdated.py", description = "Print every pin (pixi, [build-system], native sources, vcpkg, GitHub Actions) against its newest upstream release; exit 1 if any is behind" }
+deps-upgrade = { cmd = "python scripts/deps_upgrade.py", description = "Move pins to their newest release (all, or the names given), rebuild what moved, regenerate stubs if nanobind moved, run the full suite; never commits" }
+
 [tool.pixi.environments]
 default = { features = ["profile", "viewer", "native", "figures", "typecheck"], solve-group = "default" }
 py312 = { features = ["py312", "viewer", "native"], solve-group = "py312" }
@@ -469,3 +484,4 @@ wheel-openmp = { features = ["wheel-test", "wheel-py312", "wheel-openmp"], no-de
 audit = { features = ["audit"], solve-group = "audit" }
 docs = { features = ["docs"], no-default-feature = true, solve-group = "docs" }
 packaging-test = { features = ["packaging-test"], no-default-feature = true, solve-group = "default" }
+deps = { features = ["deps"], no-default-feature = true, solve-group = "deps" }

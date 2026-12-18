@@ -555,14 +555,14 @@ class PositionerSampleResolution:
         """Lower bound; None: the joint's lower limit"""
 
     @min.setter
-    def min(self, arg: float | None) -> None: ...
+    def min(self, arg: float | None, /) -> None: ...
 
     @property
     def max(self) -> float | None:
         """Upper bound; None: the joint's upper limit"""
 
     @max.setter
-    def max(self, arg: float | None) -> None: ...
+    def max(self, arg: float | None, /) -> None: ...
 
 def gatherJointLimits(scene_graph: tesseract_robotics.scene_graph.SceneGraph, joint_ids: Sequence[tesseract_robotics.common.JointId | str]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 2), order='F')]:
     """

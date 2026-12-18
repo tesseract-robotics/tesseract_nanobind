@@ -57,7 +57,7 @@
 //
 // nanobind's dense Eigen casters (eigen/dense.h) all import their argument through
 // type_caster<ndarray<Scalar, numpy, shape<...>, Order>>, and ndarray_import (nb_ndarray.cpp,
-// nanobind 2.12) takes only DLPack or buffer-protocol objects: a list or tuple was a TypeError
+// nanobind 3.1) takes only DLPack or buffer-protocol objects: a list or tuple was a TypeError
 // at every Vector3d / VectorXd / Matrix3d parameter. This specialization matches exactly the
 // argument order eigen/dense.h spells (array_for_eigen_t) and delegates to nanobind's own
 // caster; when that fails and implicit conversion is allowed it runs a sequence through
@@ -98,7 +98,7 @@ struct type_caster<ndarray<Scalar, numpy, shape<Is...>, Order>>
 
   NB_TYPE_CASTER(Array, IOName)
 
-  bool from_python(handle src, uint8_t flags, cleanup_list* cleanup) noexcept
+  bool from_python(handle src, uint32_t flags, cleanup_list* cleanup) noexcept
   {
     StockCaster stock;
     if (stock.from_python(src, flags, cleanup))
@@ -145,7 +145,7 @@ struct type_caster<ndarray<Scalar, numpy, shape<Is...>, Order>>
 NAMESPACE_END(detail)
 NAMESPACE_END(NB_NAMESPACE)
 
-// nanobind's std::unordered_map caster (stl/unordered_map.h, nanobind 2.12) names
+// nanobind's std::unordered_map caster (stl/unordered_map.h, nanobind 3.1) names
 // only four template parameters, so it matches default-allocator maps only.
 // Tesseract's Aligned* maps (e.g. tesseract::common::TransformMap) use
 // Eigen::aligned_allocator and would otherwise have no Python conversion.
@@ -341,7 +341,7 @@ struct type_caster<tesseract_nb::StrictPath>
 {
   NB_TYPE_CASTER(tesseract_nb::StrictPath, const_name("os.PathLike"))
 
-  bool from_python(handle src, uint8_t flags, cleanup_list* cleanup) noexcept
+  bool from_python(handle src, uint32_t flags, cleanup_list* cleanup) noexcept
   {
     if (PyUnicode_Check(src.ptr()) || PyBytes_Check(src.ptr()))
       return false;
@@ -391,7 +391,7 @@ struct type_caster<tesseract_nb::InPlace<Matrix>>
 
   RefCaster caster;
 
-  bool from_python(handle src, uint8_t flags, cleanup_list* cleanup) noexcept
+  bool from_python(handle src, uint32_t flags, cleanup_list* cleanup) noexcept
   {
     return caster.from_python(src, flags, cleanup);
   }

@@ -50,7 +50,10 @@ env:
   # guess the next dev version); other builds take the version setuptools-scm derives
   SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TESSERACT_ROBOTICS_NANOBIND: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
   SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TESSERACT_ROBOTICS_NANOBIND_SUPPORT: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-  NB_BUILD_REQS: scikit-build-core>=0.11 nanobind==2.12.0 setuptools-scm>=10.1.1 wheel
+  # NB_BUILD_REQS (the bindings' build requirements) is not written here: each build job's
+  # "build requirements" step reads [build-system].requires from pyproject.toml, their one source
+  # (scripts/pins.py). Use it as $NB_BUILD_REQS in a bash step: interpolated by ${{ }} into a
+  # run script, `>=` parses as a shell redirection.
 
 jobs:
   # packaging/tests: the scripts this workflow runs (wheel_cache, repair_macos_wheel,
@@ -99,6 +102,10 @@ jobs:
       with:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
+    - name: build requirements
+      # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
+      shell: bash
+      run: echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
     # The toolchain and the tools vcpkg ports need; all libraries come from vcpkg. No apt: the
     # Ubuntu mirrors stopped resolving on the runners for hours on 2026-11-11. The image already
     # carries everything except ccache and autoconf-archive, which come from pinned, checksummed
@@ -174,7 +181,9 @@ jobs:
         python3 -m venv check-venv
         source check-venv/bin/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl nanobind==2.12.0 ty==0.0.101
+        python -m pip install tesseract_nanobind/test-wheels/*.whl \
+          $(python tesseract_nanobind/scripts/pins.py pixi nanobind) \
+          $(python tesseract_nanobind/scripts/pins.py pixi --feature typecheck ty)
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: typecheck
@@ -243,9 +252,14 @@ jobs:
       with:
         python-version: '${{ matrix.config.python_version }}'
         architecture: ${{ matrix.config.arch }}
+    - name: build requirements
+      # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
+      shell: bash
+      run: echo "NB_BUILD_REQS=$(python tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
     - name: pip3
+      shell: bash
       run: |
-        python -m pip install colcon-common-extensions vcs2l delvewheel ${{ env.NB_BUILD_REQS }}
+        python -m pip install colcon-common-extensions vcs2l delvewheel $NB_BUILD_REQS
         python tesseract_nanobind/scripts/check_wheel_sources.py
     - name: choco
       run: |
@@ -409,7 +423,7 @@ jobs:
         python -m venv check-venv
         source check-venv/Scripts/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl nanobind==2.12.0
+        python -m pip install tesseract_nanobind/test-wheels/*.whl $(python tesseract_nanobind/scripts/pins.py pixi nanobind)
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: fetch the TWC workcell the rail tests load
@@ -492,9 +506,14 @@ jobs:
           test -f "$path" || { echo "::error::$path does not exist (libomp prefix)"; exit 1; }
         done
         echo "LIBOMP_PREFIX=$prefix" >> "$GITHUB_ENV"
+    - name: build requirements
+      # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
+      shell: bash
+      run: echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
     - name: pip3
+      shell: bash
       run: |
-        python3 -m pip install colcon-common-extensions vcs2l ${{ env.NB_BUILD_REQS }}
+        python3 -m pip install colcon-common-extensions vcs2l $NB_BUILD_REQS
         python3 tesseract_nanobind/scripts/check_wheel_sources.py
     - name: declare native stack
       shell: bash
@@ -676,7 +695,7 @@ jobs:
         ${{ steps.setup-python.outputs.python-path }} -m venv check-venv
         source check-venv/bin/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl nanobind==2.12.0
+        python -m pip install tesseract_nanobind/test-wheels/*.whl $(python tesseract_nanobind/scripts/pins.py pixi nanobind)
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: fetch the TWC workcell the rail tests load

@@ -135,7 +135,7 @@ constexpr const char* TO_ARRAYS_DOC =
 inline void bind(nb::module_& m) {
     // A property getter defaults to reference_internal, which an ndarray that already has an owner
     // (its capsule) refuses; `automatic` returns a numpy view of that owned buffer, no copy.
-    constexpr nb::rv_policy VIEW_POLICY = nb::rv_policy::automatic;
+    constexpr auto VIEW_POLICY = nb::rv_policy::automatic;
     nb::class_<ContactArrays>(
         m, "ContactArrays",
         "Every ContactResult of a ContactResultMap or ContactResultVector as arrays, from `to_arrays()`.\n\n"

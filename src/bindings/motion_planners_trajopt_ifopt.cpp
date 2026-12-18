@@ -113,13 +113,13 @@ struct PureVirtualCallError : std::logic_error {
 // A Python error propagates from solve: the planner does not catch it.
 class PyTrajOptIfoptMoveProfile : public tp::TrajOptIfoptMoveProfile {
 public:
-    NB_TRAMPOLINE(tp::TrajOptIfoptMoveProfile, 1);
+    NB_TRAMPOLINE(tp::TrajOptIfoptMoveProfile);
 
     tp::TrajOptIfoptWaypointInfo create(const tcl::MoveInstructionPoly& move_instruction,
                                         const tc::ManipulatorInfo& composite_manip_info,
                                         const std::shared_ptr<const te::Environment>& env,
                                         int index) const override {
-        nb::detail::ticket t(nb_trampoline, "create", false);
+        nb::detail::ticket t(nb_trampoline, "create", nb::detail::str_hash("create"), false);
         if (!t.key.is_valid())
             throw PureVirtualCallError("TrajOptIfoptMoveProfile.create is pure virtual: a Python subclass must override it");
         nb::object result = nb_trampoline.base().attr(t.key)(
@@ -146,7 +146,7 @@ public:
 
 class PyTrajOptIfoptCompositeProfile : public tp::TrajOptIfoptCompositeProfile {
 public:
-    NB_TRAMPOLINE(tp::TrajOptIfoptCompositeProfile, 1);
+    NB_TRAMPOLINE(tp::TrajOptIfoptCompositeProfile);
 
     tp::TrajOptIfoptTermInfos create(const tc::ManipulatorInfo& composite_manip_info,
                                      const std::shared_ptr<const te::Environment>& env,
@@ -157,7 +157,7 @@ public:
         before.reserve(nodes.size());
         for (const auto& node : nodes)
             before.push_back(node->getValues());
-        nb::detail::ticket t(nb_trampoline, "create", false);
+        nb::detail::ticket t(nb_trampoline, "create", nb::detail::str_hash("create"), false);
         if (!t.key.is_valid())
             throw PureVirtualCallError("TrajOptIfoptCompositeProfile.create is pure virtual: a Python subclass must override it");
         nb::object result = nb_trampoline.base().attr(t.key)(

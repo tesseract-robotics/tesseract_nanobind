@@ -265,7 +265,7 @@ CRM::FilterFn to_filter_fn(const std::optional<PyFilterFn>& maybe_fn) {
 // default for const& arguments), so a validator that keeps a reference cannot dangle.
 class PyContactResultValidator : public tc::ContactResultValidator {
 public:
-    NB_TRAMPOLINE(tc::ContactResultValidator, 1);
+    NB_TRAMPOLINE(tc::ContactResultValidator);
 
     bool operator()(const tc::ContactResult& result) const override {
         NB_OVERRIDE_PURE_NAME("__call__", operator(), result);
@@ -938,7 +938,7 @@ NB_MODULE(collision, m) {
               }
               return shape;
           },
-          "geometry"_a.none(false), "pose"_a,
+          "geometry"_a, "pose"_a,
           "World-coordinate implicit shape of a box, sphere, cylinder, cone, capsule or SDF geometry; "
           "an invalid shape (isValid() False) for other geometry. The shape's callables keep the geometry alive.");
 
