@@ -28,6 +28,10 @@ Modes:
 
 - `msweep`: speed-up against M (default 16, 64, 256, 4000 consecutive configurations of the
   trajectory) of `dynamic@t`, `each@1`, `each@t` and `handle@t` over `serial`.
+- `schedule`: a warm `handle@t` under each claim policy of `--schedules` (`cN`: N configurations
+  per claim; `gN`: guided, at least N), interleaved, against the handle's default, at each M of
+  `--ms`; per run the lanes' imbalance (latest lane finish over the mean finish), the tail
+  (latest finish minus the median, ms) and the numbering-and-copy time.
 - `paired`: baseline against candidate, e.g. `--baseline dynamic@8 --candidate each@8`. With
   `--baseline-python` / `--baseline-pythonpath` (or the candidate's), a side runs in its own
   Python process, that interpreter on that PYTHONPATH (one build against another), timed
@@ -113,6 +117,7 @@ from tesseract_robotics.geometry import Box, ConvexMesh, Cylinder, Geometry, Sph
 
 REPO = Path(__file__).resolve().parents[1]
 # The owner's rule for a timing claim under load: at least this many interleaved rounds.
+FIRST_CALLS = 5  # new handles timed per thread count in msweep's first-call record
 MIN_ROUNDS = 20
 MS_DEFAULT = (16, 64, 256, 4000)
 PROCS_DEFAULT = (1, 2, 4, 8, 12, 18)
@@ -359,10 +364,15 @@ class Runner:
 
 
 class InProcess(Runner):
-    """`serial`, `static@t`, `dynamic@t`, `each@t` or `handle@t` in this process."""
+    """`serial`, `static@t`, `dynamic@t`, `each@t` or `handle@t` in this process.
+
+    `handle@t/cN` claims N configurations at a time, `handle@t/gN` guided claims of at least N
+    (ContactTestEach._set_schedule); plain `handle@t` keeps the handle's default.
+    """
 
     def __init__(self, scene: Scene, spec: str, chunk: int) -> None:
-        impl, _, t = spec.partition("@")
+        impl, _, rest = spec.partition("@")
+        t, _, schedule = rest.partition("/")
         threads = int(t) if t else 1
         runs: dict[str, Callable[[np.ndarray], object]] = {
             "serial": self._serial,
@@ -381,6 +391,12 @@ class InProcess(Runner):
         self.clones = [scene.manager.clone() for _ in range(threads)] if threaded else []
         self.clone = scene.manager.clone() if impl == "serial" else None
         self.handle = ContactTestEach(scene.manager, threads=threads) if impl == "handle" else None
+        if schedule:
+            if self.handle is None or schedule[0] not in "cg" or not schedule[1:].isdigit():
+                raise BenchError(f"{spec}: a schedule is /cN or /gN, on handle@t only")
+            self.handle._set_schedule(guided=schedule[0] == "g", chunk=int(schedule[1:]))
+        self.last_stats: dict | None = None
+        self.first_stats: dict | None = None  # the handle's first run(): the one that clones
         self._run = runs[impl]
 
     def _serial(self, poses: np.ndarray) -> object:
@@ -412,7 +428,11 @@ class InProcess(Runner):
 
     def _handle(self, poses: np.ndarray) -> object:
         s = self.scene
-        return self.handle.run(s.links, poses, s.request)
+        out = self.handle.run(s.links, poses, s.request)
+        self.last_stats = self.handle._stats()
+        if self.first_stats is None:
+            self.first_stats = self.last_stats
+        return out
 
     def run(self, m: int) -> tuple[float, float]:
         poses = self.scene.poses[:m]
@@ -517,8 +537,14 @@ def interleave(runners: Sequence[Runner], m: int, rounds: int, warmup: int) -> l
         order = [(i + r) % n for i in range(n)]
         before = os.getloadavg()
         times = {runners[i].name: runners[i].run(m) for i in order}
+        lanes = {
+            runner.name: lane_record(runner.last_stats)
+            for runner in runners
+            if getattr(runner, "last_stats", None)
+        }
         records.append(
             {
+                "lanes": lanes,
                 "round": r,
                 "order": [runners[i].name for i in order],
                 "loadavg_before": list(before),
@@ -528,6 +554,20 @@ def interleave(runners: Sequence[Runner], m: int, rounds: int, warmup: int) -> l
             }
         )
     return records
+
+
+def lane_record(stats: dict) -> dict[str, float]:
+    """A handle run's load balance: its lanes' finish times (from the call's start) and the
+    imbalance max/mean of them (1.0: every lane ended at once), with the phase times."""
+    finish = np.asarray(stats["lane_finish_ns"], dtype=np.float64)
+    return {
+        "lanes": len(finish),
+        "imbalance": float(finish.max() / finish.mean()) if len(finish) else 1.0,
+        "tail_ms": float((finish.max() - np.median(finish)) / 1e6) if len(finish) else 0.0,
+        "clone_ms": stats["clone_ns"] / 1e6,
+        "tests_ms": stats["tests_ns"] / 1e6,
+        "collect_ms": stats["collect_ns"] / 1e6,
+    }
 
 
 def quartiles(values: Sequence[float]) -> dict[str, float]:
@@ -598,6 +638,70 @@ def mode_msweep(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
         out["by_m"][str(m)] = {"summary": summarise(records, "serial", m), "records": records}
     for r in runners:
         r.close()
+    out["first_call"] = first_calls(scene, threads, max(ms))
+    return out
+
+
+def first_calls(scene: Scene, threads: Sequence[int], m: int) -> dict[str, object]:
+    """A new handle's first run() at M = m, FIRST_CALLS times per thread count: it builds its
+    clones (clone_ms, on the calling thread before the lanes start) and starts its executor;
+    wall and CPU time of that run(), the load beside each."""
+    out: dict[str, object] = {"m": m}
+    poses = scene.poses[:m]
+    for t in threads:
+        samples = []
+        for _ in range(FIRST_CALLS):
+            handle = ContactTestEach(scene.manager, threads=t)
+            before = os.getloadavg()
+            wall0, cpu0 = time.perf_counter(), time.process_time()
+            handle.run(scene.links, poses, scene.request)
+            wall, cpu = time.perf_counter() - wall0, time.process_time() - cpu0
+            samples.append(
+                {
+                    "seconds": wall,
+                    "cpu_seconds": cpu,
+                    "loadavg_before": list(before),
+                    **lane_record(handle._stats()),
+                }
+            )
+            del handle
+        out[f"handle@{t}"] = {
+            "seconds": quartiles([x["seconds"] for x in samples]),
+            "clone_ms": quartiles([x["clone_ms"] for x in samples]),
+            "samples": samples,
+        }
+    return out
+
+
+def mode_schedule(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
+    """The handle under each claim policy, interleaved, against its default (`handle@t`)."""
+    threads = (
+        sorted({int(x) for x in args.threads.split(",")})
+        if args.threads
+        else sorted({8, usable_cpus()})
+    )
+    ms = [int(x) for x in args.ms.split(",")]
+    if max(ms) > len(scene.poses):
+        raise BenchError(f"--ms {ms}: the scene has {len(scene.poses)} configurations")
+    schedules = args.schedules.split(",")
+    out: dict[str, object] = {"threads": threads, "schedules": schedules, "by_m": {}}
+    for t in threads:
+        specs = [f"handle@{t}"] + [f"handle@{t}/{s}" for s in schedules]
+        runners = [InProcess(scene, s, args.chunk) for s in specs]
+        for m in ms:
+            records = interleave(runners, m, args.rounds, args.warmup)
+            summary = summarise(records, f"handle@{t}", m)
+            for spec in specs:
+                summary[spec]["imbalance"] = quartiles(
+                    [r["lanes"][spec]["imbalance"] for r in records]
+                )
+                summary[spec]["tail_ms"] = quartiles([r["lanes"][spec]["tail_ms"] for r in records])
+                summary[spec]["collect_ms"] = quartiles(
+                    [r["lanes"][spec]["collect_ms"] for r in records]
+                )
+            out["by_m"][f"{t}/{m}"] = {"summary": summary, "records": records}
+        for r in runners:
+            r.close()
     return out
 
 
@@ -866,8 +970,10 @@ def mode_smoke(args: argparse.Namespace, scene: Scene) -> dict[str, object]:
     small.baseline_python = small.candidate_python = None
     small.max_threads, small.procs, small.counts = 2, "1,2", "1,2"
     small.impl, small.seconds, small.attach_wait_s = "handle@2", 0.2, 0.0
+    small.schedules = "c1,g4"
     modes = {
         "msweep": mode_msweep,
+        "schedule": mode_schedule,
         "paired": mode_paired,
         "threads": mode_threads,
         "ceiling": mode_ceiling,
@@ -1034,6 +1140,7 @@ def parser() -> argparse.ArgumentParser:
     sub = top.add_subparsers(dest="mode", required=True)
     modes = {
         "msweep": "speed-up against M",
+        "schedule": "the handle's claim policies against its default",
         "paired": "baseline against candidate, interleaved",
         "threads": "thread sweep 1..--max-threads",
         "ceiling": "the process ceiling",
@@ -1061,6 +1168,10 @@ def parser() -> argparse.ArgumentParser:
     msweep.add_argument("--ms", default=",".join(map(str, MS_DEFAULT)))
     msweep.add_argument("--threads", default=None, help="comma list; default 8 and all usable")
     msweep.add_argument("--check", action="store_true", help="check rows against the loop")
+    schedule = sub.choices["schedule"]
+    schedule.add_argument("--ms", default="256,4000")
+    schedule.add_argument("--threads", default=None, help="comma list; default 8 and all usable")
+    schedule.add_argument("--schedules", default="c1,c4,c16,c32,g4,g8")
     paired = sub.choices["paired"]
     paired.add_argument("--baseline", default="dynamic@8")
     paired.add_argument("--candidate", default="each@8")
@@ -1085,6 +1196,7 @@ def main() -> None:
         return
     modes = {
         "msweep": mode_msweep,
+        "schedule": mode_schedule,
         "paired": mode_paired,
         "threads": mode_threads,
         "ceiling": mode_ceiling,
