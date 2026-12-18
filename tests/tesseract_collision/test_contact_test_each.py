@@ -428,9 +428,10 @@ FIRST_CALL_ROUNDS = 4  # fresh validators, so the first-call window opens this m
 def test_a_fresh_python_validator_first_called_from_many_workers(scene):
     """Many workers make a fresh validator's first call at once: no race on its method cache.
 
-    nanobind's trampoline caches the looked-up __call__ in the C++ object and reads that cache
-    before taking the GIL; the first call writes it with the GIL held. Under ThreadSanitizer this
-    test fails unless the validator takes the GIL before nanobind's lookup.
+    nanobind's trampoline caches the looked-up __call__ and reads that cache before taking the
+    GIL; the first call writes it with the GIL held. nanobind 2.12 read it with plain loads, and
+    under ThreadSanitizer this test reported the race; nanobind 3.1 reads an immutable table
+    through an acquire load, and the test runs clean with no GIL taken by the binding.
     """
 
     class AcceptAll(ContactResultValidator):

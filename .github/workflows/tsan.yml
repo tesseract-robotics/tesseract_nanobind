@@ -37,7 +37,6 @@ env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 1G
   CCACHE_BASEDIR: ${{ github.workspace }}
-  NB_BUILD_REQS: scikit-build-core>=0.11 nanobind==2.12.0 setuptools-scm>=10.1.1 wheel
 
 jobs:
   tsan:
@@ -52,12 +51,22 @@ jobs:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
 
+    - name: build and test requirements
+      # From pyproject.toml, the one source of these pins (scripts/pins.py); the test runner's are
+      # the default pixi env's
+      shell: bash
+      run: |
+        {
+          echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel"
+          echo "TEST_REQS=$(python3 tesseract_nanobind/scripts/pins.py pixi --feature default pytest pytest-timeout pytest-xdist pyyaml)"
+        } >> "$GITHUB_ENV"
+
     - name: native stack
       uses: ./tesseract_nanobind/.github/actions/native-linux
       with:
         arch: x64
         vcpkg-triplet: x64-linux-dynamic-release
-        pip-extra: ${{ env.NB_BUILD_REQS }} pytest pytest-timeout pytest-xdist>=3.0 pyyaml
+        pip-extra: ${{ env.NB_BUILD_REQS }} ${{ env.TEST_REQS }}
 
     # Ubuntu 24.04's kernel randomises 32 bits of mmap addresses; clang 18's TSAN runtime maps
     # its shadow assuming at most 28 and aborts with "unexpected memory mapping" otherwise.

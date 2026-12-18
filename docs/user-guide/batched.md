@@ -241,11 +241,13 @@ pair it judges, so the threads take turns again. Keep validators in C++ (the ACM
 threaded batch. (A contact-allowed validator cannot be written in Python:
 `ContactAllowedValidator` has no Python constructor.)
 
-A Python validator takes the GIL before nanobind looks up its `__call__`. nanobind's trampoline
-(2.12, `trampoline_enter`) reads its method cache without the GIL and fills it on the first call
-with the GIL held, so workers making a fresh validator's first calls at once raced on that cache
-(ThreadSanitizer, `test_a_fresh_python_validator_first_called_from_many_workers`). Two Python
-threads calling `contactTest` on two managers with one validator met the same race.
+Workers making a fresh validator's first calls at once look up its `__call__` concurrently.
+nanobind 3.1's trampoline (`src/trampoline.cpp`) probes a per-type table that is never modified
+once published: readers take it with an acquire load and no lock, and the first call publishes a
+replacement with a release store, holding the GIL. ThreadSanitizer finds no race there
+(`test_a_fresh_python_validator_first_called_from_many_workers` and `..._two_python_threads`).
+nanobind 2.12 read a per-instance cache with plain loads while the first call filled it, and the
+same tests reported that race.
 
 ### Keeping the workers: ContactTestEach
 
