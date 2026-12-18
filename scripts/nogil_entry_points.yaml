@@ -219,6 +219,10 @@ collision:
     run: >-
       See DiscreteContactManager.contactTest_each, on the handle's kept workers and clones; it
       also compares the manager with the clones' record, without the GIL.
+    _stats: >-
+      Waits for a run() under way on the handle (its mutex), whose Python validator may need the
+      GIL: holding the GIL while waiting would deadlock.
+    _set_schedule: See ContactTestEach._stats; it waits for the same mutex.
   ContinuousContactManager:
     contactTest: See DiscreteContactManager.contactTest; swept volumes are costlier still.
     setCollisionObjectsTransform: See DiscreteContactManager.setCollisionObjectsTransform.

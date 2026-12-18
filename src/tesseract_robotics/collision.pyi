@@ -883,21 +883,23 @@ class DiscreteContactManager:
         FIRST reports one pair in contact, which one depending on the order the broad phase meets
         them.
 
-        The batch runs on clones of this manager, one per worker thread, which is left unchanged.
-        Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
+        The batch runs on clones of this manager, one per thread, which is left unchanged. The
+        threads claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
         than ContactTestEach.inline_below configurations run on the calling thread alone. The
-        GIL is released from the first clone to the last row copied; a Python validator takes it
-        for each pair it judges. This call builds its workers and clones and drops them after; to
-        keep them between calls, use ContactTestEach(manager), which gives the same result.
+        threads are a process-wide pool, one per usable CPU, started by the first call that needs
+        it; `threads` bounds how many of them one call uses. The GIL is released from the first
+        clone to the last row copied; a Python validator takes it for each pair it judges. This
+        call clones the manager and drops the clones after; to keep them between calls, use
+        ContactTestEach(manager), which gives the same result.
 
         Args:
             ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
             transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
                 in configuration m.
             request: The ContactRequest of every query.
-            threads: Worker threads, 1 to 1024; more than M runs M. The default is 1: this call
-                starts its threads and drops them, so it parallelises only when asked; the handle,
-                which keeps its pool, defaults to every usable CPU.
+            threads: Threads, 1 to 1024; more than M runs M, more than the pool runs the pool's.
+                The default is 1: every call clones the manager once per thread, so it parallelises
+                only when asked; the handle, which keeps its clones, defaults to every usable CPU.
             full: Every field of a row. False (default): a lean row, without transform, cc_time,
                 cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids
                 and this manager's for the rest, and a discrete test has no cast.
@@ -943,7 +945,9 @@ class ContactTestEach:
     contactTest_each with its worker pool and manager clones kept between calls.
 
     Bound to one DiscreteContactManager, which it keeps alive. Owns a pool of `threads` worker
-    threads and, once a worker has run, that worker's clone of the manager and its buffers.
+    threads (started by the first run() that needs it), one clone of the manager per worker a
+    run() could give work to (built by the calling thread before the workers start), and each
+    worker's buffers.
     run() gives what manager.contactTest_each gives for the same arguments.
 
     Every run() first compares the manager with what the clones were built from. Objects added,

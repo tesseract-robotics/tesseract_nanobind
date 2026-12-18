@@ -116,9 +116,19 @@ struct ContactBuffers {
           cc_transform(new_buffer<double>(32 * full_rows)),
           link_index(new_buffer<std::int32_t>(2 * n)) {}
 
-    // Row r from `c`; the link ids go through `table`.
+    // Row r from `c`; the link ids go through `table`, slot 0 first.
     void copy_row(std::size_t r, const tc::ContactResult& c, LinkTable& table) {
+        const std::int32_t link0 = table.index(c.link_ids[0]);
+        const std::int32_t link1 = table.index(c.link_ids[1]);
+        copy_row(r, c, link0, link1);
+    }
+
+    // Row r from `c`, its two links already numbered (link_index[r] = {link0, link1}). Writes only
+    // row r of each buffer, so rows may be copied from several threads at once.
+    void copy_row(std::size_t r, const tc::ContactResult& c, std::int32_t link0, std::int32_t link1) {
         const bool full = full_rows == n;
+        link_index[2 * r] = link0;
+        link_index[2 * r + 1] = link1;
         distance[r] = c.distance;
         Eigen::Map<Eigen::Vector3d>(normal.get() + 3 * r) = c.normal;
         single_contact_point[r] = c.single_contact_point;
@@ -129,7 +139,6 @@ struct ContactBuffers {
             type_id[rk] = c.type_id[k];
             shape_id[rk] = c.shape_id[k];
             subshape_id[rk] = c.subshape_id[k];
-            link_index[rk] = table.index(c.link_ids[k]);
             if (full) {
                 Eigen::Map<RowMajor4d>(transform.get() + 16 * rk) = c.transform[k].matrix();
                 Eigen::Map<RowMajor4d>(cc_transform.get() + 16 * rk) = c.cc_transform[k].matrix();

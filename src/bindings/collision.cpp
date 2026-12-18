@@ -357,14 +357,16 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
              contact_arrays::own<contact_test_each::Offsets>(std::move(collected->offsets), { configurations + 1 }) };
 }
 
-// DiscreteContactManager.contactTest_each: an engine for this call alone, min(threads, M) workers.
+// DiscreteContactManager.contactTest_each: an engine for this call alone, min(threads, M) lanes on
+// the process-wide executor (no thread started per call; its clones are this call's).
 std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
     const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
     const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
     bool full) {
     const std::size_t workers = checked_threads(threads, "contactTest_each");
     check_batch(ids, transforms, "contactTest_each(ids, transforms)");
-    contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })));
+    contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })),
+                                     contact_test_each::RETAINED_ROWS_PER_WORKER, contact_test_each::Engine::Pool::SHARED);
     return run_batch(engine, ids, transforms, request, full);
 }
 
@@ -853,21 +855,44 @@ NB_MODULE(collision, m) {
              contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
         .def("_stats",
              [](const contact_test_each::Engine& self) {
-                 const contact_test_each::Stats stats = self.stats();
+                 // stats() waits for a running call, whose Python validator may need the GIL
+                 contact_test_each::Stats stats;
+                 bool pool_started = false;
+                 {
+                     nb::gil_scoped_release release;
+                     stats = self.stats();
+                     pool_started = self.pool_started();
+                 }
                  nb::dict out;
                  out["clones_built"] = stats.clones_built;
                  out["clones_live"] = stats.clones_live;
                  out["scratch_growths"] = stats.scratch_growths;
                  out["workers_used"] = stats.workers_used;
-                 out["pool_started"] = self.pool_started();
+                 out["pool_started"] = pool_started;
+                 out["clone_ns"] = stats.clone_ns;
                  out["tests_ns"] = stats.tests_ns;
                  out["collect_ns"] = stats.collect_ns;
+                 out["lane_finish_ns"] = stats.lane_finish_ns;
+                 out["lane_busy_ns"] = stats.lane_busy_ns;
                  return out;
              },
-             "Counters for the tests: clones built over the handle's life and live now; in the last\n"
-             "run(), the growths of per-worker buffers and the workers that ran a chunk; whether the\n"
-             "worker pool has started; the wall time of the last run()'s contact tests and of its row copy\n"
-             "(tests_ns, collect_ns).");
+             "Counters for the tests and the benchmark: clones built over the handle's life and live\n"
+             "now; in the last run(), the growths of per-lane buffers, the lanes that ran a\n"
+             "configuration, and per such lane the end of its last test and its time inside its chunks\n"
+             "(lane_finish_ns, lane_busy_ns, from the start of the call); whether the handle's pool has\n"
+             "started; the wall time of the last run()'s clones, built before its lanes start\n"
+             "(clone_ns, 0 when it built none), of its contact tests and of its numbering and row\n"
+             "copy (tests_ns, collect_ns).")
+        .def("_set_schedule",
+             [](contact_test_each::Engine& self, bool guided, std::size_t chunk) {
+                 nb::gil_scoped_release release;  // waits for a running call, as _stats
+                 self.set_schedule(guided ? contact_test_each::Schedule::GUIDED : contact_test_each::Schedule::DYNAMIC,
+                                   chunk);
+             },
+             "guided"_a, "chunk"_a,
+             "The claim policy of later run() calls, for the benchmark: `chunk` configurations per\n"
+             "claim (dynamic), or max(chunk, remaining / (2 * threads)) (guided). The result does\n"
+             "not depend on it.");
     contact_test_each_class.attr("chunk") = contact_test_each::CHUNK_CONFIGURATIONS;
     contact_test_each_class.attr("inline_below") = contact_test_each::INLINE_BELOW_CONFIGURATIONS;
 
