@@ -66,7 +66,12 @@ jobs:
 
     # descartes_light, trajopt_sco and piqp find_dependency(OpenMP); the image's clang ships
     # without an OpenMP runtime. Install libomp for the clang that builds the bindings, and
-    # record where libomp.so.5 lives for the loader paths.
+    # record where libomp.so.5 lives for the loader paths. libomp is also in the test process:
+    # the native libraries the bindings load (tesseract_urdf, trajopt, descartes, OMPL) link it,
+    # so it cannot be left out without another native stack. The tests run no OpenMP region,
+    # but libomp is not left uninstrumented: Archer (libarcher.so, LLVM's ThreadSanitizer
+    # support for libomp, in libomp-N-dev) is loaded as its OMPT tool, so any OpenMP
+    # synchronisation is reported to TSAN.
     - name: OpenMP runtime for clang
       shell: bash
       run: |
@@ -76,6 +81,9 @@ jobs:
         libomp=$(dpkg -L "libomp5-${v}" | grep -m1 '/libomp\.so\.5$')
         [ -n "$libomp" ] || { echo "::error::libomp5-${v} installed no libomp.so.5"; exit 1; }
         echo "LIBOMP_DIR=$(dirname "$libomp")" >> "$GITHUB_ENV"
+        archer=$(dpkg -L "libomp-${v}-dev" | grep -m1 '/libarcher\.so$')
+        [ -n "$archer" ] || { echo "::error::libomp-${v}-dev installed no libarcher.so"; exit 1; }
+        echo "ARCHER_LIB=$archer" >> "$GITHUB_ENV"
 
     # Its own compiler cache: the instrumented objects never match the wheel build's.
     - name: restore instrumented compiler cache
@@ -114,20 +122,51 @@ jobs:
         path: ${{ github.workspace }}/.ccache-tsan
         key: tsan-ccache-${{ github.run_id }}
 
-    # halt_on_error: the first report fails the test that triggered it. The runtime is found
-    # by name in clang's resource directory (its two layouts: per-arch file or per-target dir).
+    # halt_on_error: the first report fails the test that triggered it. The report goes to
+    # log_path (tsan.<pid>), not stderr: pytest's fd capture holds stderr, and the abort comes
+    # before pytest prints it. The runtime is found by name in clang's resource directory (its
+    # two layouts: per-arch file or per-target dir).
     - name: test_contact_test_each under TSAN
       shell: bash
       working-directory: tesseract_nanobind
       env:
-        TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1 history_size=4
+        TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1 history_size=4 log_path=${{ runner.temp }}/tsan
+        ARCHER_OPTIONS: verbose=1
       run: |
         source $GITHUB_WORKSPACE/venv/bin/activate
         export LD_LIBRARY_PATH=$GITHUB_WORKSPACE/ws/install/lib:$GITHUB_WORKSPACE/vcpkg/installed/x64-linux-dynamic-release/lib:$LIBOMP_DIR
         runtime=$(clang -print-file-name=libclang_rt.tsan-x86_64.so)
         [ -f "$runtime" ] || runtime=$(clang -print-file-name=libclang_rt.tsan.so)
         [ -f "$runtime" ] || { echo "::error::no TSAN runtime in clang's resource dir"; exit 1; }
-        # src layout: the tree does not shadow the installed, instrumented package
-        LD_PRELOAD="$runtime" python -m pytest -p no:cacheprovider \
-          tests/tesseract_collision/test_contact_test_each.py \
-          tests/tesseract_collision/test_contact_test_each_handle.py
+        # src layout: the tree does not shadow the installed, instrumented package. pytest runs
+        # in this interpreter, so the OpenMP runtimes mapped into the test process are listed
+        # after it (Archer among them).
+        LD_PRELOAD="$runtime" OMP_TOOL_LIBRARIES="$ARCHER_LIB" python - <<'EOF'
+        import sys
+        from pathlib import Path
+        import pytest
+        rc = pytest.main(["-p", "no:cacheprovider",
+                          "tests/tesseract_collision/test_contact_test_each.py",
+                          "tests/tesseract_collision/test_contact_test_each_handle.py"])
+        maps = {line.split()[-1] for line in Path("/proc/self/maps").read_text().splitlines() if "/" in line}
+        runtimes = sorted(m for m in maps if any(k in Path(m).name for k in ("libomp", "libgomp", "libiomp", "libarcher")))
+        print("OpenMP runtimes in the test process:", *runtimes, sep="\n  ")
+        sys.exit(int(rc))
+        EOF
+
+    - name: TSAN reports
+      if: always()
+      shell: bash
+      run: |
+        shopt -s nullglob
+        reports=("$RUNNER_TEMP"/tsan.*)
+        [ ${#reports[@]} -gt 0 ] || { echo "no TSAN report"; exit 0; }
+        for report in "${reports[@]}"; do echo "::group::$report"; cat "$report"; echo "::endgroup::"; done
+
+    - name: upload TSAN reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: tsan-reports
+        path: ${{ runner.temp }}/tsan.*
+        if-no-files-found: ignore
