@@ -1,7 +1,8 @@
 # Mobile manipulation
 
 A KUKA LBR iiwa 14 on a differential-drive base, planned by TrajOpt as one ten-joint robot,
-at a fixed time step, within the base's wheel speed and acceleration limits.
+seeded with an initial guess, then retimed by
+TOPP-RA to run 30% faster within the same limits.
 
 --8<-- "docs/demos/players/diff_drive_mobile_manipulator_example.html"
 
@@ -56,8 +57,8 @@ waypoints the plan is such an arc. The wheel speeds use its length,
 turning step short (by 4% at 1 rad per step).
 
 Because the time step is fixed, the plan comes out of the solver timed: waypoint `i` is at
-`i · dt`. No time parameterization runs after it. None could keep these limits anyway: they
-couple the base's joints, and time parameterization limits each joint on its own.
+`i · dt`. That `dt` is a guess, chosen from the seed's length at a cruising speed of 0.5 m/s,
+so the example [retimes the plan](#retiming-with-topp-ra) afterwards.
 
 ## Where the rules go in
 
@@ -94,12 +95,13 @@ already almost drives, so TrajOpt only has to bend it around the shelves.
 
 ## With and without the rules
 
-Measured on an Intel i7-10750H (`print_report`'s output, one run each):
+The plan as TrajOpt times it, before retiming. Measured on an Intel i7-10750H (`print_report`'s
+"planned" column, one run each):
 
 | | Solve | Sideways slip | Wheel speed | Acceleration | Yaw acceleration |
 |---|---|---|---|---|---|
-| default | 1.97 s | 4.8e-6 m/s | 0.71 m/s | 0.60 m/s² | 0.44 rad/s² |
-| `--holonomic` | 0.63 s | 0.13 m/s | 0.56 m/s | 1.70 m/s² | 0.84 rad/s² |
+| default | 2.62 s | 1.2e-7 m/s | 0.53 m/s | 0.60 m/s² | 1.50 rad/s² |
+| `--holonomic` | 0.66 s | 0.25 m/s | 0.44 m/s | 1.66 m/s² | 0.62 rad/s² |
 | limit | | 0 | 1.0 m/s | 0.6 m/s² | 1.5 rad/s² |
 
 Both reach the tool goal without contact. Without the rules TrajOpt treats the base as
@@ -109,6 +111,43 @@ lowers its smoothing cost.
 
 The accelerations that sit on their limit are the start and the stop: the plan speeds up and
 slows down as hard as it is allowed to.
+
+## Retiming with TOPP-RA
+
+TrajOpt's waypoints are a fixed `dt` apart, and that `dt` came from a guessed cruising speed.
+After the solve, `ToppraParameterization` keeps the waypoints and finds the fastest timing along
+them. The path does not change, so neither does anything that depends only on the path: the
+base still does not slip, the plan still clears the shelves, and the tool still reaches its
+goal.
+
+TOPP-RA limits each joint, and one frame's speed and acceleration. A wheel's speed is neither:
+it couples the base's forward speed `v` and yaw rate `ω`, `|v| + |ω| · track / 2 ≤ vmax` at the
+faster wheel. In the `(v, ω)` plane that is a diamond, and TOPP-RA can only take a rectangle
+inside it. `BASE_SPEED_SHARE` (0.8) places the corner: the speed of `base_footprint`, the point
+midway between the wheels, stays within 0.8 m/s, and its yaw rate within the rest of the budget,
+0.2 · vmax · 2 / track = 0.70 rad/s. The two add up to the wheel limit, so both wheels stay
+within it. Its acceleration, the centripetal part included, stays within the forward limit,
+and its yaw acceleration within the yaw limit. The arm keeps the TrajOpt profile's joint
+limits.
+
+```python title="diff_drive_mobile_manipulator_example.py (retime)"
+--8<-- "src/tesseract_robotics/examples/diff_drive_mobile_manipulator_example.py:retime"
+```
+
+| | Duration | Sideways slip | Wheel speed | Acceleration | Yaw acceleration |
+|---|---|---|---|---|---|
+| as planned, `dt` apart | 8.40 s | 1.2e-7 m/s | 0.53 m/s | 0.60 m/s² | 1.50 rad/s² |
+| retimed by TOPP-RA | 5.86 s | 2.0e-7 m/s | 0.90 m/s | 0.59 m/s² | 0.55 rad/s² |
+| limit | | 0 | 1.0 m/s | 0.6 m/s² | 1.5 rad/s² |
+
+The retimed plan is 30% shorter. The arm's elbow (`joint_a4`) is at its speed limit during the
+reach, and the base is at its speed limit along the arc. The base never reaches 1.0 m/s: on
+straight stretches the speed share keeps it to 0.8. A higher share is faster here, 5.65 s at 0.9.
+Slip grows with speed, since the same sideways step takes less time, but it stays far below the
+tolerance. The retiming takes about 0.4 s.
+
+With `--holonomic` the retimed plan keeps within the acceleration limit, but it still slides:
+retiming changes how fast the base moves along the path, not where the path goes.
 
 ## The robot
 
@@ -129,8 +168,11 @@ no inverse kinematics plugin, even for the Cartesian goal.
 
 - **It is local.** TrajOpt improves the seed it is given. A seed on the wrong side of an
   obstacle stays there.
-- **The duration is fixed.** The plan takes `(N − 1) · dt`, chosen from the seed's length at a
-  cruising speed. TrajOpt-Ifopt has no time variable to minimize.
+- **The retiming is fastest along this path only, and within stricter limits.** TrajOpt-Ifopt
+  has no time variable to minimize, so the path is chosen at a guessed `dt`. TOPP-RA then times
+  that path and cannot move it. The speed share and the centripetal acceleration make its limits
+  stricter than the wheels'. Putting the wheel limit itself into TOPP-RA would need a constraint
+  that the built-in `ToppraParameterization` cannot take.
 - **The rules hold between waypoints.** The viewer interpolates joint values linearly between
   waypoints: along a straight chord while the heading turns. Within a step that drifts the
   base sideways by under a millimetre in this plan.

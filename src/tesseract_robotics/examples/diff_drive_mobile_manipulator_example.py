@@ -25,9 +25,15 @@ trajectory rules from `tesseract_robotics.trajopt_ifopt.python_constraints` make
 - `DiffDriveAcceleration`: forward and yaw accelerations stay bounded, starting and ending at
   rest.
 
-With the waypoints a fixed `dt` apart the plan is a timed trajectory as it comes out of the
-solver: no time parameterization runs after it, and none could keep these limits, since they
-couple the base's joints.
+The rules are written at a fixed time step `dt`, chosen from the seed's length at a cruising
+speed: the plan's duration is a guess.
+
+**TOPP-RA retimes the plan**
+
+After the solve, TOPP-RA (`ToppraParameterization`) keeps the waypoints and finds the fastest
+timing along them. This is not quite optimal because a manually defined parameter,
+BASE_SPEED_SHARE, allocates the speed limit between translation and rotation in a way TOPP-RA
+understands.
 
 **Where the rules go in**
 
@@ -96,6 +102,11 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import Pose, Robot, box, create_obstacle
+from tesseract_robotics.time_parameterization import (
+    ToppraCompositeProfile,
+    ToppraParameterization,
+    ToppraParameterizationReport,
+)
 from tesseract_robotics.trajopt_ifopt.python_constraints import (
     DiffDriveAcceleration,
     DiffDriveNoSlip,
@@ -112,6 +123,7 @@ GROUP = "mobile_manipulator"
 TCP = "tool0"
 BASE_LINK = "base_footprint"
 TRAJOPT_IFOPT_NAMESPACE = "TrajOptIfoptMotionPlannerTask"
+TOPPRA_NAMESPACE = "TOPPRA"
 
 # Base geometry [m]: chassis length, width, height and ground clearance; drive-wheel radius,
 # width and track (distance between the wheels); caster radius; arm mount ahead of the axle.
@@ -133,6 +145,9 @@ CRUISE_SPEED = 0.5
 # Arm limits: fraction of each joint's URDF velocity limit, and one acceleration [rad/s^2].
 ARM_SPEED_FRACTION = 0.5
 ARM_ACCEL = 2.0
+# Retiming: the share of the wheel speed limit given to the base's speed; the rest is for
+# turning. This path is mostly a wide arc, where the speed binds and the yaw rate stays low.
+BASE_SPEED_SHARE = 0.8
 
 # Waypoints, start included.
 N_WAYPOINTS = 40
@@ -458,8 +473,9 @@ class DriveMetrics:
     yaw_accel: float
 
     @classmethod
-    def measure(cls, positions: np.ndarray, dt: float) -> DriveMetrics:
-        """Measure the base columns (x, y, yaw first) of `positions`, waypoints `dt` apart."""
+    def measure(cls, positions: np.ndarray, times: np.ndarray) -> DriveMetrics:
+        """Measure the base columns (x, y, yaw first) of `positions`, reached at `times` [s]."""
+        durations = np.diff(times)
         dx, dy, turn = (np.diff(positions[:, i]) for i in range(3))
         mid = 0.5 * (positions[:-1, 2] + positions[1:, 2])
         forward = dx * np.cos(mid) + dy * np.sin(mid)
@@ -467,15 +483,18 @@ class DriveMetrics:
         # the step's arc is the chord over sinc(turn / 2); np.sinc(x) is sin(pi x) / (pi x)
         arc = forward / np.sinc(turn / (2 * np.pi))
         wheels = np.abs(arc) + np.abs(turn) * TRACK / 2
+        padded = np.concatenate([durations[:1], durations, durations[-1:]])
+        between_midpoints = 0.5 * (padded[:-1] + padded[1:])
 
-        def peak_change(per_step: np.ndarray) -> float:
-            return float(np.abs(np.diff(np.concatenate([[0.0], per_step, [0.0]]))).max())
+        def peak_accel(per_step: np.ndarray) -> float:
+            speeds = np.concatenate([[0.0], per_step / durations, [0.0]])
+            return float(np.abs(np.diff(speeds) / between_midpoints).max())
 
         return cls(
-            slip_speed=float(np.abs(slip).max() / dt),
-            wheel_speed=float(wheels.max() / dt),
-            accel=peak_change(forward) / dt**2,
-            yaw_accel=peak_change(turn) / dt**2,
+            slip_speed=float(np.abs(slip / durations).max()),
+            wheel_speed=float((wheels / durations).max()),
+            accel=peak_accel(forward),
+            yaw_accel=peak_accel(turn),
         )
 
     def within_limits(self) -> bool:
@@ -496,6 +515,68 @@ def planned_positions(program: CompositeInstruction) -> np.ndarray:
         waypoint = instruction.asMoveInstruction().getWaypoint()
         rows.append(np.asarray(waypoint.asStateWaypoint().getPosition()))
     return np.array(rows)
+
+
+def planned_times(program: CompositeInstruction) -> np.ndarray:
+    """Time of every planned waypoint [s]."""
+    return np.array(
+        [
+            instruction.asMoveInstruction().getWaypoint().asStateWaypoint().getTime()
+            for instruction in program
+        ]
+    )
+
+
+# --8<-- [start:retime]
+def retime(
+    program: CompositeInstruction, robot: Robot, arm_speed: np.ndarray
+) -> ToppraParameterizationReport:
+    """Time the planned waypoints as fast as the limits allow, with TOPP-RA.
+
+    TOPP-RA keeps the waypoints and writes each one's time, velocity and acceleration. Its frame
+    limits act on the program's TCP, so the program's manipulator info is pointed at the base's
+    `base_footprint`: its speed and yaw rate share the wheel limit, its acceleration and yaw
+    acceleration take the drive's limits. The arm keeps the TrajOpt profile's joint limits.
+
+    Args:
+        program: the planned waypoints; their times are written in place
+        robot: the mobile manipulator
+        arm_speed: per arm joint, the highest speed [rad/s]
+
+    Raises:
+        PlanningFailedError: TOPP-RA found no timing within the limits.
+    """
+    program.setManipulatorInfo(ManipulatorInfo(GROUP, "world", BASE_LINK))
+    max_yaw_rate = (1.0 - BASE_SPEED_SHARE) * MAX_WHEEL_SPEED * 2.0 / TRACK
+    profile = ToppraCompositeProfile()
+    profile.max_translational_velocity = BASE_SPEED_SHARE * MAX_WHEEL_SPEED
+    profile.max_rotational_velocity = max_yaw_rate
+    profile.max_translational_acceleration = MAX_ACCEL
+    profile.max_rotational_acceleration = MAX_YAW_ACCEL
+    # The joint limits: the base's rows repeat what the frame limits imply, the arm's are the
+    # TrajOpt profile's.
+    speed = np.concatenate([[MAX_WHEEL_SPEED, MAX_WHEEL_SPEED, max_yaw_rate], arm_speed])
+    accel = np.concatenate(
+        [[MAX_ACCEL, MAX_ACCEL, MAX_YAW_ACCEL], np.full(len(arm_speed), ARM_ACCEL)]
+    )
+    profile.override_limits = True
+    profile.velocity_limits = np.column_stack([-speed, speed])
+    profile.acceleration_limits = np.column_stack([-accel, accel])
+
+    profiles = ProfileDictionary()
+    profiles.addProfile(TOPPRA_NAMESPACE, "DEFAULT", profile)
+    report = ToppraParameterization(TOPPRA_NAMESPACE).computeWithReport(
+        program, robot.env, profiles
+    )
+    if not report.success:
+        raise PlanningFailedError(
+            f"TOPP-RA could not time the plan: the {report.worst_limit} is used "
+            f"{report.worst_limit_ratio:.3f} times over"
+        )
+    return report
+
+
+# --8<-- [end:retime]
 
 
 def count_contacts(robot: Robot, positions: np.ndarray) -> int:
@@ -524,17 +605,23 @@ def run(*, holonomic: bool = False) -> dict:
             - joint_names: base x, y, yaw, then the arm's seven
             - seed: the seed waypoints, one row each
             - positions: the planned waypoints, one row each
-            - times_s: each waypoint's time [s]
-            - dt: time between waypoints [s]
-            - metrics: `DriveMetrics` of the plan
+            - times_s: each waypoint's time as TOPP-RA retimed it [s]
+            - duration_s: the retimed plan's duration [s]
+            - metrics: `DriveMetrics` of the retimed plan
+            - retime_report: TOPP-RA's `ToppraParameterizationReport`
+            - dt: time between waypoints as TrajOpt planned them [s]
+            - fixed_times_s: each waypoint's time as TrajOpt planned it, `dt` apart [s]
+            - fixed_duration_s: the planned duration before retiming [s]
+            - fixed_metrics: `DriveMetrics` of the plan before retiming
             - tool_error_m: distance of the tool from its goal [m]
             - contacts: contacts along the plan (0 for a collision-free plan)
             - solve_s: wall time of the TrajOpt solve [s]
+            - retime_s: wall time of the TOPP-RA retiming [s]
             - success: the plan reaches the goal without contact and, unless `holonomic`,
-              drives within the limits
+              drives within the limits, both as planned and as retimed
 
     Raises:
-        PlanningFailedError: TrajOpt found no solution.
+        PlanningFailedError: TrajOpt found no solution, or TOPP-RA no timing.
     """
     locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
     robot = build_robot(locator)
@@ -573,38 +660,75 @@ def run(*, holonomic: bool = False) -> dict:
     require_success(response, "diff-drive")
 
     positions = planned_positions(response.results)
-    metrics = DriveMetrics.measure(positions, dt)
+    fixed_times_s = dt * np.arange(len(positions))
+    fixed_metrics = DriveMetrics.measure(positions, fixed_times_s)
+
+    start = time.perf_counter()
+    retime_report = retime(response.results, robot, arm_speed)
+    retime_s = time.perf_counter() - start
+    times_s = planned_times(response.results)
+    metrics = DriveMetrics.measure(positions, times_s)
+
+    # The waypoints are TrajOpt's, unchanged by the retiming: so are the tool and the contacts.
     tool = group.calcFwdKin(positions[-1])[TCP].translation
     tool_error_m = float(np.linalg.norm(tool - target.translation))
     contacts = count_contacts(robot, positions)
     success = (
         tool_error_m <= TOOL_POSITION_TOL
         and contacts == 0
-        and (holonomic or metrics.within_limits())
+        and (holonomic or (fixed_metrics.within_limits() and metrics.within_limits()))
     )
     return {
         "robot": robot,
         "joint_names": joint_names,
         "seed": seed_rows,
         "positions": positions,
-        "times_s": dt * np.arange(len(positions)),
-        "dt": dt,
+        "times_s": times_s,
+        "duration_s": float(times_s[-1]),
         "metrics": metrics,
+        "retime_report": retime_report,
+        "dt": dt,
+        "fixed_times_s": fixed_times_s,
+        "fixed_duration_s": float(fixed_times_s[-1]),
+        "fixed_metrics": fixed_metrics,
         "tool_error_m": tool_error_m,
         "contacts": contacts,
         "solve_s": solve_s,
+        "retime_s": retime_s,
         "success": success,
     }
 
 
 def print_report(results: dict) -> None:
-    """The plan's drive metrics against the limits."""
+    """The plan's duration before and after retiming, and its drive metrics against the limits."""
+    fixed: DriveMetrics = results["fixed_metrics"]
     m: DriveMetrics = results["metrics"]
-    print(f"Solved in {results['solve_s']:.2f} s; {results['times_s'][-1]:.1f} s of motion")
-    print(f"  sideways slip     {m.slip_speed:8.1e} m/s      (wheels cannot: 0)")
-    print(f"  wheel speed       {m.wheel_speed:8.3f} m/s      (limit {MAX_WHEEL_SPEED})")
-    print(f"  acceleration      {m.accel:8.3f} m/s^2    (limit {MAX_ACCEL})")
-    print(f"  yaw acceleration  {m.yaw_accel:8.3f} rad/s^2  (limit {MAX_YAW_ACCEL})")
+    report: ToppraParameterizationReport = results["retime_report"]
+    fixed_s, retimed_s = results["fixed_duration_s"], results["duration_s"]
+    print(f"Solved in {results['solve_s']:.2f} s; retimed in {results['retime_s']:.2f} s")
+    print(
+        f"  duration          {fixed_s:8.2f} s as planned, {retimed_s:.2f} s retimed"
+        f" ({1.0 - retimed_s / fixed_s:.0%} shorter)"
+    )
+    print(f"  TOPP-RA's binding limit: {report.worst_limit} ({report.worst_limit_ratio:.3f})")
+
+    def row(name: str, fmt: str, planned: float, retimed: float, unit: str, note: str) -> None:
+        print(f"  {name:<17} {planned:{fmt}}  {retimed:{fmt}} {unit:<8} {note}")
+
+    print(f"{'':20}{'planned':>8}  {'retimed':>8}")
+    row("sideways slip", "8.1e", fixed.slip_speed, m.slip_speed, "m/s", "(wheels cannot: 0)")
+    row(
+        "wheel speed", "8.3f", fixed.wheel_speed, m.wheel_speed, "m/s", f"(limit {MAX_WHEEL_SPEED})"
+    )
+    row("acceleration", "8.3f", fixed.accel, m.accel, "m/s^2", f"(limit {MAX_ACCEL})")
+    row(
+        "yaw acceleration",
+        "8.3f",
+        fixed.yaw_accel,
+        m.yaw_accel,
+        "rad/s^2",
+        f"(limit {MAX_YAW_ACCEL})",
+    )
     print(f"  tool error        {results['tool_error_m'] * 1e3:8.3f} mm")
     print(f"  contacts          {results['contacts']:8d}")
 
