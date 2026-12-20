@@ -8,8 +8,7 @@ waypoint, at a fixed time step.
 Run it:
 
 ```bash
-tesseract_diff_drive_mobile_manipulator_example               # the base drives like a car
-tesseract_diff_drive_mobile_manipulator_example --holonomic   # TrajOpt's default: it slides
+tesseract_diff_drive_mobile_manipulator_example
 ```
 
 **The base is a unicycle, planned as three joints**
@@ -48,11 +47,6 @@ A unicycle is differentially flat: its position `(x, y)` alone fixes the rest, h
 `th = atan2(dy/dt, dx/dt)`. The default seed is a cubic Hermite curve in `(x, y)` from the start
 to an approach pose, tangent to both headings, with the heading read off its derivative; it is
 already nearly drivable, so TrajOpt only has to bend it around the shelves.
-
-**What `--holonomic` shows**
-
-The same problem without the three base rules: TrajOpt treats the base as three independent
-joints, and the base slips sideways and accelerates beyond the limits wherever that is cheaper.
 """
 
 from __future__ import annotations
@@ -405,12 +399,11 @@ class DiffDriveCompositeProfile(TrajOptIfoptCompositeProfile):
     Args:
         dt: time between waypoints [s]
         arm_speed: per arm joint, the highest speed [rad/s]
-        diff_drive: add the base rules; False leaves the base three independent joints
     """
 
-    def __init__(self, dt: float, arm_speed: np.ndarray, diff_drive: bool = True) -> None:
+    def __init__(self, dt: float, arm_speed: np.ndarray) -> None:
         super().__init__()
-        self.dt, self.arm_speed, self.diff_drive = dt, np.asarray(arm_speed), diff_drive
+        self.dt, self.arm_speed = dt, np.asarray(arm_speed)
         n_joints = 3 + len(self.arm_speed)
         self.default = TrajOptIfoptDefaultCompositeProfile()
         self.default.collision_cost_config.enabled = False
@@ -442,13 +435,10 @@ class DiffDriveCompositeProfile(TrajOptIfoptCompositeProfile):
             ti.JointAccelConstraint(
                 [ti.Bounds(-b, b) for b in change], waypoints, [], "JointAccel"
             ),
+            DiffDriveNoSlip(waypoints, coeff=NO_SLIP_COEFF),
+            DiffDriveWheelSpeed(waypoints, TRACK, MAX_WHEEL_SPEED, self.dt),
+            DiffDriveAcceleration(waypoints, MAX_ACCEL, MAX_YAW_ACCEL, self.dt),
         ]
-        if self.diff_drive:
-            rules += [
-                DiffDriveNoSlip(waypoints, coeff=NO_SLIP_COEFF),
-                DiffDriveWheelSpeed(waypoints, TRACK, MAX_WHEEL_SPEED, self.dt),
-                DiffDriveAcceleration(waypoints, MAX_ACCEL, MAX_YAW_ACCEL, self.dt),
-            ]
         terms.constraints = [*terms.constraints, *rules]
         return terms
 
@@ -593,11 +583,8 @@ def count_contacts(robot: Robot, positions: np.ndarray) -> int:
     return summary.numContacts()
 
 
-def run(*, holonomic: bool = False) -> dict:
+def run() -> dict:
     """Plan the drive to the table and the reach over it.
-
-    Args:
-        holonomic: leave out the differential-drive rules, as TrajOpt plans a base by default
 
     Returns:
         dict with keys:
@@ -617,8 +604,8 @@ def run(*, holonomic: bool = False) -> dict:
             - contacts: contacts along the plan (0 for a collision-free plan)
             - solve_s: wall time of the TrajOpt solve [s]
             - retime_s: wall time of the TOPP-RA retiming [s]
-            - success: the plan reaches the goal without contact and, unless `holonomic`,
-              drives within the limits, both as planned and as retimed
+            - success: the plan reaches the goal without contact and drives within the
+              limits, both as planned and as retimed
 
     Raises:
         PlanningFailedError: TrajOpt found no solution, or TOPP-RA no timing.
@@ -639,7 +626,7 @@ def run(*, holonomic: bool = False) -> dict:
     profiles.addProfile(
         TRAJOPT_IFOPT_NAMESPACE,
         "DEFAULT",
-        DiffDriveCompositeProfile(dt, arm_speed, diff_drive=not holonomic),
+        DiffDriveCompositeProfile(dt, arm_speed),
     )
     solver = TrajOptIfoptPIQPSolverProfile()
     solver.opt_params.max_iter = SQP_MAX_ITER
@@ -650,10 +637,7 @@ def run(*, holonomic: bool = False) -> dict:
     request.env = robot.env
     request.profiles = profiles
 
-    print(
-        f"Planning {len(seed_rows)} waypoints {dt:.3f} s apart"
-        f"{' (holonomic)' if holonomic else ''}..."
-    )
+    print(f"Planning {len(seed_rows)} waypoints {dt:.3f} s apart...")
     start = time.perf_counter()
     response = TrajOptIfoptMotionPlanner(TRAJOPT_IFOPT_NAMESPACE).solve(request)
     solve_s = time.perf_counter() - start
@@ -676,7 +660,8 @@ def run(*, holonomic: bool = False) -> dict:
     success = (
         tool_error_m <= TOOL_POSITION_TOL
         and contacts == 0
-        and (holonomic or (fixed_metrics.within_limits() and metrics.within_limits()))
+        and fixed_metrics.within_limits()
+        and metrics.within_limits()
     )
     return {
         "robot": robot,
@@ -743,8 +728,8 @@ def planned_trajectory(results: dict) -> Trajectory:
 def draw_paths(viewer: TesseractViewer, trajectory: Trajectory) -> None:
     """The base's path with its heading at each waypoint, and the tool's path.
 
-    When the base drives, each heading triad's x axis is tangent to the base's path; when it
-    slides, the triads turn away from it.
+    Each heading triad's x axis is tangent to the base's path: the base moves where its wheels
+    point.
     """
     viewer.plot_trajectory(trajectory, ManipulatorInfo(GROUP, "world", BASE_LINK))
     viewer.plot_trajectory(trajectory, ManipulatorInfo(GROUP, "world", TCP))
@@ -752,15 +737,10 @@ def draw_paths(viewer: TesseractViewer, trajectory: Trajectory) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument(
-        "--holonomic",
-        action="store_true",
-        help="plan without the differential-drive rules: the base slides",
-    )
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
 
     try:
-        results = run(holonomic=args.holonomic)
+        results = run()
     except PlanningFailedError as error:
         print(error)
         return 1
