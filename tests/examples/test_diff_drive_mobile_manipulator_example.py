@@ -1,4 +1,4 @@
-"""diff_drive_mobile_manipulator_example: the base drives within its limits; without the rules it slides."""
+"""diff_drive_mobile_manipulator_example: the base drives within its limits, also retimed; without the rules it slides."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ def _within_limits(metrics):
 
 def test_the_plan_drives_like_a_differential_drive(driven):
     assert driven["success"]
+    _within_limits(driven["fixed_metrics"])
     _within_limits(driven["metrics"])
 
 
@@ -56,10 +57,35 @@ def test_the_plan_starts_where_the_seed_does_at_rest(driven):
     assert first_step <= example.MAX_ACCEL * driven["dt"] ** 2 * (1.0 + example.LIMIT_TOL)
 
 
-def test_the_waypoints_are_one_time_step_apart(driven):
-    times = driven["times_s"]
+def test_trajopt_plans_the_waypoints_one_time_step_apart(driven):
+    times = driven["fixed_times_s"]
     assert len(times) == example.N_WAYPOINTS
     np.testing.assert_allclose(np.diff(times), driven["dt"])
+
+
+def test_toppra_retimes_every_waypoint_in_order(driven):
+    times = driven["times_s"]
+    assert len(times) == example.N_WAYPOINTS
+    assert times[0] == 0.0
+    assert np.all(np.diff(times) > 0.0)
+    assert driven["duration_s"] == times[-1]
+
+
+def test_toppra_shortens_the_plan_within_its_limits(driven):
+    report = driven["retime_report"]
+    assert report.success
+    assert report.worst_limit_ratio <= 1.0 + example.LIMIT_TOL
+    assert driven["duration_s"] < driven["fixed_duration_s"]
+
+
+def test_measure_with_uniform_times_matches_one_time_step(driven):
+    # Per-step durations generalize the fixed step: one dt everywhere gives the rules' values.
+    positions, dt = driven["positions"], driven["dt"]
+    dx, dy = np.diff(positions[:, 0]), np.diff(positions[:, 1])
+    mid = 0.5 * (positions[:-1, 2] + positions[1:, 2])
+    forward = np.concatenate([[0.0], dx * np.cos(mid) + dy * np.sin(mid), [0.0]])
+    metrics = example.DriveMetrics.measure(positions, dt * np.arange(len(positions)))
+    assert metrics.accel == pytest.approx(np.abs(np.diff(forward)).max() / dt**2)
 
 
 def test_the_base_ends_facing_the_table(driven):
@@ -71,9 +97,10 @@ def test_the_base_ends_facing_the_table(driven):
 def test_the_flat_seed_barely_slips(driven):
     # The seed's heading is the flat curve's tangent: between waypoints it slips only by the
     # chord's departure from the curve, far less than a straight line in joint space.
-    flat = example.DriveMetrics.measure(driven["seed"], driven["dt"])
+    times = driven["fixed_times_s"]
+    flat = example.DriveMetrics.measure(driven["seed"], times)
     line = np.linspace(driven["seed"][0], driven["seed"][-1], len(driven["seed"]))
-    straight = example.DriveMetrics.measure(line, driven["dt"])
+    straight = example.DriveMetrics.measure(line, times)
     assert flat.slip_speed < 0.1 * straight.slip_speed
 
 
