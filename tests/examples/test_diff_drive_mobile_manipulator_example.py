@@ -1,4 +1,4 @@
-"""diff_drive_mobile_manipulator_example: the base drives within its limits, also retimed; without the rules it slides."""
+"""diff_drive_mobile_manipulator_example: the base drives within its limits, also retimed."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ example = importlib.import_module(
 
 pytestmark = pytest.mark.planning
 
-# The holonomic plan's slip is the contrast: two orders of magnitude above the tolerance.
-HOLONOMIC_MIN_SLIP_SPEED = 100 * example.SLIP_SPEED_TOL
 # The start is a JointPosConstraint, which the SQP holds to its constraint tolerance
 # (opt_params.cnt_tolerance, 1e-4), not exactly; a plan lands a few 1e-6 off.
 START_TOL = 1e-4
@@ -23,11 +21,6 @@ START_TOL = 1e-4
 @pytest.fixture(scope="module")
 def driven():
     return example.run()
-
-
-@pytest.fixture(scope="module")
-def holonomic():
-    return example.run(holonomic=True)
 
 
 def _within_limits(metrics):
@@ -102,14 +95,6 @@ def test_the_flat_seed_barely_slips(driven):
     line = np.linspace(driven["seed"][0], driven["seed"][-1], len(driven["seed"]))
     straight = example.DriveMetrics.measure(line, times)
     assert flat.slip_speed < 0.1 * straight.slip_speed
-
-
-def test_without_the_rules_the_base_slides(holonomic):
-    assert holonomic["success"]
-    assert holonomic["contacts"] == 0
-    assert holonomic["tool_error_m"] <= example.TOOL_POSITION_TOL
-    assert holonomic["metrics"].slip_speed > HOLONOMIC_MIN_SLIP_SPEED
-    assert not holonomic["metrics"].within_limits()
 
 
 def test_the_robot_is_ten_joints_from_world_to_tool():

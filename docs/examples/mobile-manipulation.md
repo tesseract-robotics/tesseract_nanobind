@@ -7,8 +7,7 @@ TOPP-RA to run 30% faster within the same limits.
 --8<-- "docs/demos/players/diff_drive_mobile_manipulator_example.html"
 
 ```bash
-tesseract_diff_drive_mobile_manipulator_example               # the base drives
-tesseract_diff_drive_mobile_manipulator_example --holonomic   # without the base rules: it slides
+tesseract_diff_drive_mobile_manipulator_example
 ```
 
 ## What you are watching
@@ -22,8 +21,7 @@ optimizer's choice.
 
 Two paths are drawn. The low one is the base's, a triad per waypoint, and the high one is the
 tool's. On the base's path each triad's x axis (red) is tangent to the path: the base moves
-where its wheels point. Run it with `--holonomic` and the triads turn away from the path
-wherever the base slides.
+where its wheels point.
 
 ## A wheeled base is not three joints
 
@@ -93,24 +91,18 @@ already almost drives, so TrajOpt only has to bend it around the shelves.
 --8<-- "src/tesseract_robotics/examples/diff_drive_mobile_manipulator_example.py:seed"
 ```
 
-## With and without the rules
+## The plan
 
 The plan as TrajOpt times it, before retiming. Measured on an Intel i7-10750H (`print_report`'s
-"planned" column, one run each):
+"planned" column, one run):
 
 | | Solve | Sideways slip | Wheel speed | Acceleration | Yaw acceleration |
 |---|---|---|---|---|---|
-| default | 2.62 s | 1.2e-7 m/s | 0.53 m/s | 0.60 m/s² | 1.50 rad/s² |
-| `--holonomic` | 0.66 s | 0.25 m/s | 0.44 m/s | 1.66 m/s² | 0.62 rad/s² |
+| planned | 2.62 s | 1.2e-7 m/s | 0.53 m/s | 0.60 m/s² | 1.50 rad/s² |
 | limit | | 0 | 1.0 m/s | 0.6 m/s² | 1.5 rad/s² |
 
-Both reach the tool goal without contact. Without the rules TrajOpt treats the base as
-three independent joints, with only per-joint speed limits. It starts from the same drivable
-seed and still slides the base sideways, and accelerates it past the limit, wherever that
-lowers its smoothing cost.
-
-The accelerations that sit on their limit are the start and the stop: the plan speeds up and
-slows down as hard as it is allowed to.
+It reaches the tool goal without contact. The accelerations that sit on their limit are the
+start and the stop: the plan speeds up and slows down as hard as it is allowed to.
 
 ## Retiming with TOPP-RA
 
@@ -145,9 +137,6 @@ reach, and the base is at its speed limit along the arc. The base never reaches 
 straight stretches the speed share keeps it to 0.8. A higher share is faster here, 5.65 s at 0.9.
 Slip grows with speed, since the same sideways step takes less time, but it stays far below the
 tolerance. The retiming takes about 0.4 s.
-
-With `--holonomic` the retimed plan keeps within the acceleration limit, but it still slides:
-retiming changes how fast the base moves along the path, not where the path goes.
 
 ## The robot
 
