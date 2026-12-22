@@ -34,6 +34,8 @@ Cartesian toolpaths, orientation constraints, attach-and-place and multi-step pr
 
 --8<-- "docs/demos/cards/basic_cartesian_example.md"
 
+--8<-- "docs/demos/cards/diff_drive_mobile_manipulator_example.md"
+
 </div>
 
 ## Sampling-based and hybrid
