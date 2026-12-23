@@ -356,7 +356,12 @@ class ContactResultVector:
 
 class TransformCountMismatchError(ValueError):
     """
-    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms.
+    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) transforms have per configuration.
+    """
+
+class ThreadCountError(ValueError):
+    """
+    contactTest_each or ContactTestEach got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
     """
 
 class EmptyContactResultsError(ValueError):
@@ -864,6 +869,52 @@ class DiscreteContactManager:
 
     def contactTest(self, collisions: ContactResultMap, request: ContactRequest) -> None: ...
 
+    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Contact test at each of M configurations: every configuration's contacts as one ContactArrays.
+
+        Configuration m sets the K objects `ids` to `transforms[m]` and runs contactTest(request);
+        every other object keeps its pose in this manager. The result equals, configuration by
+        configuration, setCollisionObjectsTransform(ids, transforms[m]), contactTest into a fresh
+        ContactResultMap and to_arrays(), in canonical form: in each row, slot 0 is the link whose
+        name sorts first (the slots swapped and the normal negated where the manager chose the
+        other); a configuration's rows are sorted by the two link names, shape_id and subshape_id
+        of both slots, then distance (NaN last); rows equal in all of these keep the manager's
+        order. On Bullet and Coal the result does not depend on `threads`, bit for bit. FCL does
+        not reproduce itself: the same loop on two clones differs by up to ~5e-7 m in distance, so
+        its floats, and the order of one pair's rows closer than that, can vary between calls.
+        FIRST reports one pair in contact, which one depending on the order the broad phase meets
+        them.
+
+        The batch runs on clones of this manager, one per worker thread, which is left unchanged.
+        Workers claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
+        than ContactTestEach.inline_below configurations run on the calling thread alone. The
+        GIL is released from the first clone to the last row copied; a Python validator takes it
+        for each pair it judges. This call builds its workers and clones and drops them after; to
+        keep them between calls, use ContactTestEach(manager), which gives the same result.
+
+        Args:
+            ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
+            transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
+                in configuration m.
+            request: The ContactRequest of every query.
+            threads: Worker threads, 1 to 1024; more than M runs M. The default is 1: this call
+                starts its threads and drops them, so it parallelises only when asked; the handle,
+                which keeps its pool, defaults to every usable CPU.
+            full: Every field of a row. False (default): a lean row, without transform, cc_time,
+                cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids
+                and this manager's for the rest, and a discrete test has no cast.
+
+        Returns:
+            (arrays, offsets): configuration m's contacts are rows offsets[m]:offsets[m + 1] of
+            every field of arrays; offsets is (M + 1,) int64, offsets[0] == 0.
+
+        Raises:
+            TransformCountMismatchError: len(ids) is not transforms.shape[1].
+            NotRotationError: transforms[m, k] is not a rigid transform (named in the message).
+            ThreadCountError: threads outside 1 to 1024.
+        """
+
     def clone(self) -> DiscreteContactManager:
         """An independent copy; it keeps this object alive (gh-72)."""
 
@@ -889,6 +940,69 @@ class DiscreteContactManager:
         """
         The object's world transform; raises IndexError for an id the manager does not hold.
         """
+
+class ContactTestEach:
+    """
+    contactTest_each with its worker pool and manager clones kept between calls.
+
+    Bound to one DiscreteContactManager, which it keeps alive. Owns a pool of `threads` worker
+    threads and, once a worker has run, that worker's clone of the manager and its buffers.
+    run() gives what manager.contactTest_each gives for the same arguments.
+
+    Every run() first compares the manager with what the clones were built from. Objects added,
+    removed, enabled or disabled, their geometry or shape poses, the active set, the margins or
+    the contact-allowed validator changed: the clones are rebuilt. Only object poses changed:
+    they are applied to the clones. An object's type id cannot be read from the manager: one
+    removed and added back with the same geometry objects but another type id is not seen.
+    The manager must not be changed while a run() is under way. A worker whose query raised
+    (a Python validator's error) drops its clone. The pool's threads do not survive os.fork():
+    make the handle in the process that uses it.
+
+    Calls on one handle run one at a time (several Python threads may share it); calls on
+    different handles run at once. A Python validator must not call run() on the handle that
+    is running it: the inner call waits for the outer one, which waits for the validator.
+
+    A worker keeps the capacity of its buffers between calls: once warm, the per-configuration
+    loop allocates nothing outside the backend's contactTest. A worker holds a whole
+    ContactResult (~784 B) per row until the copy, about 5x the lean output row (up to 10x
+    reserved); a worker that held more than retained_rows rows in a call frees them after it,
+    and one at or below the bound keeps its capacity. For a very large batch, several run()
+    calls bound the peak.
+
+    Args:
+        manager: The manager whose objects, poses and settings every run() uses.
+        threads: Worker threads, 1 to 1024. None (default): the CPUs this process may run on
+            (its affinity mask on Linux, else the hardware concurrency). CPU quotas (cgroup
+            cpu.max, docker --cpus) are not seen: under a quota pass threads. Capped at 1024.
+        retained_rows: Rows a worker may hold in one call and keep reserved for the next
+            (default 65536, about 51 MB per worker); 0 frees every worker's rows after each call.
+
+    Raises:
+        ThreadCountError: threads outside 1 to 1024, or threads None and the usable CPU count
+            unknown.
+    """
+
+    def __init__(self, manager: DiscreteContactManager, *, threads: int | None = None, retained_rows: int = 65536) -> None: ...
+
+    @property
+    def threads(self) -> int:
+        """Worker threads of this handle."""
+
+    @property
+    def retained_rows(self) -> int:
+        """Rows a worker may hold in one call and keep reserved for the next."""
+
+    def run(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Contact test at each of M configurations, on the kept workers and clones.
+
+        Same arguments, result and errors as DiscreteContactManager.contactTest_each, without
+        `threads` (the handle's).
+        """
+
+    chunk: int = 8
+
+    inline_below: int = 64
 
 class ContinuousContactManager:
     def getName(self) -> str: ...

@@ -204,11 +204,21 @@ serialization:
 collision:
   DiscreteContactManager:
     contactTest: Broad and narrow phase over every enabled object; called in loops.
+    contactTest_each: >-
+      contactTest at M configurations on worker threads, each on its own clone of the manager:
+      31.8 us a configuration (Coal, a 7-link arm against 300 primitives, 2026-12-16), so ms to
+      seconds a call. It checks every pose and copies the request with the GIL held; the clones,
+      queries and copies into the output buffers run without it, and only the hand-over of the
+      buffers to numpy takes it back. A Python validator takes the GIL per pair itself.
     setCollisionObjectsTransform: >-
       The transform-map overload updates every listed object's broad-phase AABB (gh-241). The
       (ids, (K, 4, 4) array) overload does the same for K objects: with every pose changed,
       0.1-0.15 ms at K = 80 and 21-24 ms at K = 1000 (Bullet, macOS arm64, 2026-11-21). It checks
       the array and copies it into C++ poses with the GIL held, then releases it.
+  ContactTestEach:
+    run: >-
+      See DiscreteContactManager.contactTest_each, on the handle's kept workers and clones; it
+      also compares the manager with the clones' record, without the GIL.
   ContinuousContactManager:
     contactTest: See DiscreteContactManager.contactTest; swept volumes are costlier still.
     setCollisionObjectsTransform: See DiscreteContactManager.setCollisionObjectsTransform.

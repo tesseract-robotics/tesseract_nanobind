@@ -30,6 +30,9 @@ NAMES_A_BACKEND = re.compile(
 # Every file under tests/ that names a backend, and what it states about that backend alone.
 # Any other test takes its managers from the fixtures, so it runs on all of them.
 BACKEND_SPECIFIC = {
+    "benchmarks/test_contact_test_each.py": (
+        "the manager contactTest_each's speed bounds were measured on (Coal)"
+    ),
     "contact_manager_backends.py": "the matrix itself",
     "examples/test_examples.py": "the plugins the examples read from the shipped config",
     "scripts/test_support_contact_manager_config.py": (
