@@ -170,7 +170,7 @@ def discover(root: Path, platform: str, refresh: bool) -> None:
     (work / "current-environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     native_name = native_artifact_name(environment)
     vcpkg_name = f"vcpkg-binaries-{platform}"
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     repository = os.environ["GITHUB_REPOSITORY"]
     default_branch = event["repository"]["default_branch"]
     is_pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
