@@ -105,7 +105,9 @@ jobs:
     - name: build requirements
       # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
       shell: bash
-      run: echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
+      run: |
+        reqs=$(python3 tesseract_nanobind/scripts/pins.py build-system)
+        echo "NB_BUILD_REQS=$reqs wheel" >> "$GITHUB_ENV"
     # The toolchain and the tools vcpkg ports need; all libraries come from vcpkg. No apt: the
     # Ubuntu mirrors stopped resolving on the runners for hours on 2026-11-11. The image already
     # carries everything except ccache and autoconf-archive, which come from pinned, checksummed
@@ -181,9 +183,9 @@ jobs:
         python3 -m venv check-venv
         source check-venv/bin/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl \
-          $(python tesseract_nanobind/scripts/pins.py pixi nanobind) \
-          $(python tesseract_nanobind/scripts/pins.py pixi --feature typecheck ty)
+        nb=$(python tesseract_nanobind/scripts/pins.py pixi nanobind)
+        ty=$(python tesseract_nanobind/scripts/pins.py pixi --feature typecheck ty)
+        python -m pip install tesseract_nanobind/test-wheels/*.whl "$nb" "$ty"
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: typecheck
@@ -255,7 +257,9 @@ jobs:
     - name: build requirements
       # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
       shell: bash
-      run: echo "NB_BUILD_REQS=$(python tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
+      run: |
+        reqs=$(python tesseract_nanobind/scripts/pins.py build-system)
+        echo "NB_BUILD_REQS=$reqs wheel" >> "$GITHUB_ENV"
     - name: pip3
       shell: bash
       run: |
@@ -423,7 +427,8 @@ jobs:
         python -m venv check-venv
         source check-venv/Scripts/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl $(python tesseract_nanobind/scripts/pins.py pixi nanobind)
+        nb=$(python tesseract_nanobind/scripts/pins.py pixi nanobind)
+        python -m pip install tesseract_nanobind/test-wheels/*.whl "$nb"
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: fetch the TWC workcell the rail tests load
@@ -509,7 +514,9 @@ jobs:
     - name: build requirements
       # [build-system].requires from pyproject.toml, the one source of these pins (scripts/pins.py)
       shell: bash
-      run: echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel" >> "$GITHUB_ENV"
+      run: |
+        reqs=$(python3 tesseract_nanobind/scripts/pins.py build-system)
+        echo "NB_BUILD_REQS=$reqs wheel" >> "$GITHUB_ENV"
     - name: pip3
       shell: bash
       run: |
@@ -695,7 +702,8 @@ jobs:
         ${{ steps.setup-python.outputs.python-path }} -m venv check-venv
         source check-venv/bin/activate
         python -m pip install --upgrade pip
-        python -m pip install tesseract_nanobind/test-wheels/*.whl $(python tesseract_nanobind/scripts/pins.py pixi nanobind)
+        nb=$(python tesseract_nanobind/scripts/pins.py pixi nanobind)
+        python -m pip install tesseract_nanobind/test-wheels/*.whl "$nb"
         cd tesseract_nanobind
         python scripts/generate_stubs.py --check
     - name: fetch the TWC workcell the rail tests load

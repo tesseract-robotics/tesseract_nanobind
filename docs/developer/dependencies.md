@@ -13,6 +13,9 @@ pixi run deps-upgrade nanobind    # move only the pins named
 (`.github/workflows/deps.yml`, Mondays and on demand) runs `deps-outdated` and fails while
 anything is behind, with the table as its job summary.
 
+`deps-outdated` runs the Pixi preview on temporary copies of `pyproject.toml` and `pixi.lock`.
+Pixi loosens constraints during a dry run, so a concurrent build must read the originals.
+
 ## What is checked
 
 | Pins | Single source | Compared with |
@@ -54,7 +57,7 @@ ty is pinned per feature on purpose (the type checker of record and the binding 
 ## Commit pins
 
 tesseract, tesseract_planning, trajopt, Coal and tesseract_collision_coal are pinned to commits
-of integration branches on the jf--- forks (`nanobind-pin/<sha8>`). `deps-upgrade` lists them and
+of integration branches on the jf--- forks (`nanobind-pin/…`). `deps-upgrade` lists them and
 moves nothing: rebase the branch on upstream, then pin its new head (see
 [Building against upstream main](upstream-main.md)).
 

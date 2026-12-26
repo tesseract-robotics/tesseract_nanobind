@@ -24,6 +24,8 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 
 import deps_latest
 import deps_sources
@@ -64,12 +66,18 @@ def _package_version(locked: dict[str, object] | None) -> str:
 
 def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
     """Direct pixi dependencies whose lock an upgrade would move, from ``pixi upgrade --dry-run --json``."""
-    result = subprocess.run(
-        ["pixi", "upgrade", "--dry-run", "--json", "--manifest-path", str(repo / "pyproject.toml")],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    # Even --dry-run rewrites the manifest during the solve. Keep the exact
+    # pins visible to concurrent builds and safe if the solve is interrupted.
+    with TemporaryDirectory() as directory:
+        preview = Path(directory)
+        manifest = copyfile(repo / "pyproject.toml", preview / "pyproject.toml")
+        copyfile(repo / "pixi.lock", preview / "pixi.lock")
+        result = subprocess.run(
+            ["pixi", "upgrade", "--dry-run", "--json", "--manifest-path", str(manifest)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     if result.returncode != 0:
         raise PixiUpgradeError(result.stderr.strip())
     changes: dict[str, set[tuple[str, str]]] = defaultdict(set)
@@ -81,7 +89,7 @@ def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
                         (_package_version(entry["before"]), _package_version(entry["after"]))
                     )
     tables: dict[str, list[str]] = defaultdict(list)
-    for pin in pins.pixi_pins(pins.load()):
+    for pin in pins.pixi_pins(pins.load(repo / "pyproject.toml")):
         tables[pins.normalize(pin.name)].append(pin.table)
     rows = []
     for name, moves in sorted(changes.items()):
