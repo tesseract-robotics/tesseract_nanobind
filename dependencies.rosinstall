@@ -26,7 +26,7 @@
     # tesseract_nanobind#362: state clearance, the informed planners, termination reasons and cost
     # convergence), #851 (the task composer plugin path override), and #830 (toppra time
     # parameterization) with the torque limits of #844 and the inverse dynamics derivatives
-    # of tesseract_nanobind#553. Branch feat/inverse-dynamics-derivatives-553 on the fork.
+    # of #859 for tesseract_nanobind#553. Branch feat/inverse-dynamics-derivatives-553 on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
     version: 972d03b96b36dd5691d826734d3ab05843a520fe
 - git:
