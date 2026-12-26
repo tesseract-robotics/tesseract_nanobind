@@ -126,10 +126,15 @@ NB_MODULE(_trajopt_ifopt, m) {
     nb::class_<ti::ConstraintSet, ti::Differentiable, PyConstraintSet>(m, "ConstraintSet")
         .def(nb::init<std::string, int>(), "name"_a, "n_constraints"_a,
              "Create a constraint set with name and number of constraints")
+        .def(nb::init<std::string, int, std::vector<std::shared_ptr<const ti::Var>>>(),
+             "name"_a, "n_constraints"_a, "vars"_a,
+             "Create a Python constraint over the given Vars. Linking raises VarNotInVariableSetError "
+             "if the variable set does not own every Var.")
         .def("linkWithVariables", &ti::ConstraintSet::linkWithVariables, "x"_a,
              "Connect the constraint with the optimization variables")
         .def("getVariables", &PyConstraintSet::getVariables,
-             "Get the linked optimization variables (protected in C++, exposed via trampoline)")
+             nb::sig("def getVariables(self) -> Variables | None"),
+             "The linked optimization variables, or None before linking or after a rejected link.")
         .def("getJacobian", &jacobian_checked,
              "Get the constraint Jacobian (sparse matrix)")
         .def("update", &ti::ConstraintSet::update,

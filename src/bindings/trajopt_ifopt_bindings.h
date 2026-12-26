@@ -78,6 +78,11 @@ public:
         non_zeros_ = 0;
     }
 
+    PyConstraintSet(std::string name, int n_constraints, std::vector<std::shared_ptr<const ti::Var>> vars)
+        : PyConstraintSet(std::move(name), n_constraints) {
+        vars_ = std::move(vars);
+    }
+
     PyConstraintSet(std::string name, bool dynamic)
         : ti::ConstraintSet(std::move(name), dynamic) {
         non_zeros_ = 0;
@@ -105,6 +110,10 @@ public:
     ti::Jacobian getJacobian() const override {
         NB_OVERRIDE_PURE(getJacobian);
     }
+
+private:
+    void initVariableDependedQuantities(const ti::Variables::Ptr& variables) override;
+    std::vector<std::shared_ptr<const ti::Var>> vars_;
 };
 
 // Every built-in constraint sizes its Jacobian from the linked variables
@@ -164,13 +173,39 @@ inline bool holds(const ti::NodesVariables& set, const ti::Node* node) {
     return false;
 }
 
+inline bool node_holds_var(const ti::Node& node, const ti::Var& var) {
+    return node.hasVar(var.getIdentifier()) && node.getVar(var.getIdentifier()).get() == &var;
+}
+
 // Whether set holds var: its Node among the set's own, and var among that Node's. Never
 // dereferences var.getParent(), which dangles once the Var's set (and Node) is freed.
 inline bool set_holds_var(const ti::NodesVariables& set, const ti::Var& var) {
     for (const auto& node : set.getNodes())
         if (node.get() == var.getParent())
-            return node->hasVar(var.getIdentifier()) && node->getVar(var.getIdentifier()).get() == &var;
+            return node_holds_var(*node, var);
     return false;
+}
+
+// A Python trajectory rule also links when TrajOptQPProblem adds it from C++. Check all
+// waypoints once there. Calling getNodes() for each Var would copy the whole trajectory N times.
+inline void PyConstraintSet::initVariableDependedQuantities(const ti::Variables::Ptr& variables) {
+    if (vars_.empty())
+        return;
+    std::unordered_set<const ti::Node*> nodes;
+    if (const auto* set = dynamic_cast<const ti::NodesVariables*>(variables.get()))
+        for (const auto& node : set->getNodes())
+            nodes.insert(node.get());
+
+    for (const auto& var : vars_) {
+        const auto node = nodes.find(var ? var->getParent() : nullptr);
+        if (node != nodes.end() && node_holds_var(**node, *var))
+            continue;
+        const auto identifier = var ? var->getIdentifier() : "<null>";
+        const auto set_name = variables->getName();
+        variables_.reset();
+        throw VarNotInVariableSetError("linkWithVariables: constraint set '" + getName() +
+                                      "' uses Var '" + identifier + "' outside variable set '" + set_name + "'");
+    }
 }
 
 // Node.getParent on a Node whose variable set Python does not hold: one a planner built in C++

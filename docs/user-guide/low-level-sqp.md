@@ -325,8 +325,9 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     createJointVelocityConstraint,
 )
 from tesseract_robotics.trajopt_ifopt import TrajOptCollisionConfig
-from tesseract_robotics.trajopt_sqp import CostPenaltyType
+from tesseract_robotics.trajopt_sqp import CostPenaltyType, TrajOptQPProblem
 
+problem = TrajOptQPProblem(nodes_variables)
 vars_list = [node.getVar("joints") for node in nodes_variables.getNodes()]
 for constraint in createCollisionConstraints(
     vars_list, env, manip_info, TrajOptCollisionConfig(0.1, 10.0), [0], False
@@ -456,10 +457,10 @@ problem.addConstraintSet(ShortSteps(vars_list, 0.05))
 
 | What | How |
 |---|---|
-| Waypoints | `vars` holds at least one `Var`, all over the same joints. An empty list raises `WaypointCountError`, mixed sizes `VarSizeMismatchError`. |
+| Waypoints | `vars` holds at least one `Var`, all over the same joints. An empty list raises `WaypointCountError`, mixed sizes `VarSizeMismatchError`. A waypoint from a different problem raises `VarNotInVariableSetError` on linking. |
 | Values | `f(Q)` returns one value per row of `lower` / `upper`: shape `(n_rows,)`, before range rows are split. Any other shape raises `ValueShapeError`. |
 | Jacobian | `jacobian(Q)` is dense over `Q`, shape `(n_rows, n_waypoints * n_dof)` or `(n_rows, n_waypoints, n_dof)`; by default a forward difference over all of it. Any other shape, a transposed one included, raises `JacobianShapeError`. Override it where an analytic one is cheap. |
-| Sparsity | `stencil`, shape `(n_rows, n_waypoints * n_dof)`, names the entries that can be non-zero. Only those reach the problem, zeros included, so the QP keeps one pattern and OSQP updates it in place. Without a stencil the rule is dense. |
+| Sparsity | A dense or CSR `stencil` of shape `(n_rows, n_waypoints * n_dof)` selects the entries passed to the QP. The pattern includes structural zeros and stays fixed between iterations. Without a stencil the rule is dense. |
 | Range rows, weight | as for `PyConstraint`. |
 
 The module's differential-drive rules are built on it. Each finds the base's `x`, `y` and yaw
@@ -486,21 +487,88 @@ outstretched arm may need more shoulder torque than the motor can deliver even a
 TrajOpt can bend the elbow to bring the load closer. TOPP-RA can choose speeds along an
 existing path. Both use the same [rigid-body dynamics](../api/time_parameterization.md#rigid-body-dynamics).
 
-For the [three-joint lift](https://github.com/tesseract-robotics/tesseract_nanobind/issues/553),
-`vars_list` holds 31 position variables in time order. The 5 kg point mass sits 0.3 m
-along the x-axis of link `l3`. Add the term before `problem.setup()`.
+In the [three-joint lift](https://github.com/tesseract-robotics/tesseract_nanobind/issues/553),
+the arm lifts 5 kg in 3 s. The same start, goal and smoothing cost give a peak shoulder
+torque of about 143 Nm without the constraint and 100 Nm with it. The elbow bends
+to 43° instead of 6°.
+
+??? example "Build the three-link arm and its 31-waypoint problem"
+
+    Each joint rotates about the y-axis. The links are uniform rods along the x-axis.
+    Seed the path with a quintic that starts and ends at rest.
+
+    ```python
+    import numpy as np
+    from tesseract_robotics import trajopt_ifopt as ti, trajopt_sqp as tsqp
+    from tesseract_robotics.common import GeneralResourceLocator
+    from tesseract_robotics.environment import Environment
+
+    joints = ["j1", "j2", "j3"]
+    limits_nm = [100.0, 60.0, 30.0]
+    lengths_m = [0.5, 0.5, 0.3]
+    masses_kg = [8.0, 5.0, 2.0]
+    links = [
+        '<robot name="arm" xmlns:tesseract="http://ros.org/wiki/tesseract" '
+        'tesseract:make_convex="false"><link name="base"/>'
+    ]
+    parent, offset = "base", 0.0
+    for i, (length, mass) in enumerate(zip(lengths_m, masses_kg, strict=True)):
+        child = f"l{i + 1}"
+        inertia = mass * length**2 / 12
+        links.append(f"""
+            <link name="{child}"><inertial>
+              <origin xyz="{length / 2} 0 0"/><mass value="{mass}"/>
+              <inertia ixx="0.01" iyy="{inertia}" izz="{inertia}" ixy="0" ixz="0" iyz="0"/>
+            </inertial></link>
+            <joint name="{joints[i]}" type="revolute">
+              <parent link="{parent}"/><child link="{child}"/>
+              <origin xyz="{offset} 0 0"/><axis xyz="0 1 0"/>
+              <limit lower="-3" upper="3" effort="{limits_nm[i]}" velocity="3"/>
+            </joint>""")
+        parent, offset = child, length
+    env = Environment()
+    loaded = env.init("".join(links) + "</robot>", GeneralResourceLocator())
+    assert loaded
+
+    start = np.array([1.5, 0.1, 0.1])
+    goal = -start
+    s = np.linspace(0, 1, 31)[:, None]
+    seed = start + (goal - start) * (10 * s**3 - 15 * s**4 + 6 * s**5)
+    nodes = ti.createNodesVariables("arm", joints, list(seed), [ti.Bounds(-3, 3)] * 3)
+    q = [node.getVar("joints") for node in nodes.getNodes()]
+    problem = tsqp.TrajOptQPProblem(nodes)
+    zero, weight = np.zeros(3), np.full(3, 5.0)
+    problem.addConstraintSet(ti.JointPosConstraint(start, q[0], weight, "start"))
+    problem.addConstraintSet(ti.JointPosConstraint(goal, q[-1], weight, "goal"))
+    problem.addConstraintSet(ti.JointVelConstraint(zero, q[:2], weight, "rest_start"))
+    problem.addConstraintSet(ti.JointVelConstraint(zero, q[-2:], weight, "rest_end"))
+    problem.addCostSet(
+        ti.JointAccelConstraint(zero, q, np.full(3, 100.0), "smooth"),
+        tsqp.CostPenaltyType.SQUARED,
+    )
+    ```
+
+Attach the point mass 0.3 m along the x-axis of link `l3`. Add the torque constraint
+before `setup()` and solve the quadratic subproblems with PIQP.
 
 ```python
 from tesseract_robotics.time_parameterization import Payload, RigidBodyDynamics
 from tesseract_robotics.trajopt_ifopt.python_constraints import JointTorque, Seconds
 
 load = Payload("l3", 5.0, [0.3, 0.0, 0.0])
-dynamics = RigidBodyDynamics(
-    env.getSceneGraph(), env.getState(), ["j1", "j2", "j3"], "base", [load]
-)
-problem.addConstraintSet(
-    JointTorque(vars_list, dynamics, [100.0, 60.0, 30.0], Seconds(0.1), coeff=0.1)
-)
+dynamics = RigidBodyDynamics(env.getSceneGraph(), env.getState(), joints, "base", [load])
+torque = JointTorque(q, dynamics, limits_nm, Seconds(0.1), coeff=0.1)
+problem.addConstraintSet(torque)
+problem.setup()
+piqp = tsqp.PIQPSolver()
+solver = tsqp.TrustRegionSQPSolver(piqp)
+solver.params.max_iter = 300
+solver.solve(problem)
+assert solver.getStatus() == tsqp.SQPStatus.CONVERGED
+assert piqp.solver().result().info.status == tsqp.PIQPStatus.PIQP_SOLVED
+assert problem.getExactConstraintViolations().raw.sum() <= solver.params.cnt_tolerance
+peak_nm = np.abs(torque.f(torque.trajectory()).reshape(-1, 3)).max(axis=0)
+print(peak_nm)  # approximately [100, 60, 18] Nm
 ```
 
 Give at least three waypoints with the same joints in model order. Unwrap continuous
