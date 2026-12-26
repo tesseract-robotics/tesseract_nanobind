@@ -17,6 +17,7 @@ waypoint's joint values at once, stacked as rows of `Q`, so one rule can couple 
 waypoints. The differential-drive rules are built on it: `DiffDriveNoSlip` keeps a wheeled
 base from sliding sideways between waypoints, `DiffDriveWheelSpeed` and
 `DiffDriveAcceleration` bound its wheel speeds and its accelerations at a fixed time step.
+`JointTorque` bounds the inverse dynamics at each interior waypoint of a loaded arm.
 
 Example:
     ```python
@@ -29,8 +30,9 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, TypedDict, Unpack, override
+from collections.abc import Callable, Iterator, Sequence
+from math import isfinite
+from typing import TYPE_CHECKING, Annotated, NewType, TypedDict, Unpack, override
 
 import numpy as np
 import numpy.typing as npt
@@ -38,6 +40,7 @@ import scipy.sparse
 
 from tesseract_robotics.common import Isometry3d
 from tesseract_robotics.kinematics import calcManipulability
+from tesseract_robotics.time_parameterization import RigidBodyDynamics
 from tesseract_robotics.trajopt_ifopt._trajopt_ifopt import Bounds, ConstraintSet, calcForwardNumJac
 
 if TYPE_CHECKING:
@@ -104,7 +107,29 @@ class WaypointCountError(ValueError):
     """A trajectory rule needs more waypoints than it was given."""
 
 
-def _one_sided_rows(lower: npt.ArrayLike, upper: npt.ArrayLike) -> tuple[np.ndarray, list[Bounds]]:
+class InvalidTimeStepError(ValueError):
+    """The time between waypoints cannot define a finite positive difference step."""
+
+
+class JointOrderError(ValueError):
+    """A waypoint's joint names differ from the dynamics model's ordered joint names."""
+
+
+class JointTorqueLimitError(ValueError):
+    """The limits must give one finite, non-negative effort per joint."""
+
+
+class TrajectoryShapeError(ValueError):
+    """The trajectory must have one row per waypoint and one column per joint."""
+
+
+class NonFiniteDynamicsError(FloatingPointError):
+    """A state, effort or derivative cannot be represented by finite numbers."""
+
+
+def _one_sided_rows(
+    lower: npt.ArrayLike, upper: npt.ArrayLike
+) -> tuple[npt.NDArray[np.intp], list[Bounds]]:
     """Map each row of `lower <= f <= upper` to the one-sided rows `TrajOptQPProblem` takes.
 
     A row bounded on both sides with lower < upper (a range) becomes a lower-bound row and an
@@ -171,7 +196,7 @@ class PyConstraint(ConstraintSet):
         super().__init__(name, len(row_map))
         self.var = var
         self.epsilon = epsilon
-        self._row_map: np.ndarray = row_map
+        self._row_map = row_map
         n_values = np.asarray(lower, dtype=float).size
         self._coeff: np.ndarray = np.broadcast_to(np.asarray(coeff, dtype=float), (n_values,))[
             self._row_map
@@ -243,7 +268,7 @@ class PyConstraint(ConstraintSet):
         return np.array(self._coeff)
 
 
-def _skew_cross_rows(a: np.ndarray, angular_jacobian: np.ndarray) -> np.ndarray:
+def _skew_cross_rows(a: np.ndarray, angular_jacobian: np.ndarray) -> npt.NDArray[np.float64]:
     """Rows of d(R e)/dq for a body-fixed unit vector currently at `a`: omega_i x a."""
     return np.cross(angular_jacobian.T, a).T
 
@@ -272,10 +297,10 @@ class PointsDown(PyConstraint):
     ) -> None:
         super().__init__(name, var, [np.cos(max_tilt)], [np.inf], **options)
         self.manip, self.tcp, self.axis, self.analytic = manip, tcp, axis, analytic
-        self.down = np.asarray(down, dtype=float) / np.linalg.norm(down)
+        self.down: npt.NDArray[np.float64] = np.asarray(down, dtype=float) / np.linalg.norm(down)
 
     def f(self, q: np.ndarray) -> np.ndarray | Sequence[float]:
-        return [self.manip.calcFwdKin(q)[self.tcp].rotation[:, self.axis] @ self.down]
+        return [float(self.manip.calcFwdKin(q)[self.tcp].rotation[:, self.axis] @ self.down)]
 
     def jacobian(self, q: np.ndarray) -> np.ndarray:
         if not self.analytic:
@@ -321,7 +346,9 @@ class HoldAxis(PyConstraint):
         super().__init__(name, var, [-side, -side, 0.0], [side, side, np.inf], **options)
         self.manip, self.tcp, self.axis, self.analytic = manip, tcp, axis, analytic
         direction = np.asarray(direction, dtype=float) / np.linalg.norm(direction)
-        self._basis = np.vstack([_perpendicular_pair(direction), direction])
+        self._basis: npt.NDArray[np.float64] = np.vstack(
+            [_perpendicular_pair(direction), direction]
+        )
 
     def f(self, q: np.ndarray) -> np.ndarray | Sequence[float]:
         return self._basis @ self.manip.calcFwdKin(q)[self.tcp].rotation[:, self.axis]
@@ -458,7 +485,7 @@ class Clearance(PyConstraint):
         hits, flat = self._map(), self._vec()
         self.mgr.contactTest(hits, self._request)
         hits.flattenMoveResults(flat)
-        return [min((c.distance for c in flat), default=self.margin)]
+        return [min((flat[i].distance for i in range(len(flat))), default=self.margin)]
 
 
 class WorldHold(PyConstraint):
@@ -484,7 +511,7 @@ class WorldHold(PyConstraint):
         band = np.broadcast_to(np.asarray(tol, dtype=float), (3,))
         super().__init__(name, var, -band, band, **options)
         self.manip, self.tcp, self.analytic = manip, tcp, analytic
-        self.target = np.asarray(target, dtype=float)
+        self.target: npt.NDArray[np.float64] = np.asarray(target, dtype=float)
         self._base: Callable[[], Isometry3d] = (
             (lambda: base_pose) if isinstance(base_pose, Isometry3d) else base_pose
         )
@@ -523,8 +550,8 @@ class PyTrajectoryConstraint(ConstraintSet):
         vars: the waypoints' `Var`s in trajectory order (at least one), each over the same joints
         lower: lower bound per row; `-np.inf` for none
         upper: upper bound per row; `np.inf` for none
-        stencil: which entries of `jacobian(Q)` can be non-zero, shape
-            (rows, n_waypoints * n_dof); `None` for all of them
+        stencil: Dense or CSR mask of possible non-zeros in `jacobian(Q)`, shape
+            (rows, n_waypoints * n_dof). `None` for all of them.
         epsilon: forward-difference step of the default Jacobian
         coeff: merit coefficient per row (scalar or one per row)
 
@@ -540,7 +567,7 @@ class PyTrajectoryConstraint(ConstraintSet):
         vars: Sequence[Var],
         lower: npt.ArrayLike,
         upper: npt.ArrayLike,
-        stencil: npt.ArrayLike | None = None,
+        stencil: npt.ArrayLike | scipy.sparse.csr_matrix | None = None,
         epsilon: float = DEFAULT_EPSILON,
         coeff: float | Sequence[float] = 1.0,
     ) -> None:
@@ -555,15 +582,17 @@ class PyTrajectoryConstraint(ConstraintSet):
         n_values = np.asarray(lower, dtype=float).size
         n_dof = self.vars[0].size()
         width = len(self.vars) * n_dof
-        mask = (
-            np.ones((n_values, width), dtype=bool)
-            if stencil is None
-            else np.asarray(stencil, dtype=bool)
-        )
+        mask: npt.NDArray[np.bool_] | scipy.sparse.csr_matrix
+        if isinstance(stencil, scipy.sparse.csr_matrix):
+            mask = stencil
+        elif stencil is None:
+            mask = np.ones((n_values, width), dtype=bool)
+        else:
+            mask = np.asarray(stencil, dtype=bool)
         if mask.shape != (n_values, width):
             raise StencilShapeError(f"stencil is {mask.shape}, expected {(n_values, width)}")
         self.epsilon = epsilon
-        self._row_map: np.ndarray = row_map
+        self._row_map = row_map
         self._n_values = n_values
         # the shapes jacobian(Q) may return: flat over Q, or one axis per waypoint and joint
         self._jacobian_shape = (n_values, width)
@@ -574,7 +603,9 @@ class PyTrajectoryConstraint(ConstraintSet):
         self._bounds = bounds
         self._rows = len(row_map)
         # (output row, column of Q) of every entry the problem sees
-        self._entry_rows, self._entry_cols = np.nonzero(mask[row_map])
+        self._entry_rows: npt.NDArray[np.int32 | np.int64]
+        self._entry_cols: npt.NDArray[np.int32 | np.int64]
+        self._entry_rows, self._entry_cols = mask[row_map].nonzero()
 
     # -- what a subclass writes ------------------------------------------------------------
 
@@ -621,21 +652,26 @@ class PyTrajectoryConstraint(ConstraintSet):
     def getBounds(self) -> list[Bounds]:
         return self._bounds
 
-    @override
-    def getJacobian(self) -> scipy.sparse.csr_matrix:
-        n_vars = self.getVariables().getRows()
-        dense = np.asarray(self.jacobian(self.trajectory()), dtype=float)
+    def _jacobian_entries(self, Q: np.ndarray) -> npt.NDArray[np.float64]:
+        """Values at the fixed (output row, local column) entries, including structural zeros."""
+        dense = np.asarray(self.jacobian(Q), dtype=float)
         if dense.shape not in (self._jacobian_shape, self._jacobian_shape_per_waypoint):
             raise JacobianShapeError(
                 f"{self.getName()}: jacobian(Q) must return shape {self._jacobian_shape}"
                 f" or {self._jacobian_shape_per_waypoint}, got {dense.shape}"
             )
-        dense = dense.reshape(self._jacobian_shape)[self._row_map]
+        rows = self._row_map[self._entry_rows]
+        return dense.reshape(self._jacobian_shape)[rows, self._entry_cols]
+
+    @override
+    def getJacobian(self) -> scipy.sparse.csr_matrix:
+        n_vars = self.getVariables().getRows()
+        entries = self._jacobian_entries(self.trajectory())
         # a waypoint's columns start at its Var's index in the decision vector
         problem_cols = np.concatenate([var.getIndex() + np.arange(var.size()) for var in self.vars])
         return scipy.sparse.csr_matrix(
             (
-                dense[self._entry_rows, self._entry_cols],
+                entries,
                 (self._entry_rows, problem_cols[self._entry_cols]),
             ),
             shape=(self._rows, n_vars),
@@ -701,7 +737,7 @@ class _DiffDriveSteps:
     omnidirectional, legged), derive a step model from that base's kinematics instead.
     """
 
-    def __init__(self, Q: np.ndarray, cols: tuple[int, int, int]) -> None:
+    def __init__(self, Q: npt.NDArray[np.float64], cols: tuple[int, int, int]) -> None:
         ix, iy, ith = cols
         n, dof = Q.shape
         th = Q[:, ith]
@@ -710,10 +746,12 @@ class _DiffDriveSteps:
         s, c = np.sin(mid), np.cos(mid)
         self.forward = dx * c + dy * s
         self.slip = dx * s - dy * c
-        self.turn = dth
+        self.turn: npt.NDArray[np.float64] = dth
         steps = np.arange(n - 1)
 
-        def pair(on_x: np.ndarray, on_y: np.ndarray, on_th: np.ndarray, d_th: float = 0.0):
+        def pair(
+            on_x: np.ndarray, on_y: np.ndarray, on_th: np.ndarray, d_th: float = 0.0
+        ) -> npt.NDArray[np.float64]:
             # on_x, on_y: d/d(next waypoint's x, y), the current waypoint's are their negatives;
             # on_th: d/d(either yaw) through th_m, plus d_th times d(dth)/d(yaw)
             jac = np.zeros((n - 1, n, dof))
@@ -729,9 +767,9 @@ class _DiffDriveSteps:
         self.d_turn = pair(zeros, zeros, zeros, 1.0)
 
         scale, d_scale = _arc_scale(0.5 * dth)
-        self.arc = self.forward * scale
+        self.arc: npt.NDArray[np.float64] = self.forward * scale
         # product rule, with d(dth / 2) = d_turn / 2
-        self.d_arc = (
+        self.d_arc: npt.NDArray[np.float64] = (
             scale[:, None] * self.d_forward + (0.5 * self.forward * d_scale)[:, None] * self.d_turn
         )
 
@@ -749,6 +787,151 @@ def _step_stencil(n: int, dof: int, cols: tuple[int, int, int]) -> np.ndarray:
 def _require_waypoints(vars: Sequence[Var], needed: int, rule: str) -> None:
     if len(vars) < needed:
         raise WaypointCountError(f"{rule} needs at least {needed} waypoints, got {len(vars)}")
+
+
+Seconds = NewType("Seconds", float)
+"""Elapsed time between adjacent waypoints in seconds."""
+
+type _JointValues = Annotated[npt.NDArray[np.float64], "model joint order, rad or m"]
+type _JointSpeeds = Annotated[npt.NDArray[np.float64], "model joint order, rad/s or m/s"]
+type _JointAccelerations = Annotated[npt.NDArray[np.float64], "model joint order, rad/s² or m/s²"]
+type _JointEfforts = Annotated[npt.NDArray[np.float64], "model joint order, Nm or N"]
+
+
+class JointTorque(PyTrajectoryConstraint):
+    """Bound joint efforts at interior waypoints of a uniformly timed trajectory.
+
+    At waypoint i, evaluate inverse dynamics with centred velocity and acceleration.
+    Rows run over waypoints first, then joints. Each row touches all the joints of
+    waypoints i-1, i and i+1. Friction, endpoints and motion between samples are excluded.
+
+    Args:
+        vars: At least three position variables in time order. Unwrap continuous joints.
+        dynamics: Model of the same ordered joints, with any payloads already attached.
+        limit: Non-negative symmetric limits in joint order (Nm for revolute, N for prismatic).
+        dt: Fixed time between adjacent waypoints, in seconds.
+        name: Constraint set name in the solver.
+        coeff: Merit coefficient, scalar or one per effort before splitting range rows.
+
+    Raises:
+        WaypointCountError: Fewer than three waypoints.
+        VarSizeMismatchError: A waypoint and the model have different joint counts.
+        JointOrderError: Joint names or their order differ from the model.
+        InvalidTimeStepError: The time step is non-positive or unusable for differencing.
+        JointTorqueLimitError: The limits are invalid or have the wrong shape.
+    """
+
+    def __init__(
+        self,
+        vars: Sequence[Var],
+        dynamics: RigidBodyDynamics,
+        limit: Annotated[npt.ArrayLike, "model joint order, Nm or N"],
+        dt: Seconds,
+        name: str = "joint_torque",
+        coeff: float | Sequence[float] = 1.0,
+    ) -> None:
+        _require_waypoints(vars, 3, "JointTorque")
+        if isinstance(dt, bool) or not isinstance(dt, (int, float, np.integer, np.floating)):
+            raise InvalidTimeStepError(f"{name}: dt must be a real scalar in seconds")
+        step = Seconds(float(dt))
+        squared = step * step
+        # The largest finite-difference coefficient is 2 / dt² at the centre.
+        if not (step > 0 and squared > 0 and isfinite(squared) and isfinite(2 / squared)):
+            raise InvalidTimeStepError(
+                f"{name}: expected a finite positive dt in seconds, got {dt}"
+            )
+        joint_names = [joint.name() for joint in dynamics.getJointIds()]
+        dof = len(joint_names)
+        for i, var in enumerate(vars):
+            if var.size() != dof:
+                raise VarSizeMismatchError(
+                    f"{name}: waypoint {i} has {var.size()} joints, dynamics has {dof}"
+                )
+            names = var.name()
+            if names != joint_names:
+                raise JointOrderError(f"{name}: waypoint {i} has {names}, expected {joint_names}")
+
+        try:
+            limits = np.asarray(limit)
+        except (TypeError, ValueError) as exc:
+            raise JointTorqueLimitError(f"{name}: expected {dof} real joint limits") from exc
+        if not dof or limits.shape != (dof,) or limits.dtype.kind not in "fiu":
+            raise JointTorqueLimitError(f"{name}: expected {dof} real joint limits, got {limits!r}")
+        limits = np.asarray(limits, dtype=float)
+        if not np.isfinite(limits).all() or (limits < 0).any():
+            raise JointTorqueLimitError(
+                f"{name}: limits must be finite and non-negative, got {limits}"
+            )
+
+        n = len(vars)
+        upper = np.tile(limits, n - 2)
+        # Three consecutive waypoints per output, with all joint pairs coupled at each one.
+        neighbours = scipy.sparse.diags([1, 1, 1], [0, 1, 2], shape=(n - 2, n), dtype=bool)
+        stencil = scipy.sparse.kron(neighbours, np.ones((dof, dof), dtype=bool), format="csr")
+        super().__init__(name, vars, -upper, upper, stencil, coeff=coeff)
+        self._dynamics = dynamics
+        self._dt = step
+
+    def _states(
+        self, Q: _JointValues
+    ) -> Iterator[tuple[_JointValues, _JointSpeeds, _JointAccelerations]]:
+        """One state per interior waypoint, identical for evaluation and linearisation."""
+        expected = self._jacobian_shape_per_waypoint[1:]
+        if Q.shape != expected:
+            raise TrajectoryShapeError(
+                f"{self.getName()}: trajectory is {Q.shape}, expected {expected}"
+            )
+        if not np.isfinite(Q).all():
+            raise NonFiniteDynamicsError(f"{self.getName()}: expected finite joint positions")
+        velocity = (Q[2:] - Q[:-2]) / (2 * self._dt)
+        acceleration = np.diff(Q, n=2, axis=0) / self._dt**2
+        if not np.isfinite(velocity).all() or not np.isfinite(acceleration).all():
+            raise NonFiniteDynamicsError(f"{self.getName()}: non-finite speed or acceleration")
+        return zip(Q[1:-1], velocity, acceleration, strict=True)
+
+    @override
+    def f(self, Q: _JointValues) -> _JointEfforts:
+        """Return the effort of each interior waypoint, in joint order."""
+        efforts = np.concatenate(
+            [self._dynamics.inverseDynamics(q, v, a) for q, v, a in self._states(Q)]
+        )
+        if not np.isfinite(efforts).all():
+            raise NonFiniteDynamicsError(f"{self.getName()}: non-finite joint effort")
+        return efforts
+
+    def _blocks(self, Q: _JointValues) -> npt.NDArray[np.float64]:
+        """Per effort, the derivatives w.r.t. previous, current and next joint positions."""
+        partials = [
+            self._dynamics.inverseDynamicsDerivatives(q, v, a) for q, v, a in self._states(Q)
+        ]
+        derivatives = np.stack(partials, axis=1)
+        if not np.isfinite(derivatives).all():
+            raise NonFiniteDynamicsError(
+                f"{self.getName()}: non-finite inverse dynamics derivative"
+            )
+        dq, dv, da = derivatives
+        speed = dv / (2 * self._dt)
+        inertia = da / self._dt**2
+        blocks = np.stack((inertia - speed, dq - 2 * inertia, inertia + speed), axis=2)
+        if not np.isfinite(blocks).all():
+            raise NonFiniteDynamicsError(f"{self.getName()}: non-finite trajectory derivative")
+        return blocks
+
+    @override
+    def _jacobian_entries(self, Q: _JointValues) -> npt.NDArray[np.float64]:
+        # CSR order is waypoint, output joint, neighbour, input joint. Split only the rows.
+        blocks = self._blocks(Q).reshape(self._n_values, -1)
+        return blocks[self._row_map].ravel()
+
+    @override
+    def jacobian(self, Q: _JointValues) -> npt.NDArray[np.float64]:
+        """Expand the local derivatives for inspection. The solver reads the blocks directly."""
+        blocks = self._blocks(Q)
+        n, dof = Q.shape
+        jac = np.zeros((n - 2, dof, n, dof))
+        for i, block in enumerate(blocks):
+            jac[i, :, i : i + 3] = block
+        return jac.reshape((n - 2) * dof, n, dof)
 
 
 class DiffDriveNoSlip(PyTrajectoryConstraint):
@@ -879,7 +1062,7 @@ class DiffDriveAcceleration(PyTrajectoryConstraint):
         lower = np.concatenate([np.full(n_rows, -max_accel), np.full(n_rows, -max_yaw_accel)])
         super().__init__(name, vars, lower, -lower, np.vstack([changes, changes]), coeff=coeff)
 
-    def _pad(self, per_step: np.ndarray) -> np.ndarray:
+    def _pad[Scalar: np.generic](self, per_step: npt.NDArray[Scalar]) -> npt.NDArray[Scalar]:
         """`per_step` with a standing step before and after, as `from_rest`/`to_rest` ask."""
         blank = np.zeros((1, *per_step.shape[1:]), dtype=per_step.dtype)
         parts = [blank] if self.from_rest else []
@@ -888,7 +1071,7 @@ class DiffDriveAcceleration(PyTrajectoryConstraint):
             parts.append(blank)
         return np.concatenate(parts)
 
-    def _change(self, per_step: np.ndarray) -> np.ndarray:
+    def _change(self, per_step: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         padded = self._pad(per_step)
         return (padded[1:] - padded[:-1]) / self.dt**2
 

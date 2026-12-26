@@ -750,9 +750,19 @@ class RigidBodyDynamics:
     def numJoints(self) -> int:
         """The number of joints of the group."""
 
+    def getJointIds(self) -> list[tesseract_robotics.common.JointId]:
+        """
+        Joint order of the input vectors, output efforts and both axes of each derivative.
+        """
+
     def inverseDynamics(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], v: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], a: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """
         The joint torques [Nm] or forces [N] that produce the acceleration: M(q) a + C(q, v) v + g(q). Raises JointVectorSizeError unless each vector is numJoints() long.
+        """
+
+    def inverseDynamicsDerivatives(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], v: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], a: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')], Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')]]:
+        """
+        Analytic (dtau_dq, dtau_dv, dtau_da) of inverseDynamics, each a square matrix in getJointIds() order. The last is the full symmetric joint inertia M(q). Raises JointVectorSizeError unless each vector is numJoints() long.
         """
 
     def gravity(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:

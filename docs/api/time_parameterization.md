@@ -23,9 +23,15 @@ dynamics = RigidBodyDynamics(
 q, v, a = np.zeros(6), np.full(6, 0.5), np.full(6, 1.0)
 holding = dynamics.gravity(q)                # torques that hold the pose [Nm]
 moving = dynamics.inverseDynamics(q, v, a)   # torques that produce the motion [Nm]
+dtau_dq, dtau_dv, dtau_da = dynamics.inverseDynamicsDerivatives(q, v, a)
 ```
 
 The link inertias come from the URDF; a link without an `<inertial>` element has no mass. `q`, `v` and `a` follow the order of `joint_ids`; a vector of another length raises `JointVectorSizeError`, a `ValueError`.
+
+Each derivative has one row per joint effort and one column per input joint, both in
+`dynamics.getJointIds()` order. `dtau_da` is the full symmetric joint inertia matrix.
+The matrices remain valid across subsequent calls. [JointTorque](../user-guide/low-level-sqp.md#joint-torque-limits-at-fixed-time-steps)
+uses them to bound effort while TrajOpt changes the path.
 
 ## Reference
 

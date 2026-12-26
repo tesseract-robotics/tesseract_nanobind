@@ -1,7 +1,6 @@
 # Upstream sources for the wheel build (.github/workflows/wheels.yml). tesseract,
-# tesseract_planning and trajopt are integration branches on the jf--- forks, one
-# `nanobind-pin/<sha8>` branch per pin: upstream master plus our changes that are not merged
-# upstream yet, so a release does not wait on review.
+# tesseract_planning and trajopt use the branches named below on the jf--- forks.
+# Each includes changes still under review upstream.
 # src/tesseract_robotics/build_identity.py records these SHAs; keep them in step
 # (tests/test_build_identity.py checks).
 - git:
@@ -26,9 +25,10 @@
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
     # tesseract_nanobind#362: state clearance, the informed planners, termination reasons and cost
     # convergence), #851 (the task composer plugin path override), and #830 (toppra time
-    # parameterization) with the torque limits of #844. Branch nanobind-pin/19874471 on the fork.
+    # parameterization) with the torque limits of #844 and the inverse dynamics derivatives
+    # of tesseract_nanobind#553. Branch feat/inverse-dynamics-derivatives-553 on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 19874471c285939841d11cb681efe64cbcec4309
+    version: 972d03b96b36dd5691d826734d3ab05843a520fe
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check

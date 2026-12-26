@@ -479,6 +479,43 @@ chord reads a turning step short, by 4% at 1 rad per step, and a plan that sits 
 `max_wheel_speed` would pass it on tight turns. The [mobile manipulation example](../examples/mobile-manipulation.md)
 adds all three to the TrajOpt-Ifopt planner through a Python composite profile.
 
+### Joint torque limits at fixed time steps
+
+Use `JointTorque` when the arm can change its posture to carry a load. For example, an
+outstretched arm may need more shoulder torque than the motor can deliver even at rest.
+TrajOpt can bend the elbow to bring the load closer. TOPP-RA can choose speeds along an
+existing path. Both use the same [rigid-body dynamics](../api/time_parameterization.md#rigid-body-dynamics).
+
+For the [three-joint lift](https://github.com/tesseract-robotics/tesseract_nanobind/issues/553),
+`vars_list` holds 31 position variables in time order. The 5 kg point mass sits 0.3 m
+along the x-axis of link `l3`. Add the term before `problem.setup()`.
+
+```python
+from tesseract_robotics.time_parameterization import Payload, RigidBodyDynamics
+from tesseract_robotics.trajopt_ifopt.python_constraints import JointTorque, Seconds
+
+load = Payload("l3", 5.0, [0.3, 0.0, 0.0])
+dynamics = RigidBodyDynamics(
+    env.getSceneGraph(), env.getState(), ["j1", "j2", "j3"], "base", [load]
+)
+problem.addConstraintSet(
+    JointTorque(vars_list, dynamics, [100.0, 60.0, 30.0], Seconds(0.1), coeff=0.1)
+)
+```
+
+Give at least three waypoints with the same joints in model order. Unwrap continuous
+joint angles first. Each limit bounds the absolute effort in Nm for a revolute joint
+or N for a prismatic joint. A zero limit requires zero effort.
+
+At each interior waypoint, the rule uses `v = (q_next - q_prev) / (2 * dt)` and
+`a = (q_next - 2 * q + q_prev) / dt²`. It differentiates the resulting effort with
+respect to those three positions. The solver receives just those three blocks per
+waypoint, including entries that happen to be zero at the current pose.
+
+Set endpoint positions and rest conditions separately. The bound covers only the
+interior samples at the chosen time step. It excludes friction and gives no guarantee
+between samples. Recheck the efforts if you retime or interpolate the result.
+
 ## See also
 
 - [Online planning examples](../examples/online-planning.md)

@@ -7,6 +7,7 @@ distance R from a horizontal joint axis, at angle q from the horizontal.
 import numpy as np
 import numpy.testing as nptest
 import pytest
+from numpy.typing import NDArray
 
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.common import GeneralResourceLocator, LinkId
@@ -51,18 +52,18 @@ URDF = f"""<robot name="pendulum" xmlns:tesseract="http://ros.org/wiki/tesseract
 
 
 @pytest.fixture(scope="module")
-def env():
+def env() -> Environment:
     environment = Environment()
     locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
     assert environment.init(URDF, locator)
     return environment
 
 
-def _dynamics(env, *payloads):
+def _dynamics(env: Environment, *payloads: Payload) -> RigidBodyDynamics:
     return RigidBodyDynamics(env.getSceneGraph(), env.getState(), ["j1"], "base", list(payloads))
 
 
-def test_gravity_matches_the_pendulum(env):
+def test_gravity_matches_the_pendulum(env: Environment) -> None:
     dynamics = _dynamics(env)
     assert dynamics.numJoints() == 1
     for q in (-0.7, 0.0, 0.4, np.pi / 2):
@@ -71,7 +72,7 @@ def test_gravity_matches_the_pendulum(env):
         )
 
 
-def test_inverse_dynamics_matches_the_pendulum(env):
+def test_inverse_dynamics_matches_the_pendulum(env: Environment) -> None:
     """One joint has no Coriolis torque: tau = (I + M R^2) a + g(q), whatever the velocity."""
     q, v, a = 0.4, 1.3, -2.0
     tau = _dynamics(env).inverseDynamics([q], [v], [a])
@@ -79,7 +80,7 @@ def test_inverse_dynamics_matches_the_pendulum(env):
     nptest.assert_allclose(tau, [expected], atol=TORQUE_ATOL)
 
 
-def test_payload_adds_its_weight_and_inertia(env):
+def test_payload_adds_its_weight_and_inertia(env: Environment) -> None:
     payload = Payload(
         link="tool",
         mass=PAYLOAD_MASS,
@@ -94,7 +95,7 @@ def test_payload_adds_its_weight_and_inertia(env):
     nptest.assert_allclose(tau, [inertia * a + weight], atol=TORQUE_ATOL)
 
 
-def test_payload_fields():
+def test_payload_fields() -> None:
     payload = Payload()
     assert payload.mass == 0.0
     nptest.assert_array_equal(payload.center_of_mass, np.zeros(3))
@@ -108,8 +109,8 @@ def test_payload_fields():
 
 
 @pytest.mark.parametrize("wrong", [np.zeros(0), np.zeros(2)], ids=["short", "long"])
-def test_wrong_sized_joint_vectors_raise(env, wrong):
-    """Upstream indexes q, v and a unchecked: a short one would be read past its end."""
+def test_wrong_sized_joint_vectors_raise(env: Environment, wrong: NDArray[np.float64]) -> None:
+    """The binding names each invalid vector before the model reorders it."""
     dynamics = _dynamics(env)
     ok = np.zeros(1)
     assert issubclass(JointVectorSizeError, ValueError)
@@ -120,7 +121,7 @@ def test_wrong_sized_joint_vectors_raise(env, wrong):
             dynamics.inverseDynamics(*args)
 
 
-def test_invalid_groups_and_payload_links_raise(env):
+def test_invalid_groups_and_payload_links_raise(env: Environment) -> None:
     graph, state = env.getSceneGraph(), env.getState()
     with pytest.raises(RuntimeError, match="not below the base link"):
         RigidBodyDynamics(graph, state, ["j1"], "tool")
@@ -128,3 +129,29 @@ def test_invalid_groups_and_payload_links_raise(env):
         RigidBodyDynamics(graph, state, ["j_tool"], "base")
     with pytest.raises(RuntimeError, match="payload link"):
         RigidBodyDynamics(graph, state, ["j1"], "base", [Payload(link="nowhere", mass=1.0)])
+
+
+def test_loaded_pendulum_derivatives_are_owned_matrices(env: Environment) -> None:
+    """Differentiate the pendulum equation including the load beyond the fixed tool."""
+    payload = Payload("tool", PAYLOAD_MASS, [PAYLOAD_OFFSET, 0.0, 0.0])
+    dynamics = _dynamics(env, payload)
+    angle = 0.4
+    dq, dv, da = dynamics.inverseDynamicsDerivatives([angle], [1.3], [-2.0])
+    # A second evaluation overwrites Pinocchio's work buffers. The first result must survive.
+    dynamics.inverseDynamicsDerivatives([0.0], [0.0], [0.0])
+    reach = TOOL + PAYLOAD_OFFSET
+    weight = (M * R + PAYLOAD_MASS * reach) * G
+    inertia = IYY + M * R**2 + PAYLOAD_MASS * reach**2
+    nptest.assert_allclose(dq, [[-weight * np.sin(angle)]], rtol=0, atol=TORQUE_ATOL)
+    nptest.assert_array_equal(dv, [[0.0]])
+    nptest.assert_allclose(da, [[inertia]], rtol=0, atol=TORQUE_ATOL)
+
+
+@pytest.mark.parametrize("size", [0, 2], ids=["short", "long"])
+def test_derivative_vector_sizes(env: Environment, size: int) -> None:
+    dynamics = _dynamics(env)
+    for index, name in enumerate(("q", "v", "a")):
+        args = [np.zeros(1)] * 3
+        args[index] = np.zeros(size)
+        with pytest.raises(JointVectorSizeError, match=f"{name} has {size}"):
+            dynamics.inverseDynamicsDerivatives(*args)
