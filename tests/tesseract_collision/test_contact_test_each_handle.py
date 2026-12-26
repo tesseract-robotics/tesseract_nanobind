@@ -148,6 +148,18 @@ def test_a_call_clones_once_for_each_lane_that_can_get_work(scene, count, lanes)
     assert handle._stats()["clone_ns"] == 0, "a warm call built a clone"
 
 
+@pytest.mark.parametrize("guided", [False, True], ids=["dynamic", "guided"])
+def test_largest_chunk_still_claims_the_whole_batch(scene, guided):
+    """The largest size_t chunk needs one lane, even at the first parallel batch size."""
+    poses = _configurations(ContactTestEach.inline_below)
+    request = ContactRequest(ContactTestType.ALL)
+    handle = ContactTestEach(scene, threads=2)
+    handle._set_schedule(guided=guided, chunk=int(np.iinfo(np.uintp).max))
+    arrays, offsets = handle.run(list(MOVING), poses, request)
+    _assert_matches_loop(arrays, offsets, _loop(scene.clone(), MOVING, poses, request))
+    assert handle._stats()["clones_built"] == 1
+
+
 def _add_object(manager):
     assert manager.addCollisionObject("added", 20, [Box(0.6, 0.6, 0.6)], [Isometry3d()])
 
