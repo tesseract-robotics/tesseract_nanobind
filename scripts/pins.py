@@ -179,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # The wheel jobs capture stdout in Bash on every OS, including Windows.
+    sys.stdout.reconfigure(newline="\n")
     try:
         sys.exit(main())
     except PinError as error:

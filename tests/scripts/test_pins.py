@@ -6,6 +6,7 @@ No network: upstream answers are monkeypatched.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,6 +26,32 @@ REPO = SCRIPTS.parent
 
 def test_the_two_nanobind_pins_of_pyproject_agree() -> None:
     assert pins.check(pins.load()) == []
+
+
+def test_build_requirements_survive_bash_command_substitution() -> None:
+    # Bash removes trailing LF only. A CR would end up inside NB_BUILD_REQS on Windows.
+    output = subprocess.check_output([sys.executable, SCRIPTS / "pins.py", "build-system"])
+    assert output.rstrip(b"\n").decode() == " ".join(pins.build_requirements(pins.load()))
+
+
+def test_readers_see_the_exact_pin_during_an_upgrade_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    original = '[tool.pixi.dependencies]\nnanobind = "==3.1.0"\n'
+    manifest.write_text(original)
+    (tmp_path / "pixi.lock").write_text("locked")
+
+    def preview(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        target = Path(args[args.index("--manifest-path") + 1])
+        assert target.with_name("pixi.lock").read_text() == "locked"
+        # Pixi temporarily loosens the manifest even with --dry-run.
+        target.write_text(target.read_text().replace("==3.1.0", "*"))
+        assert manifest.read_text() == original
+        return subprocess.CompletedProcess(args, 0, '{"environment": {}}')
+
+    monkeypatch.setattr(subprocess, "run", preview)
+    assert deps_outdated.pixi_rows(tmp_path) == []
 
 
 def test_the_workflows_write_no_version_of_a_pyproject_pin() -> None:

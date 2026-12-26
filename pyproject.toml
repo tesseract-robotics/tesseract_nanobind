@@ -226,6 +226,9 @@ ccache = "*"
 git = "*"  # needed by setuptools-scm for version derivation; CI pixi envs don't see system git
 
 # Python build deps
+# colcon-core needs EmPy. Its PyPI release is source-only and a clean
+# `pixi upgrade --dry-run` cannot install the build environment for it.
+empy = "*"
 pip = "*"
 setuptools = ">=68,<82"
 setuptools-scm = ">=10.1.1"  # first to read [tool.setuptools_scm] tag.regex
