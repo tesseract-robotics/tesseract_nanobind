@@ -2,7 +2,9 @@
 
 import importlib.util
 import sys
+from functools import partialmethod
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -11,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 
-def load_cache_module():
+def load_cache_module() -> ModuleType:
     spec = importlib.util.spec_from_file_location("wheel_cache", ROOT / "scripts/wheel_cache.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -65,7 +67,7 @@ def test_missing_environment_is_an_error(monkeypatch):
         cache.build_environment("linux-x64", ROOT)
 
 
-def prepare_discovery(tmp_path, monkeypatch):
+def prepare_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, Path]:
     import json
 
     cache = load_cache_module()
@@ -92,6 +94,24 @@ def prepare_discovery(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "build_environment", lambda *_: environment)
     monkeypatch.setattr(cache, "producer_revision", lambda *_: "actual-merge-revision")
     return cache, output
+
+
+def test_utf8_pull_request_event_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub writes UTF-8 even when the runner defaults to CP1252."""
+    cache, output = prepare_discovery(tmp_path, monkeypatch)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    # The superscript minus in #557 includes byte 0x81, undefined in CP1252.
+    (tmp_path / "event.json").write_text(
+        '{"repository":{"default_branch":"main"},"pull_request":{"body":"10⁻⁹",'
+        '"head":{"repo":{"full_name":"contributor/fork"},"ref":"feature"}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "read_text", partialmethod(Path.read_text, encoding="cp1252"))
+    monkeypatch.setattr(cache, "github_json", lambda _: {"artifacts": []})
+    cache.discover(tmp_path, "win-x64", False)
+    assert "vcpkg-name=vcpkg-binaries-win-x64" in output.read_text(encoding="utf-8").splitlines()
 
 
 def test_native_hit_skips_dependency_download_discovery(tmp_path, monkeypatch):
