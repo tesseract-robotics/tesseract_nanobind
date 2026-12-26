@@ -345,8 +345,8 @@ inline tf::Executor& shared_executor() {
 // run as tasks of a Taskflow executor (the engine's own, or the process-wide one).
 //
 // A call is one task graph: `lanes` test tasks, one numbering task, `lanes` copy tasks.
-//   1. Test. Each lane claims configurations from a shared counter (Schedule; one fetch-add per
-//      claim) and, for each, poses its clone, runs contactTest into its ContactResultMap, puts the
+//   1. Test. Each lane claims configurations from a shared counter (Schedule; one successful CAS
+//      per claim) and, for each, poses its clone, runs contactTest into its ContactResultMap, puts the
 //      rows in canonical form (an index sort, canonicalize) and appends them to its scratch. For
 //      every row it also records which manager objects the two links are and where in the batch
 //      each object first appears.
@@ -385,7 +385,7 @@ inline tf::Executor& shared_executor() {
 //   lane_state_[l] (clone, poses, lane l in phase 1                lane l; numbering (first_seen,
 //     results, staging, rows,     (calling thread: build_clones,   used); every copy task (rows,
 //     order, objects, first_seen) begin_call, finish_call)         order, objects), after phase 1
-//   next_test_, next_copy_        lanes: fetch-add (atomic)        lanes
+//   next_test_, next_copy_        lanes: compare-exchange (atomic) lanes
 //   spans_[m]                     the one lane that claimed m      numbering, copy tasks
 //   failed_                       any task (atomic: a hint; the    every task, to stop early
 //                                 error itself is error_)
@@ -464,9 +464,10 @@ public:
         tested_ = Clock::time_point{};
         const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || lanes_ == 1;
         // Lanes that can get work: one per chunk at most (a guided claim is a chunk or more).
+        // For a nonempty batch, count the first chunk separately so even SIZE_MAX cannot wrap the sum.
         active_lanes_ = configurations == 0 ? 0
                         : inline_call       ? 1
-                                            : (std::min)(lanes_, (configurations + chunk_ - 1) / chunk_);
+                                            : (std::min)(lanes_, 1 + (configurations - 1) / chunk_);
         build_clones();
         started_ = Clock::now();
         if (inline_call) {
@@ -498,8 +499,8 @@ private:
     // (configuration, 2 * canonical row + slot): where in the batch a link is first met, in the
     // order the output rows are numbered.
     using FirstSeen = std::pair<std::uint64_t, std::uint64_t>;
-    static constexpr FirstSeen NEVER_SEEN{ std::numeric_limits<std::uint64_t>::max(),
-                                           std::numeric_limits<std::uint64_t>::max() };
+    static constexpr FirstSeen NEVER_SEEN{ (std::numeric_limits<std::uint64_t>::max)(),
+                                           (std::numeric_limits<std::uint64_t>::max)() };
 
     // One lane's state, one cache line apart from the next lane's.
     struct alignas(WORKER_STRIDE_BYTES) Lane {
