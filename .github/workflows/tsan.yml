@@ -56,9 +56,11 @@ jobs:
       # the default pixi env's
       shell: bash
       run: |
+        build_reqs=$(python3 tesseract_nanobind/scripts/pins.py build-system)
+        test_reqs=$(python3 tesseract_nanobind/scripts/pins.py pixi --feature default pytest pytest-timeout pytest-xdist pyyaml)
         {
-          echo "NB_BUILD_REQS=$(python3 tesseract_nanobind/scripts/pins.py build-system) wheel"
-          echo "TEST_REQS=$(python3 tesseract_nanobind/scripts/pins.py pixi --feature default pytest pytest-timeout pytest-xdist pyyaml)"
+          echo "NB_BUILD_REQS=$build_reqs wheel"
+          echo "TEST_REQS=$test_reqs"
         } >> "$GITHUB_ENV"
 
     - name: native stack
