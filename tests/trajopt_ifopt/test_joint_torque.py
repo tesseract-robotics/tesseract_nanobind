@@ -180,7 +180,17 @@ def test_linearization_evaluates_only_the_local_blocks(arm: RigidBodyDynamics) -
 
 
 @pytest.mark.parametrize(
-    "dt", [True, 0.0, -0.1, np.inf, np.nan, np.finfo(float).tiny, np.finfo(float).max]
+    "dt",
+    [
+        True,
+        0.0,
+        -0.1,
+        np.inf,
+        np.nan,
+        np.finfo(float).tiny,
+        np.finfo(float).max,
+        pytest.param(2 * int(np.finfo(float).max), id="integer-overflow"),
+    ],
 )
 def test_bad_time_step(arm: RigidBodyDynamics, dt: float) -> None:
     _, joints = _nodes(np.zeros((3, 3)))
@@ -238,6 +248,25 @@ def test_waypoints_match_the_model_including_order(arm: RigidBodyDynamics) -> No
         JointTorque([joints[0], reversed_joints[1], joints[2]], arm, LIMITS_NM, DT)
 
 
+def test_link_requires_the_actual_waypoints(arm: RigidBodyDynamics) -> None:
+    """Same joint names and column offsets can refer to an entirely different trajectory."""
+    nodes, joints = _nodes(np.zeros((3, 3)))
+    other, others = _nodes(np.ones((3, 3)))
+    term = JointTorque(joints, arm, LIMITS_NM, DT)
+    with pytest.raises(ti.VarNotInVariableSetError, match="joint_torque"):
+        tsqp.TrajOptQPProblem(other).addConstraintSet(term)
+    assert term.getVariables() is None
+    with pytest.raises(ti.ConstraintNotLinkedError, match="joint_torque"):
+        term.getJacobian()
+    term.linkWithVariables(nodes)
+    assert term.getVariables() is nodes
+    assert term.getJacobian().shape == (6, 9)
+
+    mixed = JointTorque([joints[0], others[1], joints[2]], arm, LIMITS_NM, DT)
+    with pytest.raises(ti.VarNotInVariableSetError, match="joint_torque"):
+        mixed.linkWithVariables(nodes)
+
+
 def _lift(arm: RigidBodyDynamics, constrained: bool) -> NDArray[np.float64]:
     """The 3 s rest-to-rest lift of #553. Only the torque term changes between solves."""
     start = np.array([1.5, 0.1, 0.1])
@@ -258,11 +287,13 @@ def _lift(arm: RigidBodyDynamics, constrained: bool) -> NDArray[np.float64]:
     if constrained:
         problem.addConstraintSet(JointTorque(joints, arm, LIMITS_NM, DT, coeff=0.1))
     problem.setup()
-    solver = tsqp.TrustRegionSQPSolver(tsqp.PIQPSolver())
+    piqp = tsqp.PIQPSolver()
+    solver = tsqp.TrustRegionSQPSolver(piqp)
     solver.params.max_iter = 300
     solver.params.cnt_tolerance = SOLVE_TOL
     solver.solve(problem)
     assert solver.getStatus() == tsqp.SQPStatus.CONVERGED
+    assert piqp.solver().result().info.status == tsqp.PIQPStatus.PIQP_SOLVED
     path = np.stack([joint.value() for joint in joints])
     npt.assert_allclose(path[[0, 1, -2, -1]], [start, start, goal, goal], rtol=0, atol=SOLVE_TOL)
     return path

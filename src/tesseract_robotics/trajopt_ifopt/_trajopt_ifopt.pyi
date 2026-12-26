@@ -149,15 +149,22 @@ class Differentiable(Component):
         """Get the coefficient vector"""
 
 class ConstraintSet(Differentiable):
+    @overload
     def __init__(self, name: str, n_constraints: int) -> None:
         """Create a constraint set with name and number of constraints"""
+
+    @overload
+    def __init__(self, name: str, n_constraints: int, vars: Sequence[Var]) -> None:
+        """
+        Create a Python constraint over the given Vars. Linking raises VarNotInVariableSetError if the variable set does not own every Var.
+        """
 
     def linkWithVariables(self, x: Variables) -> None:
         """Connect the constraint with the optimization variables"""
 
-    def getVariables(self) -> Variables:
+    def getVariables(self) -> Variables | None:
         """
-        Get the linked optimization variables (protected in C++, exposed via trampoline)
+        The linked optimization variables, or None before linking or after a rejected link.
         """
 
     def getJacobian(self) -> scipy.sparse.csr_matrix:

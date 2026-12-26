@@ -30,7 +30,7 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from math import isfinite
 from typing import TYPE_CHECKING, Annotated, NewType, TypedDict, Unpack, override
 
@@ -41,7 +41,12 @@ import scipy.sparse
 from tesseract_robotics.common import Isometry3d
 from tesseract_robotics.kinematics import calcManipulability
 from tesseract_robotics.time_parameterization import RigidBodyDynamics
-from tesseract_robotics.trajopt_ifopt._trajopt_ifopt import Bounds, ConstraintSet, calcForwardNumJac
+from tesseract_robotics.trajopt_ifopt._trajopt_ifopt import (
+    Bounds,
+    ConstraintNotLinkedError,
+    ConstraintSet,
+    calcForwardNumJac,
+)
 
 if TYPE_CHECKING:
     from tesseract_robotics.environment import Environment
@@ -165,6 +170,16 @@ def _one_sided_rows(
     return np.asarray(row_map, dtype=np.intp), bounds
 
 
+def _linked_width(constraint: ConstraintSet) -> int:
+    """Number of decision variables in a linked constraint's Jacobian."""
+    variables = constraint.getVariables()
+    if variables is None:
+        raise ConstraintNotLinkedError(
+            f"{constraint.getName()}: link the constraint before getJacobian()"
+        )
+    return variables.getRows()
+
+
 class PyConstraint(ConstraintSet):
     """A constraint `lower <= f(q) <= upper` on one waypoint's joint values `q`.
 
@@ -244,7 +259,7 @@ class PyConstraint(ConstraintSet):
 
     @override
     def getJacobian(self) -> scipy.sparse.csr_matrix:
-        n_vars = self.getVariables().getRows()
+        n_vars = _linked_width(self)
         q = np.asarray(self.var.value())
         n_dof = q.size
         block = np.asarray(self.jacobian(q), dtype=float)
@@ -543,7 +558,8 @@ class PyTrajectoryConstraint(ConstraintSet):
     `jacobian(Q)` is dense over `Q`, shape (rows, n_waypoints * n_dof) or (rows, n_waypoints,
     n_dof); only the entries in `stencil` reach the problem, zeros included, so the QP keeps one
     sparsity pattern and the solver updates it in place. Ranges are split into one-sided rows as
-    `PyConstraint` does.
+    `PyConstraint` does. Linking to a problem that does not own every waypoint raises
+    `VarNotInVariableSetError`.
 
     Args:
         name: name of the constraint set (shown in the solver's output)
@@ -564,7 +580,7 @@ class PyTrajectoryConstraint(ConstraintSet):
     def __init__(
         self,
         name: str,
-        vars: Sequence[Var],
+        vars: Iterable[Var],
         lower: npt.ArrayLike,
         upper: npt.ArrayLike,
         stencil: npt.ArrayLike | scipy.sparse.csr_matrix | None = None,
@@ -572,8 +588,9 @@ class PyTrajectoryConstraint(ConstraintSet):
         coeff: float | Sequence[float] = 1.0,
     ) -> None:
         row_map, bounds = _one_sided_rows(lower, upper)
-        super().__init__(name, len(row_map))
-        self.vars = list(vars)
+        waypoints = tuple(vars)
+        super().__init__(name, len(row_map), waypoints)
+        self.vars = waypoints
         if not self.vars:
             raise WaypointCountError(f"{name}: a trajectory rule needs at least one waypoint")
         sizes = {var.size() for var in self.vars}
@@ -585,6 +602,10 @@ class PyTrajectoryConstraint(ConstraintSet):
         mask: npt.NDArray[np.bool_] | scipy.sparse.csr_matrix
         if isinstance(stencil, scipy.sparse.csr_matrix):
             mask = stencil
+            # A mask denotes membership. CSR assembly would sum a derivative at a repeated index.
+            if not mask.has_canonical_format:
+                mask = mask.copy()
+                mask.sum_duplicates()
         elif stencil is None:
             mask = np.ones((n_values, width), dtype=bool)
         else:
@@ -665,7 +686,7 @@ class PyTrajectoryConstraint(ConstraintSet):
 
     @override
     def getJacobian(self) -> scipy.sparse.csr_matrix:
-        n_vars = self.getVariables().getRows()
+        n_vars = _linked_width(self)
         entries = self._jacobian_entries(self.trajectory())
         # a waypoint's columns start at its Var's index in the decision vector
         problem_cols = np.concatenate([var.getIndex() + np.arange(var.size()) for var in self.vars])
@@ -798,6 +819,21 @@ type _JointAccelerations = Annotated[npt.NDArray[np.float64], "model joint order
 type _JointEfforts = Annotated[npt.NDArray[np.float64], "model joint order, Nm or N"]
 
 
+def _checked_time_step(dt: object, name: str) -> Seconds:
+    """Validate a Python scalar before using it as a centred difference step."""
+    if isinstance(dt, bool) or not isinstance(dt, (int, float, np.integer, np.floating)):
+        raise InvalidTimeStepError(f"{name}: dt must be a real scalar in seconds")
+    try:
+        step = Seconds(float(dt))
+    except OverflowError as exc:
+        raise InvalidTimeStepError(f"{name}: dt is outside the range of a double") from exc
+    squared = step * step
+    # The largest finite-difference coefficient is 2 / dt² at the centre.
+    if not (step > 0 and squared > 0 and isfinite(squared) and isfinite(2 / squared)):
+        raise InvalidTimeStepError(f"{name}: expected a finite positive dt in seconds, got {dt}")
+    return step
+
+
 class JointTorque(PyTrajectoryConstraint):
     """Bound joint efforts at interior waypoints of a uniformly timed trajectory.
 
@@ -831,15 +867,7 @@ class JointTorque(PyTrajectoryConstraint):
         coeff: float | Sequence[float] = 1.0,
     ) -> None:
         _require_waypoints(vars, 3, "JointTorque")
-        if isinstance(dt, bool) or not isinstance(dt, (int, float, np.integer, np.floating)):
-            raise InvalidTimeStepError(f"{name}: dt must be a real scalar in seconds")
-        step = Seconds(float(dt))
-        squared = step * step
-        # The largest finite-difference coefficient is 2 / dt² at the centre.
-        if not (step > 0 and squared > 0 and isfinite(squared) and isfinite(2 / squared)):
-            raise InvalidTimeStepError(
-                f"{name}: expected a finite positive dt in seconds, got {dt}"
-            )
+        step = _checked_time_step(dt, name)
         joint_names = [joint.name() for joint in dynamics.getJointIds()]
         dof = len(joint_names)
         for i, var in enumerate(vars):
