@@ -557,7 +557,8 @@ from tesseract_robotics.trajopt_ifopt.python_constraints import JointTorque, Sec
 
 load = Payload("l3", 5.0, [0.3, 0.0, 0.0])
 dynamics = RigidBodyDynamics(env.getSceneGraph(), env.getState(), joints, "base", [load])
-torque = JointTorque(q, dynamics, limits_nm, Seconds(0.1), coeff=0.1)
+dt = Seconds(0.1)
+torque = JointTorque(q, dynamics, limits_nm, dt, coeff=0.1)
 problem.addConstraintSet(torque)
 problem.setup()
 piqp = tsqp.PIQPSolver()
@@ -567,7 +568,9 @@ solver.solve(problem)
 assert solver.getStatus() == tsqp.SQPStatus.CONVERGED
 assert piqp.solver().result().info.status == tsqp.PIQPStatus.PIQP_SOLVED
 assert problem.getExactConstraintViolations().raw.sum() <= solver.params.cnt_tolerance
-peak_nm = np.abs(torque.f(torque.trajectory()).reshape(-1, 3)).max(axis=0)
+path = torque.trajectory()
+efforts_nm = torque.f(path).reshape(-1, 3)
+peak_nm = np.abs(efforts_nm).max(axis=0)
 print(peak_nm)  # approximately [100, 60, 18] Nm
 ```
 
@@ -583,6 +586,36 @@ waypoint, including entries that happen to be zero at the current pose.
 Set endpoint positions and rest conditions separately. The bound covers only the
 interior samples at the chosen time step. It excludes friction and gives no guarantee
 between samples. Recheck the efforts if you retime or interpolate the result.
+
+For example, one quintic interpolation of this lift reaches about **120 Nm** at the
+shoulder and **69 Nm** at the elbow between samples. Check the interpolation your
+controller uses before executing a trajectory.
+
+??? example "Reproduce the overshoot between waypoints"
+
+    Match position, centred velocity and centred acceleration at every interior
+    waypoint. Set endpoint velocities and accelerations to zero. Evaluate the
+    resulting piecewise quintic every millisecond. This samples one possible
+    interpolation and gives a lower bound on its peak effort.
+
+    ```python
+    from scipy.interpolate import BPoly
+
+    knots = np.arange(len(path)) * dt
+    speed = np.diff(path, axis=0) / dt
+    v, a = np.zeros_like(path), np.zeros_like(path)
+    v[1:-1] = (speed[:-1] + speed[1:]) / 2
+    a[1:-1] = np.diff(speed, axis=0) / dt
+    curve = BPoly.from_derivatives(knots, np.stack((path, v, a), axis=1))
+    subdivisions = 100  # 100 ms per step, 1 ms per subdivision
+    t = np.linspace(0, knots[-1], subdivisions * (len(path) - 1) + 1)
+    states = zip(curve(t), curve(t, nu=1), curve(t, nu=2), strict=True)
+    dense_nm = np.stack([dynamics.inverseDynamics(*state) for state in states])
+    np.testing.assert_allclose(
+        dense_nm[::subdivisions][1:-1], efforts_nm, rtol=0, atol=solver.params.cnt_tolerance
+    )
+    print(np.abs(dense_nm).max(axis=0))  # approximately [120, 69, 21] Nm
+    ```
 
 ## See also
 
