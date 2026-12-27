@@ -23,7 +23,9 @@ import sys
 import tomllib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from io import TextIOWrapper
 from pathlib import Path
+from typing import cast
 
 REPO = Path(__file__).resolve().parent.parent
 PYPROJECT = REPO / "pyproject.toml"
@@ -115,7 +117,7 @@ def _in_feature(table: str, feature: str | None) -> bool:
 
 def pixi_requirement(pyproject: Mapping[str, object], name: str, feature: str | None = None) -> str:
     """``name``'s pixi spec as a PEP 508 requirement; its specifier must be the same in every table
-    (of ``feature`` only, when given: ty is pinned per feature, one version for each checker job)."""
+    (of ``feature`` only, when given)."""
     found = [
         pin
         for pin in pixi_pins(pyproject)
@@ -180,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     # The wheel jobs capture stdout in Bash on every OS, including Windows.
-    sys.stdout.reconfigure(newline="\n")
+    cast(TextIOWrapper, sys.stdout).reconfigure(newline="\n")
     try:
         sys.exit(main())
     except PinError as error:
