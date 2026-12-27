@@ -71,14 +71,6 @@ class UnsupportedTrajectoryWaypointError(RuntimeError):
     """A pipeline returned a move without a planned joint state."""
 
 
-class InvalidProgramSequenceError(TypeError):
-    """A batch is unordered or contains something other than a motion program."""
-
-
-class PlanEachFromWorkerError(RuntimeError):
-    """A callback tried to orchestrate a batch on its own Taskflow executor."""
-
-
 class InvalidTargetError(ValueError):
     """A motion target is built from inconsistent or missing fields."""
 
@@ -109,6 +101,14 @@ class InvalidThreadCountError(ValueError):
 
 class InvalidInFlightLimitError(ValueError):
     """The number of outstanding motion programs must be a positive integer."""
+
+
+class InvalidProgramSequenceError(TypeError):
+    """A batch is unordered or contains something other than a motion program."""
+
+
+class PlanEachFromWorkerError(RuntimeError):
+    """A callback tried to orchestrate a batch on its own Taskflow executor."""
 
 
 class UnknownPipelineError(ValueError):
