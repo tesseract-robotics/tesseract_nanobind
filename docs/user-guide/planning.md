@@ -153,14 +153,22 @@ A move without a valid `StateWaypoint` raises `UnsupportedTrajectoryWaypointErro
 zero-based move index. `result.to_numpy()` orders every row by the first point's joint names
 and rejects a different set of joints.
 
-For a TrajOpt result, call `robot.check_goals(program, result)` before using the motion.
-The task graph can succeed after clipping a target. This separate check matches the original
-moves in order, including repeated targets, and returns `None` if all hard goals are met.
-Exact targets allow 0.0001 rad or 0.0001 m of numerical error. Explicit bounds apply as given.
-The checker uses the run's registered `TrajOptDefaultMoveProfile` settings. You can pass
-`profiles=` to verify them against your dictionary. Catch `GoalValidationError` for an
-incomplete or missed plan and `GoalConfigurationError` for a changed request, unsupported
-planner or unknown profile. Both errors are available from `tesseract_robotics.planning`.
+**Migrating from graph-only success.** Planning now checks the original moves in order,
+including repeated and intermediate targets. A missed hard goal returns a false result with
+an empty trajectory, `raw_results=None` and `data_storage=None`. Nested task stores can also
+contain a rejected program. Inspect `message` and `task_infos` for diagnostics.
+Code that relied on a clipped target must now handle the failed result.
+
+TrajOpt and TrajOptIfopt allow 0.0001 rad or m of numerical error on exact targets.
+OMPL and Descartes allow 0.00001 rad or m for fixed samples and IK. Descartes tool-axis
+sampling accepts the configured alternatives. Explicit tolerance intervals apply as given.
+The optimizer's move settings govern the shipped two-stage pipelines.
+
+An unknown profile or ambiguous planner raises `GoalConfigurationError`. Register the move
+profile under the executing planner's namespace and the move's profile name. The planning
+helpers register these together. A composite-only TrajOpt configuration uses the native
+hard defaults for standard names. To recheck a result, call `robot.check_goals(program, result)`.
+It returns `None` on success and raises `GoalValidationError` for a failed or missed plan.
 
 The time stamps come from the pipeline's time parameterization task, which moves along the
 planned path as fast as the joint limits allow. The shipped pipelines run iterative spline
