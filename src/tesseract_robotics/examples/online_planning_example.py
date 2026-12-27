@@ -33,6 +33,7 @@ from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.examples import online_planning_scene as scene
 from tesseract_robotics.examples.failures import require_success
+from tesseract_robotics.examples.rail_start import rail_start_profile
 from tesseract_robotics.planning import (
     MotionProgram,
     Robot,
@@ -128,6 +129,14 @@ def run(
     # collision cost's margin raised to keep the arm 0.1 m clear of the person, and a gantry
     # step costing more than an arm step
     profiles = create_profiles(scene.velocity_weights(robot))
+    start_profile = "DEFAULT"
+    if pipeline == "TrajOptPipeline":
+        start_profile = "GANTRY_START"
+        profiles.addProfile(
+            TRAJOPT_DEFAULT_NAMESPACE,
+            start_profile,
+            rail_start_profile(joint_names, "gantry_axis_1"),
+        )
 
     # TaskComposer orchestrates the planning pipeline
     # TrajOptPipeline: interpolation -> TrajOpt optimization -> time parameterization
@@ -159,7 +168,7 @@ def run(
                 "manipulator", tcp_frame="tool0", working_frame="base_link", profile="DEFAULT"
             )
             .set_joint_names(joint_names)
-            .move_to(StateTarget(current_joints, names=joint_names, profile="DEFAULT"))
+            .move_to(StateTarget(current_joints, names=joint_names, profile=start_profile))
             .move_to(StateTarget(target_position, names=joint_names, profile="DEFAULT"))
         )
 
