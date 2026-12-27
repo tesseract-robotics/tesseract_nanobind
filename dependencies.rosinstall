@@ -6,7 +6,7 @@
 - git:
     local-name: ros_industrial_cmake_boilerplate
     uri: https://github.com/ros-industrial/ros_industrial_cmake_boilerplate.git
-    version: 0.7.4
+    version: 0.7.5
 - git:
     local-name: tesseract
     # master bbc10639 + tesseract-robotics/tesseract#1456 (the sphere cast test accepts the whole
@@ -39,11 +39,11 @@
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git
-    version: 0.4.10
+    version: 0.4.11
 - git:
     local-name: opw_kinematics
     uri: https://github.com/Jmeyer1292/opw_kinematics.git
-    version: 0.5.3
+    version: 0.5.5
 - git:
     local-name: ruckig
     uri: https://github.com/Levi-Armstrong/ruckig.git
@@ -52,12 +52,12 @@
     local-name: boost_plugin_loader
     uri: https://github.com/tesseract-robotics/boost_plugin_loader.git
     version: 0.5.0
-# Coal and its tesseract contact-manager plugin. jrl_cmakemodules is coal's `cmake`
-# submodule at the commit coal pins, as its own colcon package: vcs import does not recurse.
+# vcs import does not recurse into Coal's cmake submodule. Build the released
+# jrl_cmakemodules package first so Coal finds it through find_package.
 - git:
     local-name: jrl_cmakemodules
     uri: https://github.com/jrl-umi3218/jrl-cmakemodules.git
-    version: e2df2bb1552848e7660d992cdc6102f70ff8c1dc
+    version: v2.5.0
 - git:
     local-name: coal
     # devel a0c4b8c8 + coal-library/coal#822 (GEOM_CUSTOM), the head of that pull request. Branch
