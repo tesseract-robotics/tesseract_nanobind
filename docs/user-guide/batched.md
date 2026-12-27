@@ -1,10 +1,10 @@
 # Batched API
 
 Pass a stack of configurations, poses or transforms to C++ in one call. Forward kinematics and
-Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics) and
+Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics),
 [discrete contact queries](#contact-queries) and [independent sweeps](#independent-sweeps)
-can return zero or many results per input. They
-pack the results together and return `M + 1` offsets for `M` inputs. For example, counts of
+can return zero or many results per input. They pack the results together and return
+`M + 1` offsets for `M` inputs. For example, counts of
 `[2, 0, 3]` give offsets `[0, 2, 2, 5]`. The middle input keeps its place.
 
 In the [six-joint IRB2400 benchmark](#performance), batched forward kinematics ran **6× faster**
@@ -13,9 +13,9 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
 2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
 
-**One rule for every call below** — pass `threads=t` as a keyword to limit the number of
-workers computing independent samples. Omit it for one worker, or for the configured limit
-on a reusable handle. The inputs, row order and output shapes stay the same.
+Every call in the table takes the same keyword-only [`threads=` limit](#split-rows-across-threads).
+Omit it for one worker on a one-shot call or the configured limit on a reusable handle.
+The inputs, row order and output shapes stay the same.
 
 | Call | In | Out | Single-sample equivalent |
 |---|---|---|---|
@@ -342,9 +342,9 @@ np.testing.assert_array_equal(np.concatenate(batch_counts), contact_counts)
 ```
 
 `run()` accepts the same inputs and `full` option as `DiscreteContactManager.contactTest_each`.
-`checker.run(..., threads=t)` uses at most `min(t, checker.threads)` workers for both the
-queries and the copies. Passing 1 runs on the caller. Omitting `threads` or passing `None`
-uses the configured limit, even after a call with a different value.
+`checker.run(..., threads=t)` lets at most `min(t, checker.threads)` workers compute queries
+or copy results at once. The pool keeps its configured size. Passing 1 runs on the caller.
+Omitting `threads` or passing `None` uses the configured limit again.
 
 The handle keeps its manager alive and checks for scene changes before workers start.
 
@@ -360,11 +360,10 @@ Keep the manager unchanged during a call. Calls on one handle run one at a time.
 different handles can run concurrently. A Python validator must never call `run()` on the
 handle that invoked it, because each call would wait for the other.
 
-At construction, `threads=None` uses the CPUs the process may run on. This is the affinity
-mask on Linux (`taskset`, a
-container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
-`docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
-defaults to `threads=1` and parallelises only when asked.
+At construction, `threads=None` uses the CPUs the process may run on. It reads the affinity
+mask on Linux (`taskset` or a container's cpuset) and hardware concurrency elsewhere. Pass
+`threads` explicitly under a CPU quota such as cgroup `cpu.max` or `docker --cpus`.
+The one-shot `contactTest_each` defaults to `threads=1`.
 
 When a handle uses at least two workers for two or more chunks, different workers take the
 first two chunks. The first worker starts immediately. If it finishes its chunk before a peer
