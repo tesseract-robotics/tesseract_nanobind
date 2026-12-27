@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Final
 
+import numpy as np
+
 from tesseract_robotics.command_language import Profile
 from tesseract_robotics.motion_planners_descartes import (
     DescartesDefaultMoveProfileD,
@@ -59,6 +61,37 @@ def goal_planner(
         if factory.startswith("Descartes")
     }
     return ns, _MOVE_KEYS[kind], next(iter(seeds)) if len(seeds) == 1 else None
+
+
+def same_goal_profile(saved: GoalProfile, current: GoalProfile) -> bool:
+    """Compare hard bounds and active axes even when native equality rounds them away."""
+    if type(saved) is not type(current) or saved != current:
+        return False
+    if isinstance(saved, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile) and isinstance(
+        current, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile
+    ):
+        return all(
+            before.enabled == after.enabled
+            and before.use_tolerance_override == after.use_tolerance_override
+            and np.array_equal(before.lower_tolerance, after.lower_tolerance)
+            and np.array_equal(before.upper_tolerance, after.upper_tolerance)
+            and np.array_equal(before.coeff, after.coeff)
+            for before, after in (
+                (saved.joint_constraint_config, current.joint_constraint_config),
+                (saved.cartesian_constraint_config, current.cartesian_constraint_config),
+            )
+        )
+    if isinstance(
+        saved, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF
+    ) and isinstance(current, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF):
+        return (
+            saved.target_pose_fixed == current.target_pose_fixed
+            and np.array_equal(saved.target_pose_sample_axis, current.target_pose_sample_axis)
+            and saved.target_pose_sample_resolution == current.target_pose_sample_resolution
+            and saved.target_pose_sample_min == current.target_pose_sample_min
+            and saved.target_pose_sample_max == current.target_pose_sample_max
+        )
+    return True
 
 
 def capture_profile(profile: Profile) -> GoalProfile:

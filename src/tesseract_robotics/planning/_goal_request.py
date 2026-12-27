@@ -11,7 +11,12 @@ from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultMoveProfile,
     TrajOptMoveProfile,
 )
-from tesseract_robotics.planning._goal_profiles import GoalProfile, capture_profile, goal_planner
+from tesseract_robotics.planning._goal_profiles import (
+    GoalProfile,
+    capture_profile,
+    goal_planner,
+    same_goal_profile,
+)
 from tesseract_robotics.planning.errors import GoalConfigurationError
 from tesseract_robotics.planning.profiles.names import STANDARD_PROFILE_NAMES
 from tesseract_robotics.scene_graph import SceneGraph
@@ -75,7 +80,8 @@ class GoalRequest:
             raise GoalConfigurationError(f"Unknown move profile {self.namespace}/{name}")
         if explicit is not None:
             key = profile.getKey()
-            if _settings(explicit, self.namespace, key, name, self.descartes) != profile:
+            current = _settings(explicit, self.namespace, key, name, self.descartes)
+            if not same_goal_profile(profile, current):
                 raise GoalConfigurationError(
                     f"Profile {self.namespace}/{name} differs from the run"
                 )
