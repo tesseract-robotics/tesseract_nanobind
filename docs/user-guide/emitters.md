@@ -185,6 +185,14 @@ ordered sequences. Mappings, sets and boolean entries raise
 Cartesian seed must pair one value with each name exactly once. Their column
 order can vary, including on the first move.
 
+!!! warning "Migrating positional targets"
+    Check the physical axis assignment before replaying an existing program.
+    If your cell calls axis 1 `joint_6` and axis 6 `joint_1`, pass
+    `joint_order=("joint_6", "joint_2", "joint_3", "joint_4", "joint_5", "joint_1")`.
+    Without that mapping, the value named `joint_1` goes to axis 1 even if
+    it was stored last. For coordinated RAPID, put the physical arm order
+    in `ExternalAxisLayout` instead.
+
 All emitters check arm positions, external positions and seed values before
 deriving posture or converting units. `core.NonFiniteAxisValueError` reports
 the one-based `move_index`, original `joint_name`, `field` and `value`.
