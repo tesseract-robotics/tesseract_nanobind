@@ -200,6 +200,9 @@ re-ranks a recording, for instance after the list changed.
 
 ## Batch workers
 
+See [Taskflow in Tesseract](../user-guide/taskflow.md) for the Python entry points
+and how the planner and batch calls divide work.
+
 The [batch API](../user-guide/batched.md#split-rows-across-threads) is synchronous.
 `common._common` owns the process-wide Taskflow executor. The other extension modules
 resolve two native operations from a named capsule at import with the GIL held.

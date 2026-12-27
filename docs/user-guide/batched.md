@@ -546,6 +546,8 @@ vectors and one-shot contact queries. The pool starts on demand with one worker 
 usable CPU. `threads` limits how many can work on **this call**. Concurrent calls can use
 different workers. [`ContactTestEach`](#keeping-the-workers-contacttesteach) retains its
 own pool and clones. [Task Composer](task-composer.md#run-a-pipeline) has its own executor.
+See [which workers run each call](taskflow.md#which-workers-run-my-code) when combining
+planning and batch computations.
 
 Forward kinematics, Jacobians and vector operations split the input into contiguous
 ranges. Inverse kinematics and [contact queries](#contact-queries) use dynamic
