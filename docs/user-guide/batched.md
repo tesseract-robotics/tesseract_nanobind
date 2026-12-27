@@ -310,7 +310,9 @@ How it works, and the rules it keeps:
 - **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
   that is not rigid raises `NotRotationError` naming `[m, k]`, `threads` outside 1 to 1024 raises
   `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
-  `setCollisionObjectsTransform`.
+  `setCollisionObjectsTransform`. If multiple queries raise, the exception for the earliest
+  input row reaches the caller. Workers may invoke validators out of order. The batch never
+  retries a row to choose its error.
 
 A Python `ContactResultValidator` on the request still works, but it takes the GIL for every
 pair it judges, so the threads take turns again. Keep validators in C++ (the ACM's) for a
@@ -548,8 +550,8 @@ own pool and clones. [Task Composer](task-composer.md#run-a-pipeline) has its ow
 Forward kinematics, Jacobians and vector operations split the input into contiguous
 ranges. Inverse kinematics and [contact queries](#contact-queries) use dynamic
 scheduling because some configurations take longer than others. IK still returns
-solutions and offsets in pose order. If several poses fail, the call waits for
-work in progress and raises the first error in input order.
+solutions and offsets in pose order. Both IK and contact queries wait for earlier
+rows to finish and raise the first error in input order.
 Keep input arrays and the scene unchanged until the call returns. Other Python threads
 can run while the caller waits. More workers can cost more time on a busy machine.
 

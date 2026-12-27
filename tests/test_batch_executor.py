@@ -8,11 +8,16 @@ import pytest
 from tesseract_robotics import kinematics
 from tesseract_robotics.collision import (
     ContactRequest,
+    ContactResult,
+    ContactResultValidator,
+    ContactTestEach,
     ContactTestType,
     DiscreteContactManager,
 )
-from tesseract_robotics.common import norm_each
+from tesseract_robotics.common import Isometry3d, norm_each
+from tesseract_robotics.geometry import Sphere
 
+from .contact_manager_backends import ContactManager
 from .tesseract_collision.test_contact_test_each import CONFIGS, MOVING, _configurations, _scene
 from .tesseract_collision.test_contact_test_each_handle import _RecordThreads, _usable_cpus
 from .tesseract_environment.test_tesseract_environment import _fresh_env
@@ -83,6 +88,54 @@ def test_range_errors_drain_all_work_and_raise_in_input_order() -> None:
         assert completed[0] != 0
     kinematics._visit_batch_ranges(ROWS, REQUESTED, lambda a, b: completed.remove(a))
     assert not completed
+
+
+def test_contact_errors_follow_input_order(contact_manager: ContactManager) -> None:
+    """Make the second chunk fail before the first, then reuse the same checker."""
+    radius_m = 0.1
+    for link in ("probe", "obstacle"):
+        assert contact_manager.addCollisionObject(link, 0, [Sphere(radius_m)], [Isometry3d()])
+    contact_manager.setActiveCollisionObjects(["probe"])
+    poses = np.tile(np.eye(4), (CONFIGS, 1, 1, 1))
+    # Separate the chunks by penetration depth, independent of the order of the links.
+    deep_m, shallow_m = radius_m, radius_m / 2
+    split_m = (deep_m + shallow_m) / 2
+    poses[: ContactTestEach.chunk, 0, 0, 3] = 2 * radius_m - deep_m
+    poses[ContactTestEach.chunk :, 0, 0, 3] = 2 * radius_m - shallow_m
+    discrete = isinstance(contact_manager, DiscreteContactManager)
+    stacks = (poses,) if discrete else (poses, poses)
+    checks = [(contact_manager.contactTest_each, min(2, _usable_cpus()))]
+    if discrete:
+        checks.append((ContactTestEach(contact_manager, threads=2).run, 2))
+
+    class Reject(ContactResultValidator):
+        def __init__(self, workers: int) -> None:
+            super().__init__()
+            self.workers = workers
+            self.later = threading.Event()
+            self.deep_calls = 0
+
+        def __call__(self, result: ContactResult) -> bool:
+            if result.distance > -split_m:
+                self.later.set()
+                raise ArithmeticError("later chunk")
+            self.deep_calls += 1
+            if self.deep_calls == 1:
+                # Row 1 must still run after a later chunk has failed.
+                if self.workers > 1:
+                    assert self.later.wait(RENDEZVOUS_SECONDS)
+                return True
+            raise ArithmeticError("first chunk")
+
+    for check, workers in checks:
+        request = ContactRequest(ContactTestType.ALL)
+        validator = Reject(workers)
+        request.is_valid = validator
+        with pytest.raises(ArithmeticError, match="^first chunk$"):
+            check(["probe"], *stacks, request, threads=workers)
+        assert validator.deep_calls == 2  # rows 0 and 1, each exactly once
+        _, offsets = check(["probe"], *stacks, ContactRequest(ContactTestType.ALL), threads=workers)
+        np.testing.assert_array_equal(offsets, np.arange(CONFIGS + 1))
 
 
 def test_ik_balances_slow_poses_and_reports_the_first_failing_chunk() -> None:

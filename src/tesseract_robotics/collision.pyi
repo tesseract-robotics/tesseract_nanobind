@@ -885,7 +885,8 @@ class DiscreteContactManager:
         Workers claim chunks of `ContactTestEach.chunk` configurations on a shared pool.
         With one thread or fewer than `ContactTestEach.inline_below` configurations, the
         caller runs the batch inline. The GIL is released from cloning through the final
-        copy. A Python validator reacquires it for each callback. To reuse clones and
+        copy. A Python validator reacquires it for each callback. Callbacks can run out
+        of order. The earliest failing input row supplies the exception. To reuse clones and
         buffers between calls, keep a `ContactTestEach` handle.
 
         Args:
@@ -1123,6 +1124,7 @@ class ContinuousContactManager:
         The manager stays unchanged. Workers use private clones and the same dynamic scheduling
         as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until
         the call returns. The GIL is released for the batch, except for Python callbacks.
+        If multiple sweeps raise, the exception comes from the earliest failing input row.
 
         Args:
             ids: K moving object IDs (LinkId or str), in column order.

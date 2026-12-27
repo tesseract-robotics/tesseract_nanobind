@@ -361,9 +361,9 @@ struct Stats {
 //     order, objects, first_seen) begin_call, finish_call)         order, objects), after phase 1
 //   next_test_, next_copy_        lanes: compare-exchange (atomic) lanes
 //   spans_[m]                     the one lane that claimed m      numbering, copy tasks
-//   failed_                       any task (atomic: a hint; the    every task, to stop early
-//                                 error itself is error_)
-//   error_                        any task, under error_mutex_     calling thread, after the graph
+//   first_failed_chunk_           test lanes, under error_mutex_   test lanes, to stop later rows
+//   error_                        test lanes under error_mutex_,   numbering after the tests,
+//                                 then numbering alone             calling thread after the graph
 //   first_, seen_, link_of_,      numbering                        copy tasks; calling thread
 //     collected_, tested_
 //   stats_, clones_built_,        calling thread, under mutex_     stats(), under mutex_
@@ -439,7 +439,7 @@ public:
         for (const auto& lane : lane_state_) lane->begin_call();
         next_test_ = 0;
         next_copy_ = 0;
-        failed_ = false;
+        first_failed_chunk_ = configurations_;
         collected_.reset();
         tested_ = Clock::time_point{};
         const std::size_t call_lanes = (std::min)(lanes_, max_threads);
@@ -650,7 +650,8 @@ private:
         std::size_t begin = 0;
         std::size_t end = 0;
         try {
-            while (!failed_ && claim(next_test_, begin, end)) {
+            while (first_failed_chunk_.load(std::memory_order_relaxed) == configurations_ &&
+                   claim(next_test_, begin, end)) {
                 const auto chunk_start = Clock::now();
                 if (!lane.used) {
                     // The second claim starts at the end of the first, even for guided claims.
@@ -658,7 +659,10 @@ private:
                     if (need_peer && begin == claim_size(configurations_)) own_->notify_first();
                     prepare(lane);
                 }
-                for (std::size_t m = begin; m < end && !failed_; ++m) test(lane, l, m);
+                for (std::size_t m = begin; m < end; ++m) {
+                    if (m >= first_failed_chunk_.load(std::memory_order_relaxed)) break;
+                    test(lane, l, m);
+                }
                 lane.finished = Clock::now();
                 lane.busy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(lane.finished - chunk_start).count();
                 if (begin == 0 && need_peer) own_->wait_for_peer(next_test_, end);
@@ -668,7 +672,7 @@ private:
             // clone's state is the backend's guess. Both go; the next call clones afresh.
             lane.results.clear();
             lane.clone.reset();
-            fail(std::current_exception());
+            fail(begin, std::current_exception());
         }
     }
 
@@ -732,7 +736,7 @@ private:
 
     // Phase 2, one task: offsets, link numbering, output buffers.
     void number() {
-        if (failed_) return;
+        if (error_) return;
         try {
             const auto numbering_start = Clock::now();
             tested_ = numbering_start;
@@ -766,13 +770,13 @@ private:
             collected_.emplace(Collected{ contact_arrays::ContactBuffers(total, fields_), std::move(offsets),
                                           std::move(links) });
         } catch (...) {
-            fail(std::current_exception());
+            error_ = std::current_exception();
         }
     }
 
     // Phase 3 on one lane: claims configurations and copies their rows to the output.
     void run_copies() {
-        if (failed_ || !collected_) return;
+        if (!collected_) return;
         contact_arrays::ContactBuffers& buffers = collected_->buffers;
         const std::int64_t* offsets = collected_->offsets.get();
         std::size_t begin = 0;
@@ -790,10 +794,15 @@ private:
             }
     }
 
-    void fail(std::exception_ptr error) {
+    // Chunks are claimed in order and each lane visits its chunk in order. Earlier
+    // chunks are already in flight or done. Let them finish without replaying a
+    // validator. Release any displaced Python exception after dropping the lock.
+    void fail(std::size_t begin, std::exception_ptr error) {
         const std::scoped_lock lock(error_mutex_);
-        if (!error_) error_ = std::move(error);
-        failed_ = true;
+        if (begin < first_failed_chunk_.load(std::memory_order_relaxed)) {
+            std::swap(error_, error);
+            first_failed_chunk_.store(begin, std::memory_order_relaxed);
+        }
     }
 
     // After the graph, every lane idle: the stats, then the release policy.
@@ -858,7 +867,7 @@ private:
     std::vector<std::int32_t> seen_;  // number(): the objects met, in order of first appearance
     std::vector<std::int32_t> link_of_;  // number(): link_of_[o], object o's index in links
     std::optional<Collected> collected_;  // number(): the output, filled by phase 3
-    std::atomic<bool> failed_{ false };
+    std::atomic<std::size_t> first_failed_chunk_{ 0 };
     std::mutex error_mutex_;
     std::exception_ptr error_;
 };
@@ -881,7 +890,8 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "Workers claim chunks of `ContactTestEach.chunk` configurations on a shared pool.\n"
     "With one thread or fewer than `ContactTestEach.inline_below` configurations, the\n"
     "caller runs the batch inline. The GIL is released from cloning through the final\n"
-    "copy. A Python validator reacquires it for each callback. To reuse clones and\n"
+    "copy. A Python validator reacquires it for each callback. Callbacks can run out\n"
+    "of order. The earliest failing input row supplies the exception. To reuse clones and\n"
     "buffers between calls, keep a `ContactTestEach` handle.\n\n"
     "Args:\n"
     "    ids: K object ids (LinkId or str); an id this manager does not hold is skipped.\n"
@@ -907,7 +917,8 @@ constexpr const char* SWEEP_TEST_EACH_DOC =
     "setCollisionObjectsTransform and calls contactTest once. No sweep joins adjacent rows.\n"
     "The manager stays unchanged. Workers use private clones and the same dynamic scheduling\n"
     "as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until\n"
-    "the call returns. The GIL is released for the batch, except for Python callbacks.\n\n"
+    "the call returns. The GIL is released for the batch, except for Python callbacks.\n"
+    "If multiple sweeps raise, the exception comes from the earliest failing input row.\n\n"
     "Args:\n"
     "    ids: K moving object IDs (LinkId or str), in column order.\n"
     "    starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.\n"
