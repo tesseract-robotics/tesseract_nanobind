@@ -36,6 +36,7 @@ from numpy.typing import NDArray
 if TYPE_CHECKING:
     from tesseract_robotics.planning.core import Robot
 
+import tesseract_robotics.planning.errors as errors
 from tesseract_robotics.command_language import (
     CompositeInstruction,
     ProfileDictionary,
@@ -48,8 +49,6 @@ from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
     DuplicateJointError,
-    InvalidInFlightLimitError,
-    InvalidProgramSequenceError,
     InvalidThreadCountError,
     JointCountMismatchError,
     JointNamesRequiredError,
@@ -57,7 +56,6 @@ from tesseract_robotics.planning.errors import (
     NonFiniteJointValueError,
     PipelineLayoutError,
     PipelineWarmupError,
-    PlanEachFromWorkerError,
     UnknownPipelineError,
     UnsupportedTrajectoryWaypointError,
 )
@@ -652,9 +650,9 @@ class TaskComposer:
             or not isinstance(max_in_flight, int)
             or max_in_flight < 1
         ):
-            raise InvalidInFlightLimitError("max_in_flight must be a positive integer")
+            raise errors.InvalidInFlightLimitError("max_in_flight must be a positive integer")
         if not isinstance(programs, Sequence) or isinstance(programs, (str, bytes)):
-            raise InvalidProgramSequenceError(
+            raise errors.InvalidProgramSequenceError(
                 "programs must be an ordered sequence of motion programs"
             )
         count = len(programs)
@@ -664,7 +662,9 @@ class TaskComposer:
         # A callback waiting for a free batch slot can park the last worker.
         # Native graph joins use a separate cooperative wait inside Taskflow.
         if isinstance(executor, TaskflowTaskComposerExecutor) and executor.isWorkerThread():
-            raise PlanEachFromWorkerError("A worker cannot call plan_each() on its own executor")
+            raise errors.PlanEachFromWorkerError(
+                "A worker cannot call plan_each() on its own executor"
+            )
         workers = executor.getWorkerCount()
         limit = min(workers, count, max_in_flight if max_in_flight is not None else workers)
         running: dict[int, tuple[TaskComposerFuture, str]] = {}
@@ -679,7 +679,7 @@ class TaskComposer:
             for index, program in enumerate(programs):
                 with _at_program(index):
                     if not isinstance(program, MotionProgram | CompositeInstruction):
-                        raise InvalidProgramSequenceError(
+                        raise errors.InvalidProgramSequenceError(
                             f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
                         )
                     if limit == 1:
