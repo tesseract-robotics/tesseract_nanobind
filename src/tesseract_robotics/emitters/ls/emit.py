@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from tesseract_robotics.command_language import CompositeInstruction
 
@@ -21,13 +21,18 @@ def emit_ls(
     profiles: Mapping[str, LsProfile],
     *,
     frames: FrameBinding[int, int],
+    joint_order: Sequence[str] | None = None,
     config: FanucConfigResolver | None = None,
     program_name: str | None = None,
 ) -> EmittedProgram:
     """Emit a Fanuc LS (TP ASCII) `.ls` from a tesseract `CompositeInstruction`.
 
     Args:
-        composite: Planned or authored program (Cartesian or joint moves).
+        composite: `JointWaypoint` moves, seeded LINEAR or FREESPACE
+            `CartesianWaypoint` moves, waits, timers and numbered digital or analog outputs.
+            The default TrajOpt pipeline returns unsupported `StateWaypoint` samples.
+        joint_order: Six arm names in controller order, defaulting to `joint_1`
+            through `joint_6`.
         profiles: tesseract profile name to `LsProfile`; every move's profile must
             be present.
         frames: Binding of working frames to UF numbers and TCP frames to UT
@@ -47,11 +52,13 @@ def emit_ls(
         UnboundFrameError: a move's frame is not in `frames`.
         MissingConfigurationError: a Cartesian move without seed joints or without
             a `config` resolver.
-        ExternalAxisError: a move carries more than six axes.
-        UnsupportedInstructionError: CIRCULAR moves, tool changes, named signals.
+        InvalidLayoutError: invalid controller order.
+        UncoordinatedTargetError: a target or seed does not match the axis order.
+        UnsupportedInstructionError: state waypoints, CIRCULAR Cartesian moves,
+            tool changes, named signals.
         IdentifierError: the program name is not a legal TP program name.
     """
-    ir = lower(composite)
+    ir = lower(composite, joint_order=joint_order)
     name = program_name or ir.name
     identity = EmitIdentity.build(
         ir,

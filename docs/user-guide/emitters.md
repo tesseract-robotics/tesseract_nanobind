@@ -1,15 +1,24 @@
 # Program emitters
 
-`tesseract_robotics.emitters` turns a planned or hand-authored
+`tesseract_robotics.emitters` turns an authored
 `CompositeInstruction` into controller-native robot programs for five
 dialects: ABB RAPID, KUKA KRL, Fanuc TP (LS), Yaskawa INFORM (JBI) and
 Universal Robots URScript.
 
-The governing rule: an emitted program must not move differently from the plan.
-So the emitter never guesses a value the controller needs. Each move's frames
-travel with it and resolve through a caller-supplied binding; robot
-configuration bits are computed exactly from the waypoint's seed joints, or the
-emit raises a named error. Unit conversion, precision, identifiers and comment
+Use `MotionProgram.to_composite_instruction()` as in the KRL example below.
+All five formats accept `JointWaypoint` moves, waits, timers and digital or
+analog outputs. The robot configuration table below lists which
+`CartesianWaypoint` moves each format accepts.
+
+The default `plan_freespace` TrajOpt pipeline puts timed `StateWaypoint`
+samples in `result.raw_results`. All five emitters raise
+`UnsupportedInstructionError` with the one-based move number across nested
+programs. No partial program is returned. Exporting the authored targets
+does not reproduce the planned path, timing or blending.
+
+Each move's frames resolve through a caller-supplied binding. The emitter
+computes required configuration bits from the waypoint's seed joints or
+raises a named error. Unit conversion, precision, identifiers and comment
 text follow one rule set per dialect, cited from the vendor manuals below.
 
 ## Architecture
@@ -116,9 +125,8 @@ the move raises `MissingConfigurationError`.
 
 !!! note "Joint moves are joint-interpolated"
     A tesseract joint waypoint becomes the dialect's joint move (`MoveAbsJ`,
-    `PTP`, `J`, `MOVJ`, `movej`) whatever its `MoveInstructionType`. For a
-    planner's dense output that is the plan; a sparse `LINEAR` joint waypoint
-    would need forward kinematics to become a linear move.
+    `PTP`, `J`, `MOVJ`, `movej`) whatever its `MoveInstructionType`. Use a
+    supported `LINEAR` Cartesian waypoint for a straight TCP path.
 
 ## Units and precision
 
@@ -165,13 +173,24 @@ than map a name to a number. Analog outputs: RAPID `SetAO`, KRL `$ANOUT[i]`,
 LS `AO[i]`, JBI `AOUT AO#(1..40)` within ±14 V, URScript
 `set_standard_analog_out(0..1, level in [0, 1])`.
 
+## Controller order
+
+For a plain six-axis arm, the default order is exactly `joint_1`, `joint_2`,
+`joint_3`, `joint_4`, `joint_5`, `joint_6`. For other names or assignments,
+pass the names of physical axes 1–6 to any of the five emitters, for example
+`joint_order=("waist", "shoulder", "elbow", "roll", "pitch", "yaw")`.
+Use that same order for JBI calibration. Every joint target and every supplied
+Cartesian seed must pair one value with each name exactly once. Their column
+order can vary, including on the first move.
+
 ## External axes
 
-RAPID takes an `ExternalAxisLayout` (`emit_rapid(external_axes=...)`): joint
-vectors split by joint name into six robax and up to six `eax` values (mm for
-LINEAR, deg for ROTARY). Coordinated Cartesian targets raise: a tesseract
-`CartesianWaypoint` stores no external-axis target. The other dialects emit six
-axes and raise `ExternalAxisError` on more.
+RAPID also accepts `external_axes=ExternalAxisLayout.build(arm_names, specs)`
+in place of `joint_order`. Use an empty sequence of specs for a plain arm.
+Up to six specs assign `eax` slots in order. LINEAR values convert from metres
+to millimetres and ROTARY values from radians to degrees. Coordinated Cartesian
+targets raise because a `CartesianWaypoint` stores no external-axis target.
+The other formats accept only the six arm joints.
 
 ## Example: KUKA KRL
 
@@ -189,7 +208,7 @@ composite = program.to_composite_instruction(joint_names=joint_names)
 
 profiles = {"approach": KrlProfile.build(), "weld": KrlProfile.build(cp_speed_mms=100.0)}
 frames = krl_frames(bases={"base_link": KrlNullFrame.NULLFRAME}, tools={"tool0": 1})
-result = emit_krl(composite, profiles, frames=frames, program_name="WELD_01")
+result = emit_krl(composite, profiles, frames=frames, joint_order=joint_names, program_name="WELD_01")
 result.write_to("out")  # writes out/WELD_01.src
 print(result.text)
 ```
@@ -214,10 +233,13 @@ END
 ```python
 from tesseract_robotics.emitters import OpwParameters, OpwPostureSolver
 from tesseract_robotics.emitters.rapid import RapidProfile, emit_rapid, rapid_frames
-from tesseract_robotics.common import JointState
+from tesseract_robotics import get_tesseract_resource_path
+from tesseract_robotics.common import GeneralResourceLocator, JointState
+from tesseract_robotics.planning import Robot
 
-# RAPID's confdata comes from each Cartesian waypoint's seed joints. A planned program carries
-# them; this hand-built one gets its IK solution as the seed.
+# Continue the KRL example. Seed the authored Cartesian target for RAPID confdata.
+locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
+robot = Robot.from_tesseract_support("abb_irb2400", locator)
 weld = composite[1].asMoveInstruction().getWaypoint().asCartesianWaypoint()
 weld.setSeed(JointState(joint_names, robot.ik("manipulator", weld.getTransform(), "tool0")))
 

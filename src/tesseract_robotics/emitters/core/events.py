@@ -30,9 +30,7 @@ class JointMove:
     """Absolute joint-space move.
 
     Attributes:
-        joints: The arm axes in radians. Without an external-axis layout this is
-            the full waypoint vector; backends that emit only six axes raise
-            `ExternalAxisError` on more.
+        joints: The six arm angles in radians, in controller order.
         profile: tesseract profile name.
         frames: The move's frames (the tool is still selected for joint moves).
         external_axes: SI external-axis values split off by `lower()` when a
@@ -53,8 +51,8 @@ class CartesianMove:
         target: TCP pose in the working frame, tagged with its frames.
         kind: LINEAR or FREESPACE interpolation.
         profile: tesseract profile name.
-        seed_joints: The waypoint's seed joints (radians, arm axes only when a
-            layout split them), or `None` when the waypoint carries none. Backends
+        seed_joints: The six arm angles in radians, in controller order, or
+            `None` when the waypoint carries no seed. Backends
             derive the controller's configuration bits from it; it is never
             emitted as the target.
         external_axes: SI external-axis values for the target's external-axis

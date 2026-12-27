@@ -43,6 +43,7 @@ from ..core.events import (
     ToolChange,
     WaitDigital,
 )
+from ..core.external_axes import require_arm_only
 from ..core.frames import FrameBinding, MoveFrames
 from ..core.identity import EmitIdentity
 from .ls_writer import (
@@ -138,6 +139,7 @@ class LsBackend(ProgramBackend):
             CommentLine(self._next_line(), line)
 
     def move_joint(self, m: JointMove) -> None:
+        require_arm_only(m.external_axes, BRAND)
         self._move_index += 1
         profile = self._profile(m.profile)
         block_frames = (self._select_user_frame(m.frames), self._select_tool(m.frames))
@@ -152,6 +154,7 @@ class LsBackend(ProgramBackend):
         self._positions.append(PosEntry(index, block))
 
     def move_cartesian(self, m: CartesianMove) -> None:
+        require_arm_only(m.external_axes, BRAND)
         self._move_index += 1
         profile = self._profile(m.profile)
         config = self._config_string(m)
