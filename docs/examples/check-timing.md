@@ -65,9 +65,13 @@ unchanged during the check. To inspect the poses, use
 
 Translation chords bound travel from below. With one active rotary joint on
 the relative chain, the angular bound uses its unwrapped displacement. A turn
-from −2.9 to +2.9 rad therefore needs at least 5.8 s at 1 rad/s. With multiple
-rotary joints, rotations can cancel. The shortest angle between orientations
-gives a weaker bound and can miss whole turns.
+from −2.9 to +2.9 rad therefore needs at least 5.8 s at 1 rad/s. The angular
+acceleration check keeps the direction of both endpoint velocities. For example,
+starting and ending at −0.4 rad/s with a 2 rad/s² cap, the fastest possible
+reversal reaches +0.6 rad/s halfway through a one-second interval. The net
+turn can be at most +0.1 rad. With multiple rotary joints, rotations can
+cancel. The shortest angle between orientations gives a weaker bound and
+can miss whole turns.
 
 `acceleration_m_s2` limits the full linear acceleration, including normal
 acceleration. It needs three positions or an endpoint velocity. If you supply

@@ -18,6 +18,7 @@ from tesseract_robotics.planning._timing_bounds import (
     Vector,
     _check,
     _check_ramps,
+    _check_signed_ramps,
     _finite,
     _Sample,
 )
@@ -175,6 +176,23 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
             if angular is not None and first is not None and last is not None:
                 bound = math.hypot(*(last.angular_rad_s - first.angular_rad_s)) / dt
                 _check(interval + " angular acceleration bound", bound, angular, "rad/s²")
+                if single_axis is not None:
+                    # The angular displacement and rates share one signed axis,
+                    # even when the working frame is on the moving branch.
+                    a, b = rows[i], rows[i + 1]
+                    if a.v is None or b.v is None:
+                        raise UnsupportedTimingError(f"{interval} needs velocities")
+                    _check_signed_ramps(
+                        interval + " angular travel bound",
+                        b.q[single_axis] - a.q[single_axis],
+                        dt,
+                        a.v[single_axis],
+                        b.v[single_axis],
+                        velocity=cap.angular_speed_rad_s,
+                        acceleration=angular,
+                        unit="rad",
+                    )
+                    continue
                 _check_ramps(
                     interval + " angular travel bound",
                     angle,
