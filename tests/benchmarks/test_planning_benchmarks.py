@@ -10,51 +10,18 @@ Save JSON: pytest tests/benchmarks/ --benchmark-only --benchmark-json=results.js
 """
 
 import os
-from collections.abc import Callable
-from dataclasses import dataclass
+from functools import partial
 
 import pytest
 
-from tesseract_robotics.examples.basic_cartesian_example import run as basic_cartesian_example
-from tesseract_robotics.examples.car_seat_example import run as car_seat_example
-from tesseract_robotics.examples.chain_example import run as chain_example
-from tesseract_robotics.examples.freespace_hybrid_example import run as freespace_hybrid_example
-from tesseract_robotics.examples.freespace_ompl_example import run as freespace_ompl_example
-from tesseract_robotics.examples.glass_upright_example import run as glass_upright_example
-from tesseract_robotics.examples.online_planning_example import run as online_planning_example
-from tesseract_robotics.examples.pick_and_place_example import run as pick_and_place_example
-from tesseract_robotics.examples.raster_example import run as raster_example
 from tesseract_robotics.planning import TaskComposer
 
-from .plan_each_cases import CLEAR, WORKERS, checked_planning_call, make_scene
+from .plan_each_cases import CLEAR, benchmark_independent_plans
+from .planning_cases import EXAMPLES, FREESPACE_EXAMPLES, Case
 from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
 from .planning_requests import check_plans
 
 pytestmark = pytest.mark.benchmark(timer=solve_timer)
-
-
-@dataclass(frozen=True)
-class Case:
-    """A planning example and whether its pick phase deliberately makes contact."""
-
-    run: Callable[..., object]
-    pick_contact: bool = False
-
-    def __str__(self) -> str:
-        return self.run.__module__.rsplit(".", 1)[-1]
-
-
-EXAMPLES = [
-    Case(freespace_ompl_example),
-    Case(pick_and_place_example, pick_contact=True),
-    Case(car_seat_example, pick_contact=True),
-    Case(glass_upright_example),
-    Case(basic_cartesian_example),
-    Case(raster_example),
-    Case(online_planning_example),
-    Case(chain_example),
-    Case(freespace_hybrid_example),
-]
 
 
 @pytest.fixture(scope="module")
@@ -72,11 +39,7 @@ class TestExampleBenchmarks:
     ) -> None:
         benchmark.extra_info.update(example=str(case), cpus=os.cpu_count())
 
-        def run(round_: PlanningRound) -> None:
-            with check_plans(composer, round_, pick_contact=case.pick_contact):
-                case.run(composer=composer)
-
-        benchmark_plans(benchmark, run)
+        benchmark_plans(benchmark, partial(case.run_checked, composer))
 
 
 @pytest.mark.parametrize("pipeline", ["TrajOptPipeline", "OMPLPipeline"])
@@ -86,15 +49,7 @@ def test_independent_plans(
     benchmark: PlanningBenchmark, pipeline: str, count: int, batched: bool
 ) -> None:
     """Same scene, requests, profiles and worker budget for both entry points."""
-    robot = make_scene()
-    requests = CLEAR[:count]
-    run = checked_planning_call(robot, pipeline, requests, batched=batched)
-    benchmark.extra_info.update(requests=count, workers=WORKERS, pipeline=pipeline)
-    benchmark_plans(benchmark, run)
-
-
-# Examples whose problem the FreespacePipeline solves and whose planner count `run()` applies.
-FREESPACE_EXAMPLES = [Case(freespace_ompl_example), Case(freespace_hybrid_example)]
+    benchmark_independent_plans(benchmark, pipeline, count, batched)
 
 
 class TestOMPLScaling:
