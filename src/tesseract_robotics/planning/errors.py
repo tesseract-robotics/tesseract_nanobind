@@ -73,6 +73,10 @@ class InvalidProgramSequenceError(TypeError):
     """A batch is unordered or contains something other than a motion program."""
 
 
+class PlanEachFromWorkerError(RuntimeError):
+    """A callback tried to orchestrate a batch on its own Taskflow executor."""
+
+
 class InvalidTargetError(ValueError):
     """A motion target is built from inconsistent or missing fields."""
 

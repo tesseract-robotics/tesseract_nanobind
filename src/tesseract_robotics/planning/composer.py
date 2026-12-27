@@ -57,6 +57,7 @@ from tesseract_robotics.planning.errors import (
     NonFiniteJointValueError,
     PipelineLayoutError,
     PipelineWarmupError,
+    PlanEachFromWorkerError,
     UnknownPipelineError,
     UnsupportedTrajectoryWaypointError,
 )
@@ -641,6 +642,8 @@ class TaskComposer:
         Raises:
             InvalidProgramSequenceError: An unordered input or a non-program element.
             InvalidInFlightLimitError: A non-integer or non-positive limit.
+            PlanEachFromWorkerError: A Taskflow worker tried to start a nonempty
+                batch on its own executor.
 
         Started requests finish before an exception from `plan()` propagates.
         """
@@ -657,7 +660,12 @@ class TaskComposer:
         count = len(programs)
         if not count:
             return []
-        workers = self.executor.getWorkerCount()
+        executor = self.executor
+        # A callback waiting for a free batch slot can park the last worker.
+        # Native graph joins use a separate cooperative wait inside Taskflow.
+        if isinstance(executor, TaskflowTaskComposerExecutor) and executor.isWorkerThread():
+            raise PlanEachFromWorkerError("A worker cannot call plan_each() on its own executor")
+        workers = executor.getWorkerCount()
         limit = min(workers, count, max_in_flight if max_in_flight is not None else workers)
         running: dict[int, tuple[TaskComposerFuture, str]] = {}
         results: dict[int, PlanningResult] = {}
