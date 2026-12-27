@@ -142,7 +142,7 @@ noise (a pose stored from float32 math) back onto SO(3).
 from tesseract_robotics.common import Quaterniond, nearest_rotation
 
 R = nearest_rotation(noisy_rotation)  # (3, 3) float64, det +1
-q = Quaterniond(R)                    # passes the orthonormality check
+q = Quaterniond(R)                    # accepts the projected rotation
 ```
 
 - The result is always a proper rotation (det +1). For a reflection (det(M) < 0) it is the
@@ -157,19 +157,24 @@ q = Quaterniond(R)                    # passes the orthonormality check
 
 ### Rigidity readouts
 
-The checks that accept a matrix as a rotation, in Eigen: `orthonormality_residual(R)` is
-`max|RᵀR − I|` of a 3x3 (0 for an exact rotation) and `determinant(R)` its determinant. The stack
-forms read the rotation block of each transform of an `(M, 4, 4)` stack, and `norm_each` the norm
-of each row of an `(N, 3)` array.
+A rotation must be finite and have both `max|RᵀR − I| <= EIGEN_DEFAULT_PREC` and
+`determinant(R) > 0`. A reflection such as `diag(-1, 1, 1)` has zero orthonormality
+residual but a determinant of −1. Constructors and rotation setters raise
+`NotRotationError` on a reflection. Use `nearest_rotation` explicitly to request a projection.
+
+The readouts below inspect the rotation blocks of an `(M, 4, 4)` stack, even on invalid input.
+An `Isometry3d` also requires a finite translation and the exact bottom row `[0, 0, 0, 1]`.
+For an `(N, 3)` array of vectors, `norm_each` gives the norm of each row.
 
 ```python
 from tesseract_robotics.common import (
+    EIGEN_DEFAULT_PREC,
     orthonormality_residual_each,
     rotation_determinant_each,
 )
 
-residual = orthonormality_residual_each(stack)  # (M,): row i bitwise orthonormality_residual(stack[i, :3, :3])
-proper = rotation_determinant_each(stack) > 0.0  # (M,): row i bitwise determinant(stack[i, :3, :3])
+residual = orthonormality_residual_each(stack)
+proper = (residual <= EIGEN_DEFAULT_PREC) & (rotation_determinant_each(stack) > 0.0)
 ```
 
 ## Frame and error math

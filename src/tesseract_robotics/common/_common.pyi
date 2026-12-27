@@ -361,7 +361,7 @@ def apply_directions_each(transforms: Annotated[NDArray[numpy.float64], dict(sha
 
 class NotRotationError(ValueError):
     """
-    A matrix offered as a rotation (or rigid transform) is not one: max|RᵀR − I| above EIGEN_DEFAULT_PREC, a non-finite entry, or a bottom row other than [0, 0, 0, 1].
+    A matrix offered as a rotation (or rigid transform) is not one: max|RᵀR − I| above EIGEN_DEFAULT_PREC, a non-positive determinant, a non-finite entry, or a bottom row other than [0, 0, 0, 1].
     """
 
 class DegenerateRotationError(ValueError):

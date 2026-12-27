@@ -30,9 +30,12 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 | `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
-in the group calls. FK and Jacobians raise `KeyError` for links outside the group. IK and
-contact queries check the transforms before starting the batch and report the index of a
-non-rigid pose in `NotRotationError`.
+in the group calls. FK and Jacobians raise `KeyError` for links outside the group.
+
+Composition, direction transforms, IK and collision operations check each pose as
+`Isometry3d(matrix)` does. A non-rigid pose, including a reflection, rejects the whole
+call with `NotRotationError` naming its index. Use `orthonormality_residual_each` and
+`rotation_determinant_each` to inspect defective rotation blocks.
 
 ## Forward kinematics
 
@@ -550,6 +553,17 @@ result is bitwise the serial one for FK, Jacobians and IK
     ```
 
 ## Performance
+
+The December 5 figures below predate per-pose validation. On December 27, checking
+each pose added about 11 ns per row on an Apple M1 Max with Python 3.12. The comparison
+used 100,000 contiguous `float64` poses with a fixed rotation and random translations,
+and one random direction per pose. Each value is the median of seven trials of ten calls.
+
+| Operation | Before validation | With validation |
+|---|---:|---:|
+| `compose_each` | 12.5 ns | 22.9 ns |
+| `precompose_each` | 12.0 ns | 22.6 ns |
+| `apply_directions_each` | 6.1 ns | 17.2 ns |
 
 Measured on 2026-12-05 on an Apple M1 Max (10 cores) with Python 3.14, against the ABB IRB2400
 (6 joints, OPW IK), with tesseract at `7473cee5` (tesseract#1430 included). Each case times 1000

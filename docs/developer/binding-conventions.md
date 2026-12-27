@@ -69,10 +69,12 @@ code carries it explicitly instead: the emitters' `FramedPose` pairs a pose with
 - Scalar-last quaternions everywhere: `[qx, qy, qz, qw]`. `Quaterniond` has no positional
   four-scalar constructor (Eigen's is scalar-first); use `Quaterniond.from_xyzw(...)` or
   `Quaterniond([x, y, z, w])`.
-- A rigid-transform type holds a rigid transform: `Isometry3d(matrix)` and
-  `Quaterniond(rotation_matrix)` refuse a non-orthonormal rotation block (`NotRotationError`);
-  a non-unit quaternion or axis names the rotation of its direction and is normalized; a zero
-  one raises `DegenerateRotationError`. Every member that turns a `Quaterniond` into a rotation
+- Scalar and batched pose inputs share the checks in `src/bindings/transform_stack.h`.
+  A rotation must be finite, have positive determinant and satisfy
+  `max|RᵀR − I| <= EIGEN_DEFAULT_PREC`. A rigid transform also requires a finite translation
+  and bottom row `[0, 0, 0, 1]`. Invalid matrices raise `NotRotationError`.
+  A non-unit quaternion or axis names the rotation of its direction and is normalized.
+  A zero one raises `DegenerateRotationError`. Every member that turns a `Quaterniond` into a rotation
   (the `Isometry3d` constructors, `*`, `rotate`, `prerotate`, `AngleAxisd(q)`, `toRotationMatrix`,
   `to_rpy`, `eulerAngles`, `q * v`) converts the same quaternion, through one helper
   (`unit_quaternion`, `src/bindings/common_eigen.cpp`): `q` as given when
