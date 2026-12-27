@@ -23,7 +23,7 @@ from tesseract_robotics.planning.profiles import create_ompl_default_profiles
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
 
 from ..planning_validity import JOINT_GOAL_TOL_RAD, JointGoal, assert_trajectory_valid
-from .planning_measurements import PlanningRound
+from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans
 
 BaseAngleRad = NewType("BaseAngleRad", float)
 type Request = tuple[JointGoal, JointGoal]
@@ -134,3 +134,14 @@ def checked_planning_call(
         for program, check in zip(programs, checks, strict=True)
     ]
     return lambda sample: sample.solve_series(calls)
+
+
+def benchmark_independent_plans(
+    benchmark: PlanningBenchmark, pipeline: str, count: int, batched: bool
+) -> None:
+    """Apply identical accounting to the scalar and batched ABB requests."""
+    robot = make_scene()
+    requests = CLEAR[:count]
+    run = checked_planning_call(robot, pipeline, requests, batched=batched)
+    benchmark.extra_info.update(requests=count, workers=WORKERS, pipeline=pipeline)
+    benchmark_plans(benchmark, run)
