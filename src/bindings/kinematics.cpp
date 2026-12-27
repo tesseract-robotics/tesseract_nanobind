@@ -4,6 +4,7 @@
  */
 
 #include "tesseract_nb.h"
+#include "joint_query_values.h"
 #include "transform_stack.h"
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/unordered_map.h>
@@ -179,6 +180,7 @@ template <class Jacobian>
 JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const JointValueRows>& joint_angles,
                             const Jacobian& jacobian) {
     require_joint_count(joint_angles.cols(), group.numJoints());
+    require_finite_joint_rows(joint_angles, group.getJointIds(), "calcJacobian_each");
     const auto rows = static_cast<std::size_t>(joint_angles.rows());
     const auto cols = static_cast<std::size_t>(joint_angles.cols());
     auto data = std::make_unique<double[]>(JACOBIAN_ROWS * rows * cols);
@@ -326,12 +328,16 @@ NB_MODULE(kinematics, m) {
         .def("calcFwdKin", [](const tk::ForwardKinematics& self,
                               const Eigen::Ref<const Eigen::VectorXd>& joint_angles) {
             require_joint_count(joint_angles.size(), self.numJoints());
+            if (!joint_angles.allFinite())
+                require_finite_joint_values(joint_angles, self.getJointIds(), "calcFwdKin");
             return self.calcFwdKin(joint_angles);  // dict[str, Isometry3d], keyed by link name
         }, "joint_angles"_a)
         .def("calcJacobian", [](const tk::ForwardKinematics& self,
                                 const Eigen::Ref<const Eigen::VectorXd>& joint_angles,
                                 const tcommon::LinkId& link_id) {
             require_joint_count(joint_angles.size(), self.numJoints());
+            if (!joint_angles.allFinite())
+                require_finite_joint_values(joint_angles, self.getJointIds(), "calcJacobian");
             return self.calcJacobian(joint_angles, link_id);
         }, "joint_angles"_a, "link_id"_a)
         .def("getBaseLinkId", &tk::ForwardKinematics::getBaseLinkId)
@@ -374,6 +380,7 @@ NB_MODULE(kinematics, m) {
                                 const Eigen::Vector3d& link_point) {
         require_joint_count(joint_angles.size(), self.numJoints());
         require_link(self, link_id);
+        require_finite_joint_values(joint_angles, self.getJointIds(), "calcJacobian");
         return self.calcJacobian(joint_angles, link_id, link_point);
     };
     nb::class_<tk::JointGroup>(m, "JointGroup")
@@ -382,6 +389,7 @@ NB_MODULE(kinematics, m) {
         .def("calcFwdKin", [](const tk::JointGroup& self,
                               const Eigen::Ref<const Eigen::VectorXd>& joint_angles) {
             require_joint_count(joint_angles.size(), self.numJoints());
+            require_finite_joint_values(joint_angles, self.getJointIds(), "calcFwdKin");
             return self.calcFwdKin(joint_angles);  // dict[str, Isometry3d], keyed by link name
         }, "joint_angles"_a)
         // The four C++ overloads in header order (joint_group.h:96, :106, :117, :129). nanobind
@@ -392,6 +400,7 @@ NB_MODULE(kinematics, m) {
                                 const tcommon::LinkId& link_id) {
             require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, link_id);
+            require_finite_joint_values(joint_angles, self.getJointIds(), "calcJacobian");
             return self.calcJacobian(joint_angles, link_id);
         }, "joint_angles"_a, "link_id"_a)
         .def("calcJacobian", jacobian_at_point, "joint_angles"_a, "link_id"_a, "link_point"_a)
@@ -402,6 +411,7 @@ NB_MODULE(kinematics, m) {
             require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, base_link_id);
             require_link(self, link_id);
+            require_finite_joint_values(joint_angles, self.getJointIds(), "calcJacobian");
             return self.calcJacobian(joint_angles, base_link_id, link_id);
         }, "joint_angles"_a, "base_link_id"_a, "link_id"_a)
         .def("calcJacobian", [](const tk::JointGroup& self,
@@ -412,6 +422,7 @@ NB_MODULE(kinematics, m) {
             require_joint_count(joint_angles.size(), self.numJoints());
             require_link(self, base_link_id);
             require_link(self, link_id);
+            require_finite_joint_values(joint_angles, self.getJointIds(), "calcJacobian");
             return self.calcJacobian(joint_angles, base_link_id, link_id, link_point);
         }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, "link_point"_a)
         .def("getJointIds", &tk::JointGroup::getJointIds)
@@ -426,7 +437,9 @@ NB_MODULE(kinematics, m) {
         .def("numJoints", &tk::JointGroup::numJoints)
         .def("getBaseLinkId", &tk::JointGroup::getBaseLinkId)
         .def("getName", &tk::JointGroup::getName)
-        .def("checkJoints", &tk::JointGroup::checkJoints, "vec"_a)
+        .def("checkJoints", [](const tk::JointGroup& self, const Eigen::Ref<const Eigen::VectorXd>& vec) {
+            return vec.allFinite() && self.checkJoints(vec);
+        }, "vec"_a)
         // Batched: see the *_each helpers above. calcFwdKin's map is reused across rows (the
         // out-parameter overload), so a row costs the FK and the L copies, nothing else.
         .def("calcFwdKin_each", [](const tk::JointGroup& self,
@@ -435,6 +448,7 @@ NB_MODULE(kinematics, m) {
             require_joint_count(joint_angles.cols(), self.numJoints());
             for (const auto& link_id : link_ids)
                 require_link(self, link_id);
+            require_finite_joint_rows(joint_angles, self.getJointIds(), "calcFwdKin_each");
             const auto rows = static_cast<std::size_t>(joint_angles.rows());
             const std::size_t links = link_ids.size();
             auto data = std::make_unique<double[]>(16 * rows * links);
@@ -728,6 +742,8 @@ NB_MODULE(kinematics, m) {
                                   const Eigen::Ref<const Eigen::Vector3d>& link_point) {
         require_joint_count(joint_values.size(), kin.numJoints());
         require_tip_link(kin, link_id);
+        if (!joint_values.allFinite())
+            require_finite_joint_values(joint_values, kin.getJointIds(), "numericalJacobian");
         Eigen::MatrixXd jacobian(6, joint_values.size());
         tk::numericalJacobian(jacobian, change_base, kin, joint_values, link_id, link_point);
         return jacobian;
@@ -743,6 +759,7 @@ NB_MODULE(kinematics, m) {
                                   const Eigen::Ref<const Eigen::Vector3d>& link_point) {
         require_joint_count(joint_values.size(), joint_group.numJoints());
         require_link(joint_group, link_id);
+        require_finite_joint_values(joint_values, joint_group.getJointIds(), "numericalJacobian");
         Eigen::MatrixXd jacobian(6, joint_values.size());
         tk::numericalJacobian(jacobian, change_base, joint_group, joint_values, link_id, link_point);
         return jacobian;
@@ -760,6 +777,7 @@ NB_MODULE(kinematics, m) {
         require_joint_count(joint_values.size(), joint_group.numJoints());
         require_link(joint_group, base_link_id);
         require_link(joint_group, link_id);
+        require_finite_joint_values(joint_values, joint_group.getJointIds(), "numericalJacobian");
         Eigen::MatrixXd jacobian(6, joint_values.size());
         tk::numericalJacobian(jacobian, joint_group, joint_values, base_link_id, base_link_offset, link_id,
                               link_offset);

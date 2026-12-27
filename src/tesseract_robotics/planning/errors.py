@@ -6,6 +6,8 @@ argument, while a caller that cares tells the modes apart by type.
 
 from __future__ import annotations
 
+from tesseract_robotics.common import NonFiniteJointValueError as NonFiniteJointValueError
+
 
 class ResourceNotFoundError(FileNotFoundError):
     """A URDF, SRDF or mesh resource URL or path does not resolve to a file."""
@@ -49,10 +51,6 @@ class DuplicateJointError(ValueError):
 
 class JointValueTypeError(TypeError):
     """Joint values are not real numbers."""
-
-
-class NonFiniteJointValueError(ValueError):
-    """A joint value or floating joint pose is NaN or infinite, so no pose is defined for it."""
 
 
 class NoContactManagerError(RuntimeError):

@@ -44,6 +44,12 @@ Compute a link's pose from joint values. Any SRDF group works, also one that is 
 joints and has no IK solver. The vector holds one value per joint of the group; any other length
 raises `ValueError`.
 
+State, FK and Jacobian queries reject NaN and infinity with
+`tesseract_robotics.common.NonFiniteJointValueError`. The message names the joint and, in a
+batch, its zero-based row. An invalid row rejects the entire batch. Named state queries,
+including `Environment.link_transforms_batch`, use the stored values for omitted joints.
+`JointGroup.checkJoints` returns `False` for nonfinite values.
+
 === "High-Level API"
 
     ```python

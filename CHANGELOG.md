@@ -49,6 +49,7 @@
 
 ### Fixed
 
+- **State and kinematics queries reject nonfinite joint coordinates (#596)** — `NonFiniteJointValueError` identifies the joint and, for batches, the zero-based row. The same error is available from `common` and `planning.errors`. `JointGroup.checkJoints` returns `False` for NaN and infinity.
 - **Planning preserves named axes (#578)** — A target's names take precedence over the program's, then the robot group's. Reordering a program's joint names and values together now gives the same motion, including velocity and acceleration coordinates.
 - **Nested moves reach `PlanningResult.trajectory` (#579)** — Every planned move appears in execution order, including repeated states at segment boundaries. Invalid states identify the offending move. `to_numpy()` aligns columns by joint name.
 - **Repeated Coal poses give reproducible discrete contacts** — `contactTest_each` and `ContactTestEach.run` start each row with a fresh GJK direction, even when the row updates no transforms. Scalar `contactTest` still benefits from warm starts.

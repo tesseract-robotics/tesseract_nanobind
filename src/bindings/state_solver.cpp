@@ -4,6 +4,7 @@
  */
 
 #include "tesseract_nb.h"
+#include "joint_query_values.h"
 #include <nanobind/stl/map.h>
 #include <algorithm>
 #include <stdexcept>
@@ -189,6 +190,7 @@ NB_MODULE(state_solver, m) {
                             const tc::JointIdTransformMap& floating_joint_values) {
             validate_names_values(self, joint_ids, joint_values, "getState");
             validate_floating_joints(self, floating_joint_values, "getState");
+            require_finite_joint_values(joint_values, joint_ids, "getState");
             return self.getState(joint_ids, joint_values, floating_joint_values);
         }, "joint_ids"_a, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         .def("getState", [](const tsg::StateSolver& self,
@@ -196,6 +198,8 @@ NB_MODULE(state_solver, m) {
                             const tc::JointIdTransformMap& floating_joint_values) {
             validate_joint_vector(self, joint_values, "getState");
             validate_floating_joints(self, floating_joint_values, "getState");
+            if (!joint_values.allFinite())
+                require_finite_joint_values(joint_values, self.getActiveJointIds(), "getState");
             return self.getState(joint_values, floating_joint_values);
         }, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         .def("getState", [](const tsg::StateSolver& self,
@@ -203,6 +207,7 @@ NB_MODULE(state_solver, m) {
                             const tc::JointIdTransformMap& floating_joint_values) {
             validate_joint_names(self, keys_of(joint_values), "getState");
             validate_floating_joints(self, floating_joint_values, "getState");
+            require_finite_joint_map(joint_values, "getState");
             return self.getState(joint_values, floating_joint_values);
         }, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         .def("getState", [](const tsg::StateSolver& self, const tc::JointIdTransformMap& floating_joint_values) {
@@ -221,6 +226,7 @@ NB_MODULE(state_solver, m) {
                                      const tc::JointIdTransformMap& floating_joint_values) {
             validate_names_values(self, joint_ids, joint_values, "getLinkTransforms");
             validate_floating_joints(self, floating_joint_values, "getLinkTransforms");
+            require_finite_joint_values(joint_values, joint_ids, "getLinkTransforms");
             tc::LinkIdTransformMap link_transforms;
             self.getLinkTransforms(link_transforms, joint_ids, joint_values, floating_joint_values);
             return link_transforms;
@@ -235,6 +241,7 @@ NB_MODULE(state_solver, m) {
             validate_names_values(self, joint_ids, joint_values, "getJacobian");
             validate_floating_joints(self, floating_joint_values, "getJacobian");
             require_link(self, link_id, "getJacobian");
+            require_finite_joint_values(joint_values, joint_ids, "getJacobian");
             return self.getJacobian(joint_ids, joint_values, link_id, floating_joint_values);
         }, "joint_ids"_a, "joint_values"_a, "link_id"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         .def("getJacobian", [](const tsg::StateSolver& self,
@@ -244,6 +251,8 @@ NB_MODULE(state_solver, m) {
             validate_joint_vector(self, joint_values, "getJacobian");
             validate_floating_joints(self, floating_joint_values, "getJacobian");
             require_link(self, link_id, "getJacobian");
+            if (!joint_values.allFinite())
+                require_finite_joint_values(joint_values, self.getActiveJointIds(), "getJacobian");
             return self.getJacobian(joint_values, link_id, floating_joint_values);
         }, "joint_values"_a, "link_id"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         // Id getters
