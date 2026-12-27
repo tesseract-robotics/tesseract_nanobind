@@ -111,11 +111,19 @@ for the run that produced them.
   may run out of order. IK and contact batches report the earliest failing
   input row without retrying it.
 
-!!! warning "A nested planning graph can exhaust the executor"
-    A pipeline worker can submit a child graph to its own pool and wait for it.
-    If every worker waits, no worker is left to execute the children. This can
-    stall a one-worker raster plan. Deeper nesting can exhaust larger pools too.
-    Keep orchestration on the calling thread and avoid blocking on a new plan
-    from a worker callback. [Planning issue #860](https://github.com/tesseract-robotics/tesseract_planning/issues/860)
-    tracks the native fix. Use the future to observe completion. Polling
-    `getTaskCount()` is unsafe during [C++17 teardown](https://github.com/tesseract-robotics/tesseract_planning/issues/861).
+A raster pipeline can submit a child graph to its own executor. With the
+[native Taskflow fixes](https://github.com/tesseract-robotics/tesseract_planning/pull/862),
+a worker calling `wait()` on that graph helps run queued work until the child
+finishes. Even a single worker can make progress. The child runs once.
+Callers outside that executor still block.
+
+Use the future to wait for one plan. Its result can be ready while the executor
+is still retiring the graph. At interpreter exit, bindings with the
+[Taskflow idle barrier](../developer/threading.md#upstream-task-composer)
+wait for the executor to finish that work.
+
+!!! warning "Older planning libraries"
+    Without cooperative waits, a nested graph can
+    [stall when all workers are waiting](https://github.com/tesseract-robotics/tesseract_planning/issues/860).
+    Extra workers can postpone the stall. Avoid polling `getTaskCount()` for
+    completion, especially on [older C++17 builds](https://github.com/tesseract-robotics/tesseract_planning/issues/861).
