@@ -93,8 +93,8 @@ def _check_ramps(
 ) -> None:
     """Bound travel by integrating the largest possible rate between known endpoints.
 
-    Joint and single-axis angular motion retain signed progress. A TCP chord
-    or a multi-axis rotation angle only gives a lower bound on travel.
+    Joint, single-axis angular and projected TCP motion retain signed progress.
+    For feed or multi-axis rotation only a lower bound on travel is available.
     The rate cannot exceed either v0 + a*t or v1 + a*(dt - t), or the speed cap.
     """
     change = abs(final_rate - initial_rate) / dt
