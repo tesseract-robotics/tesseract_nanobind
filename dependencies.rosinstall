@@ -29,9 +29,10 @@
     # of #859 for tesseract_nanobind#553, plus #835 for TCP motion in the working frame.
     # #856 follows the joint path when computing derivatives and #863 enforces the
     # translational and angular limits independently for tesseract_nanobind#580.
-    # Branch fix/nanobind-angular-timing-580 on the fork.
+    # #862 supports nested graphs, isolates plugin configuration and provides an idle wait.
+    # Branch feat/plan-each-and-tcp-timing on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 6af335a23a203b18994fe2651824bbcf0cb9eb88
+    version: d81d71354e5f5cc1dc6193a83de4c897358304ea
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check

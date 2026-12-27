@@ -11,8 +11,8 @@ the GIL longest in the benchmarks and the test suite.
 Every `Environment` method releases the GIL, `init` and `getKinematicGroup` included: a thread
 never waits for an environment's lock while it holds the GIL, which is what made a Python event
 callback deadlock against a writer on another thread (see
-[Environment event callbacks](#environment-event-callbacks)). The plugin factories stay GIL-held
-until upstream synchronises their caches (see [Upstream](#upstream-plugin-factory-caches)).
+[Environment event callbacks](#environment-event-callbacks)). Python calls to plugin factories
+still hold the GIL (see [Upstream](#upstream-plugin-factory-caches)).
 
 !!! success "Confirmed"
     `audit-gil`: 64 releases, all listed (macOS arm64, 2026-11-08). The audit's contract tests (`pixi run -e audit
@@ -133,8 +133,8 @@ one sample is 10 ms.
 | `geometry: createMeshFromResource` | 2.5 ms | 69 | tests | released, with the `Path` loaders and the `ConvexMesh` variants: file IO plus assimp, like `parseURDFFile` |
 | `environment: Environment.init` | 0.85 s / 0.93 s | 303 / 438 | bench / tests | released, with every `Environment` method (event callbacks below) |
 | `environment: Environment.getKinematicGroup` | 0.83 s / 0.54 s | 35 / 146 | bench / tests | released, with every `Environment` method |
-| `task_composer: TaskComposerPluginFactory.createTaskComposerNode` | 26 ms / 1.6 s | 570 / 338 | bench / tests | GIL-held: unsynchronised factory cache |
-| `task_composer: TaskComposerPluginFactory.createTaskComposerExecutor` | 0.73 s / 0.99 s | 2 / 48 | bench / tests | GIL-held: unsynchronised factory cache |
+| `task_composer: TaskComposerPluginFactory.createTaskComposerNode` | 26 ms / 1.6 s | 570 / 338 | bench / tests | GIL-held, native cache protected |
+| `task_composer: TaskComposerPluginFactory.createTaskComposerExecutor` | 0.73 s / 0.99 s | 2 / 48 | bench / tests | GIL-held, native cache protected |
 | `kinematics: KinematicsPluginFactory.createFwdKin` / `createInvKin` | 0.92 s / 0.46 s | 19 / 12 | tests | GIL-held: unsynchronised factory cache |
 | `collision: ContactManagersPluginFactory.createDiscreteContactManager` / `createContinuousContactManager` | 0.50 s / 0.56 s | 22 / 17 | tests | GIL-held: unsynchronised factory cache |
 | `motion_planners_descartes: DescartesMoveProfileD.createKinematicGroup` | 0.96 s | 3 | tests | released: it locks the environment, as every binding that reads one now does without the GIL |
@@ -368,23 +368,29 @@ Tests: `tests/viewer/test_viewer.py` (`test_drag_landing_mid_tick_is_not_overwri
 
 ## Upstream: plugin factory caches
 
-`TaskComposerPluginFactory`, `KinematicsPluginFactory` and `ContactManagersPluginFactory` each
+`KinematicsPluginFactory` and `ContactManagersPluginFactory` each
 cache the plugin factories they load in a `mutable std::map` that their `const` `create*` methods
-fill without a mutex (`task_composer_plugin_factory.cpp`, `kinematics_plugin_factory.h`,
+fill without a mutex (`kinematics_plugin_factory.h`,
 `contact_managers_plugin_factory.h` at 0.35.0). Today the GIL serialises Python callers. Releasing
 it would let two threads that share a factory race on the map, which breaks rule 3. Their
 `create*` calls cost 0.03–1.6 s each, mostly plugin loading.
 
 ## Upstream: task composer
 
+- A raster worker can create a child while the caller builds the next pipeline.
+  The GIL only serialises the Python callers. `TaskComposerPluginFactory` locks its
+  caches during lookup and loading, then releases the lock before constructing a
+  plugin so graphs can load children. Each construction validates a private copy
+  of the YAML settings. Finish configuring the factory before sharing it.
 - `TaskComposerServer` has no lock: loadConfig / addTask / addExecutor race any other call on
   another thread. The binding's server gate serialises them (above).
-- `TaskComposerExecutor` has no wait-for-idle: Taskflow sets a run's future before it counts the
-  run off its executor (`tf::Executor::_tear_down_topology`), and `tf::Executor::wait_for_all` is
-  private to `TaskflowTaskComposerExecutor`. The exit drain (`wait_for_in_flight_runs`) therefore
-  polls `getTaskCount()` every millisecond (`EXIT_DRAIN_IDLE_POLL`), only at interpreter exit and
-  only for runs whose future is already set. A public `waitForIdle()` upstream would replace the
-  poll with a wait.
+- A Taskflow worker waiting for a child graph on the same executor helps run queued work
+  until the child's future is ready. This lets a raster pipeline finish on one worker.
+- Taskflow can make a future ready before the executor finishes tearing down its graph.
+  At interpreter exit, `wait_for_in_flight_runs` releases the GIL and calls the native
+  `TaskflowTaskComposerExecutor::waitForIdle()` barrier. A worker cannot wait for its own
+  executor to become idle. Other executor plugins expose only the base interface. Their
+  counts are polled at `EXIT_DRAIN_IDLE_POLL` after the future is ready.
 
 ## Remaining work
 
@@ -392,7 +398,7 @@ it would let two threads that share a factory race on the map, which breaks rule
 |---|---|---|
 | List the `Environment` and environment-reading releases in `scripts/nogil_entry_points.yaml` | incomplete | the release-polish merge (the list lives outside the bindings) |
 | Release the GIL in the plugin factories' `create*` methods | incomplete | a mutex around the factory caches upstream |
-| Replace the exit drain's poll with a wait | incomplete | a public wait-for-idle on `TaskComposerExecutor` upstream |
+| Provide an idle wait for other executor plugins | incomplete | an idle wait on the common `TaskComposerExecutor` interface |
 
 ## Free-threaded builds
 

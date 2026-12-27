@@ -152,11 +152,8 @@ void free_finished_runs() {
     finished.clear();
 }
 
-// How often the exit drain polls an executor whose last run set its future but is still being
-// counted off: one step of Taskflow's teardown, microseconds unless the worker is preempted. A
-// poll, because TaskComposerExecutor exposes no wait for idle (tf::Executor::wait_for_all is
-// private to TaskflowTaskComposerExecutor); it runs only at interpreter exit, only for a run
-// whose future is already set (docs/developer/threading.md, "Upstream: task composer").
+// Other executor plugins expose only the TaskComposerExecutor count. Poll those at
+// interpreter exit, after the run is ready. Taskflow has a native teardown barrier.
 constexpr auto EXIT_DRAIN_IDLE_POLL = std::chrono::milliseconds(1);
 
 // Wait for every run still in flight with the GIL released (a worker's log handler or a run
@@ -183,8 +180,11 @@ void wait_for_in_flight_runs() {
             nb::gil_scoped_release release;
             for (auto& run : started) {
                 run->future->wait();
-                while (run->runner->getTaskCount() != 0)
-                    std::this_thread::sleep_for(EXIT_DRAIN_IDLE_POLL);
+                if (const auto* pool = dynamic_cast<const tp::TaskflowTaskComposerExecutor*>(run->runner))
+                    pool->waitForIdle();
+                else
+                    while (run->runner->getTaskCount() != 0)
+                        std::this_thread::sleep_for(EXIT_DRAIN_IDLE_POLL);
                 run->executor.reset();
             }
             if (started.empty())
