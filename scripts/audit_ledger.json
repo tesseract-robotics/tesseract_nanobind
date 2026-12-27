@@ -1,5 +1,8 @@
 {
   "collision": {
+    "CoalDiscreteBVHManager": {
+      "wont_fix": "The plugin factory returns a DiscreteContactManager. Only private worker clones need Coal's contactTestIndependent for fresh GJK queries (#576)."
+    },
     "CollisionObjectSpec.__init__": {
       "wont_fix": "Spells the C++ aggregate initialization `{id, mask_id, shapes, shape_poses, enabled}`; `shapes` refuses None, as `addCollisionObject` does."
     },
@@ -51,8 +54,20 @@
     "countPrimitiveTest": {
       "wont_fix": "Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`."
     },
-    "tesseract/collision/common.h": {
-      "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
+    "getCollisionObjectPairs": {
+      "wont_fix": "C++ backends use this to enumerate candidate pairs before contact testing. Python reads the resulting contacts."
+    },
+    "isContactAllowed": {
+      "wont_fix": "Backend helper that dispatches to the contact allowed validator already exposed to Python."
+    },
+    "isLinkActive": {
+      "wont_fix": "Backend predicate for membership in the active set, including the empty-set rule. Python configures this via setActiveCollisionObjects."
+    },
+    "processResult": {
+      "wont_fix": "Backend helper that writes to the internal ContactTestData during a query."
+    },
+    "scaleVertices": {
+      "wont_fix": "C++ backend helper for scaling a vertex buffer about a center. Python callers can scale the input array directly."
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."

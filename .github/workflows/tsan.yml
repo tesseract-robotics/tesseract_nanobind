@@ -28,6 +28,7 @@ on:
       - 'tests/tesseract_collision/test_contact_test_each.py'
       - 'tests/tesseract_collision/test_contact_test_each_handle.py'
       - 'tests/tesseract_collision/test_continuous_contact_test_each.py'
+      - 'tests/tesseract_collision/test_repeated_contact_queries.py'
       - '.github/workflows/tsan.yml'
   push:
     branches: [main]
@@ -170,7 +171,8 @@ jobs:
                           "tests/test_batch_executor.py",
                           "tests/tesseract_collision/test_contact_test_each.py",
                           "tests/tesseract_collision/test_contact_test_each_handle.py",
-                          "tests/tesseract_collision/test_continuous_contact_test_each.py"])
+                          "tests/tesseract_collision/test_continuous_contact_test_each.py",
+                          "tests/tesseract_collision/test_repeated_contact_queries.py"])
         maps = {line.split()[-1] for line in Path("/proc/self/maps").read_text().splitlines() if "/" in line}
         runtimes = sorted(m for m in maps if any(k in Path(m).name for k in ("libomp", "libgomp", "libiomp", "libarcher")))
         print("OpenMP runtimes in the test process:", *runtimes, sep="\n  ")

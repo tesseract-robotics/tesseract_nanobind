@@ -241,15 +241,14 @@ def test_handle_limit_applies_to_one_call(discrete_manager):
 
 @pytest.mark.parametrize("update_poses", [True, False], ids=["moving", "empty-update"])
 def test_repeated_pose_is_independent_of_previous_row(discrete_manager, update_poses):
-    """A lane can finish one batch on the very pose it starts on next."""
+    """Vary the per-call worker limit on one checker without changing the witness."""
     scene = _scene(discrete_manager)
     # At configuration 2 the rotated boxes overlap. A warm GJK guess changes Coal's witness (#567).
     pose = _configurations(CONFIGS)[2:3]
     request = ContactRequest(ContactTestType.ALL)
     ids = list(MOVING)
     if not update_poses:
-        # A query with no pose updates still needs a fresh guess. Reasserting the
-        # enabled links must leave the disabled mover out of every clone's contacts.
+        # Empty updates still need a fresh GJK query and must leave disabled links alone.
         scene.setCollisionObjectsTransform(ids, pose[0])
         assert scene.disableCollisionObject("mover_b")
         ids = []
