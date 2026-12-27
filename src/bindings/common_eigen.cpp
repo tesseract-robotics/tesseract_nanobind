@@ -22,6 +22,15 @@ static const double GIMBAL_LOCK_COS_PITCH = std::sqrt(std::numeric_limits<double
 // (N, 3) points or directions as numpy holds them: row-major, one point per row.
 using PointsRowMajor = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
 
+// A worker in the same pool may be entering a Python contact validator. Never hold
+// the GIL while waiting for the pool. Snapshot mutable isometries before the release.
+template <class Row>
+static void eigen_rows(std::size_t count, std::size_t workers, std::size_t grain, const Row& row) {
+    if (workers == 1) return batch::rows(count, workers, grain, row);
+    nb::gil_scoped_release release;
+    batch::rows(count, workers, grain, row);
+}
+
 static TransformStackOut new_transform_stack(std::size_t m) {
     double* data = new double[16 * m];
     nb::capsule owner(data, [](void* p) noexcept { delete[] static_cast<double*>(p); });
@@ -270,8 +279,9 @@ void bind_eigen_geometry(nb::module_& m) {
                 points.data(), 3, points.rows(), Eigen::OuterStride<>(points.outerStride()));
             PointsRowMajor mapped(points.rows(), 3);
             Eigen::Map<Eigen::Matrix3Xd> out(mapped.data(), 3, mapped.rows());
-            batch::rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
-                out.col(i) = self * Eigen::Vector3d(columns.col(i));
+            const Eigen::Isometry3d transform = self;
+            eigen_rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
+                out.col(i) = transform * Eigen::Vector3d(columns.col(i));
             });
             return mapped;
         }, "points"_a, nb::kw_only(), "threads"_a = 1)
@@ -287,7 +297,7 @@ void bind_eigen_geometry(nb::module_& m) {
             Eigen::Isometry3d rotation = self;
             rotation.translation().setZero();
             Eigen::Map<Eigen::Matrix3Xd> out(mapped.data(), 3, mapped.rows());
-            batch::rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
+            eigen_rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
                 out.col(i) = rotation * Eigen::Vector3d(columns.col(i));
             });
             return mapped;
@@ -298,8 +308,9 @@ void bind_eigen_geometry(nb::module_& m) {
             const auto workers = batch::checked_threads(threads, "compose_each");
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
-            batch::rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
-                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (self * stack_isometry(stack, i)).matrix();
+            const Eigen::Isometry3d transform = self;
+            eigen_rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
+                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (transform * stack_isometry(stack, i)).matrix();
             });
             return out;
         }, "transforms"_a, nb::kw_only(), "threads"_a = 1)
@@ -309,8 +320,9 @@ void bind_eigen_geometry(nb::module_& m) {
             const auto workers = batch::checked_threads(threads, "precompose_each");
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
-            batch::rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
-                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (stack_isometry(stack, i) * self).matrix();
+            const Eigen::Isometry3d transform = self;
+            eigen_rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
+                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (stack_isometry(stack, i) * transform).matrix();
             });
             return out;
         }, "transforms"_a, nb::kw_only(), "threads"_a = 1)
@@ -681,7 +693,7 @@ void bind_eigen_geometry(nb::module_& m) {
             throw std::invalid_argument("apply_directions_each: " + std::to_string(count) + " transforms but " +
                                         std::to_string(vectors.rows()) + " vector rows");
         PointsRowMajor rotated(vectors.rows(), 3);
-        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
+        eigen_rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             Eigen::Isometry3d rotation = stack_isometry(stack, i);
             rotation.translation().setZero();
             rotated.row(static_cast<Eigen::Index>(i)) =
@@ -714,7 +726,7 @@ void bind_eigen_geometry(nb::module_& m) {
         const auto workers = batch::checked_threads(threads, "orthonormality_residual_each");
         const std::size_t count = stack.shape(0);
         Eigen::VectorXd residual(static_cast<Eigen::Index>(count));
-        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
+        eigen_rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             residual(static_cast<Eigen::Index>(i)) = orthonormality_residual(stack_rotation(stack, i));
         });
         return residual;
@@ -725,7 +737,7 @@ void bind_eigen_geometry(nb::module_& m) {
         const auto workers = batch::checked_threads(threads, "rotation_determinant_each");
         const std::size_t count = stack.shape(0);
         Eigen::VectorXd det(static_cast<Eigen::Index>(count));
-        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
+        eigen_rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             det(static_cast<Eigen::Index>(i)) = stack_rotation(stack, i).determinant();
         });
         return det;
@@ -734,6 +746,8 @@ void bind_eigen_geometry(nb::module_& m) {
           "is bitwise determinant(stack[i, :3, :3]).");
     m.def("norm_each", [](const Eigen::Ref<const PointsRowMajor>& vectors, long threads) -> Eigen::VectorXd {
         const auto workers = batch::checked_threads(threads, "norm_each");
+        if (workers == 1) return vectors.rowwise().norm();
+        nb::gil_scoped_release release;
         Eigen::VectorXd norms(vectors.rows());
         batch::ranges(vectors.rows(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index begin, Eigen::Index end) {
             norms.segment(begin, end - begin) = vectors.middleRows(begin, end - begin).rowwise().norm();

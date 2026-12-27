@@ -180,6 +180,23 @@ def test_batched_threads(benchmark, group, qs, name, threads):
         benchmark(_threaded, call, rows, pool, threads)
 
 
+@pytest.mark.parametrize("threads", [1, 2, 4, 8])
+@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin"])
+def test_native_batch_threads(benchmark, group, qs, name, threads):
+    """Time one blocking call including dispatch, joining and packing its result."""
+    rows = np.repeat(qs, 100, axis=0)  # same 100,000 inputs as test_batched_threads
+    benchmark.group = f"{name} native threads ({len(rows)} rows)"
+    benchmark.extra_info.update(rows=len(rows), threads=threads)
+    if name == "inv_kin":
+        poses = np.ascontiguousarray(group.calcFwdKin_each(rows, [TIP])[:, 0])
+        seed = np.zeros(group.numJoints())
+        benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seed, threads=threads)
+    elif name == "jacobian":
+        benchmark(group.calcJacobian_each, rows, TIP, threads=threads)
+    else:
+        benchmark(group.calcFwdKin_each, rows, [TIP], threads=threads)
+
+
 def _groups_per_thread(env, group, threads):
     """`threads` independent JointGroups: Environment.getJointGroup returns one cached object."""
     return [

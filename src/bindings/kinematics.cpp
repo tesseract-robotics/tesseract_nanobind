@@ -289,10 +289,21 @@ NB_MODULE(kinematics, m) {
     m.doc() = "tesseract_kinematics Python bindings";
 
     // ResourceLocator, Isometry3d, LinkId / JointId / LinkIdPair live in tesseract_common
-    nb::module_::import_("tesseract_robotics.common._common");
+    batch::shared_executor(nb::module_::import_("tesseract_robotics.common._common"));
     // SceneGraph and SceneState in JointGroup / createFwdKin / createInvKin (else stubs quote the C++ name)
     nb::module_::import_("tesseract_robotics.scene_graph._scene_graph");
     nb::module_::import_("tesseract_robotics.state_solver");
+
+    // Test the same split and join as calcJacobian_each. A Python rendezvous lets a test
+    // establish real overlap without a speed threshold or instrumentation in the row loop.
+    m.def("_visit_batch_ranges", [](std::size_t count, long threads, const nb::callable& visit) {
+        const auto limit = batch::checked_threads(threads, "_visit_batch_ranges");
+        nb::gil_scoped_release release;
+        batch::ranges(count, limit, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+            nb::gil_scoped_acquire acquire;
+            visit(begin, end);
+        });
+    });
 
     // ========== URParameters ==========
     nb::class_<tk::URParameters>(m, "URParameters")

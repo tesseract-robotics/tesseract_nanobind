@@ -9,12 +9,14 @@ can return zero or many results per input. They pack the results together and re
 
 In the [six-joint IRB2400 benchmark](#performance), batched forward kinematics ran **6× faster**
 than a Python loop over `calcFwdKin` and inverse kinematics ran **5.1× faster**. The kinematics
-calls also release the GIL. With 8 threads on one group, forward kinematics cost **85 ns a row against
+calls also release the GIL. Splitting rows across 8 Python threads on one group gave
+forward kinematics **85 ns a row against
 2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
 2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
 
 Every call in the table takes the same keyword-only [`threads=` limit](#split-rows-across-threads).
-Omit it for one worker on a one-shot call or the configured limit on a reusable handle.
+Every call blocks until its results are ready or an error is raised. Omit `threads` for one
+worker on a one-shot call or the configured limit on a reusable handle.
 The inputs, row order and output shapes stay the same.
 
 | Call | In | Out | Single-sample equivalent |
@@ -290,13 +292,14 @@ How it works, and the rules it keeps:
   Since distance is a sort key, two rows of one pair and shapes whose distances lie within that
   spread can also come back in either order on FCL; the tests match such a group's rows as a
   set.
-- **ThreadSanitizer.** `.github/workflows/tsan.yml` builds the bindings with
+- **ThreadSanitizer.** The [on-demand workflow](../developer/threading.md#threadsanitizer-on-demand)
+  builds the bindings with
   `-fsanitize=thread` and runs the batch tests on Linux, serially, with `halt_on_error=1`. A
   report goes to a log file the job prints and uploads. Only the bindings are instrumented:
   tesseract, Coal, Bullet, FCL and CPython are not, so a race wholly inside them is not seen.
   libomp is in the process (the native libraries link it) though no OpenMP region runs; the job
   loads LLVM's Archer as its tool so that any OpenMP synchronisation is visible to TSAN. The
-  suppression list is empty. Locally the same two files run under Apple clang's TSAN, serially
+  suppression list is empty. Local discrete query and handle tests ran under Apple clang's TSAN, serially
   (xdist's workers would import the uninstrumented build), in 8 processes over a split of the
   tests. The first serial run, in CI, found a race on a Python validator: see below.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
@@ -535,11 +538,18 @@ _, reused = checker.run(link_ids, world, request, threads=threads)
 assert np.array_equal(direct, reused)
 ```
 
-The limit includes the calling thread when it computes rows. Kinematics and vector calls
-divide the input into contiguous ranges. Small inputs run inline, with a higher threshold
-for inexpensive operations such as `norm_each`. Contact queries use the dynamic scheduling
-described [above](#contact-queries). More workers can cost more time on small inputs or a
-busy machine.
+With `threads=1` or a small input the caller computes the rows itself. Larger parallel
+calls borrow workers from one Taskflow pool across kinematics, environment, transforms,
+vectors and one-shot contact queries. The pool starts on demand with one worker per
+usable CPU. `threads` limits how many can work on **this call**. Concurrent calls can use
+different workers. [`ContactTestEach`](#keeping-the-workers-contacttesteach) retains its
+own pool and clones. [Task Composer](task-composer.md#run-a-pipeline) has its own executor.
+
+Kinematics and vector calls divide the input into contiguous ranges. They wait for every
+range and report the first failing range in input order. Contact queries use
+[dynamic scheduling](#contact-queries) because the cost varies by configuration.
+Keep input arrays and the scene unchanged until the call returns. Other Python threads
+can run while the caller waits. More workers can cost more time on a busy machine.
 
 If you already split the input in a Python thread pool, keep the inner calls at their default
 of one worker to avoid multiplying the worker counts. Kinematics releases the GIL, so the
@@ -598,7 +608,7 @@ than the absolute times.
 | Compose (`compose_each`) | 2380 ns | 13 ns | 189× |
 | Manipulability (`calcManipulabilityVolume_each`) | 4434 ns | 3831 ns | 1.2× |
 
-Rows split across threads with `np.array_split` (100 000 rows per call, ns per row), in the same
+Rows split across **Python threads** with `np.array_split` (100 000 rows per call, ns per row), in the same
 run:
 
 | Threads | FK | IK | Jacobian, one shared group | Jacobian, one group per thread |
@@ -644,7 +654,11 @@ What the numbers show:
     tests passed and ThreadSanitizer reported no race in that run. The change in throughput
     on Linux remains unmeasured.
 
-Reproduce the tables with:
+For the native `threads=` path, `test_native_batch_threads` times one blocking call at
+1, 2, 4 and 8 workers on the same inputs. Its timings include dispatch and result
+packing. The Python-pool comparison above uses `test_batched_threads`.
+
+Run both benchmarks with the following commands.
 
 ```bash
 pixi run pytest tests/benchmarks/test_batched_api.py --benchmark-only

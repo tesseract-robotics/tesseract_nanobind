@@ -78,7 +78,7 @@ find_package(tesseract REQUIRED COMPONENTS environment)
 # The Coal contact managers: a separate project (tesseract_collision_coal), installed beside tesseract.
 find_package(tesseract_collision_coal REQUIRED COMPONENTS coal)
 find_package(tesseract_planning REQUIRED COMPONENTS command_language)
-# Header-only work-stealing scheduler of ContactTestEach / contactTest_each (contact_test_each.h);
+# Header-only scheduler of the shared batch executor and private ContactTestEach handles;
 # the native stack builds it for tesseract_task_composer_taskflow.
 find_package(Taskflow CONFIG REQUIRED)
 
@@ -180,6 +180,7 @@ add_tesseract_nanobind_extension(
   common
   src/bindings/common.cpp
   tesseract::common
+  Taskflow::Taskflow
 )
 target_sources(_common PRIVATE src/bindings/common_eigen.cpp src/bindings/common_logging.cpp
                                src/bindings/common_interpolators.cpp)

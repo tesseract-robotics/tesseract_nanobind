@@ -185,18 +185,28 @@ def test_handle_limit_applies_to_one_call(discrete_manager):
         handle.run(*batch, threads=0)
 
 
-def test_repeated_pose_is_independent_of_previous_row(discrete_manager):
+@pytest.mark.parametrize("update_poses", [True, False], ids=["moving", "empty-update"])
+def test_repeated_pose_is_independent_of_previous_row(discrete_manager, update_poses):
     """A lane can finish one batch on the very pose it starts on next."""
     scene = _scene(discrete_manager)
     # At configuration 2 the rotated boxes overlap. A warm GJK guess changes Coal's witness (#567).
     pose = _configurations(CONFIGS)[2:3]
     request = ContactRequest(ContactTestType.ALL)
-    cold = _loop(scene.clone(), MOVING, pose, request)[0]
+    ids = list(MOVING)
+    if not update_poses:
+        # A query with no pose updates still needs a fresh guess. Reasserting the
+        # enabled links must leave the disabled mover out of every clone's contacts.
+        scene.setCollisionObjectsTransform(ids, pose[0])
+        assert scene.disableCollisionObject("mover_b")
+        ids = []
+        pose = pose[:, :0]
+    cold = _loop(scene.clone(), ids, pose, request)[0]
     assert ("fixed_0", "mover_a") in cold["pairs"]
+    assert (("fixed_3", "mover_b") in cold["pairs"]) == update_poses
     handle = ContactTestEach(scene, threads=THREADS)
     for threads, count in [(1, 1), (1, 1), (1, CONFIGS), (THREADS, CONFIGS)]:
         rows, offsets = handle.run(
-            list(MOVING), np.repeat(pose, count, axis=0), request, threads=threads, full=True
+            ids, np.repeat(pose, count, axis=0), request, threads=threads, full=True
         )
         np.testing.assert_array_equal(offsets, np.arange(count + 1) * len(cold["pairs"]))
         # FCL's independent clones have a measured spread. Bullet and Coal agree exactly.
@@ -207,3 +217,4 @@ def test_repeated_pose_is_independent_of_previous_row(discrete_manager):
                 np.testing.assert_array_equal(
                     getattr(rows, field), np.concatenate([cold[field]] * count)
                 )
+    assert scene.isCollisionObjectEnabled("mover_b") == update_poses

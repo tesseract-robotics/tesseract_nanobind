@@ -69,10 +69,6 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32)
-#include <unistd.h>
-#endif
-
 namespace contact_test_each {
 
 namespace tc = tesseract::collision;
@@ -319,28 +315,6 @@ struct Stats {
     std::vector<std::int64_t> lane_busy_ns;    // in the last call: per used lane, time inside its chunks
 };
 
-// The process-wide executor of both contactTest_each methods, built at the first call
-// that runs on more than one thread, with one worker per usable CPU; a call's `threads` bounds its
-// lanes, not this pool. Never destroyed: a child of os.fork() inherits the object but not its
-// threads, so destroying it there would wait on threads that do not exist; the child builds its
-// own (the pid check) and the parent's copy stays unreferenced. Windows has no fork.
-inline tf::Executor& shared_executor() {
-    static std::mutex mutex;
-    static tf::Executor* executor = nullptr;
-#if !defined(_WIN32)
-    static pid_t owner = 0;
-    const std::scoped_lock lock(mutex);
-    if (executor == nullptr || owner != getpid()) {
-        executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
-        owner = getpid();
-    }
-#else
-    const std::scoped_lock lock(mutex);
-    if (executor == nullptr) executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
-#endif
-    return *executor;
-}
-
 // The batch engine: `lanes` lanes, each with its own clone of one manager and its own scratch,
 // run as tasks of a Taskflow executor (the engine's own, or the process-wide one).
 //
@@ -482,14 +456,13 @@ public:
             number();
             run_copies();
         } else {
-            tf::Executor& executor = executor_for_call();
             build_flow();
-            // From a worker of the same executor (a Python validator calling contactTest_each),
-            // corun keeps that worker working instead of blocking it.
-            if (executor.this_worker_id() >= 0)
-                executor.corun(*flow_);
-            else
-                executor.run(*flow_).wait();
+            if (pool_ == Pool::SHARED) {
+                batch::shared_executor().run(*flow_);
+            } else {
+                if (!own_) own_.emplace(lanes_);
+                own_->executor.run(*flow_).get();
+            }
         }
         finish_call();
         // A lane's exception (a Python validator's error) is rethrown here, every lane idle; its
@@ -578,12 +551,6 @@ private:
         std::condition_variable peer;
         tf::Executor executor;
     };
-
-    tf::Executor& executor_for_call() {
-        if (pool_ == Pool::SHARED) return shared_executor();
-        if (!own_) own_.emplace(lanes_);
-        return own_->executor;
-    }
 
     // lanes test tasks -> one numbering task -> lanes copy tasks; built once, run at every call.
     void build_flow() {

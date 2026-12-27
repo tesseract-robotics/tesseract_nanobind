@@ -198,6 +198,28 @@ re-ranks a recording, for instance after the list changed.
   Python composite profile and a Python cost run on the task composer's worker threads while the
   main thread waits on the future. Without the release in `TaskComposerFuture.wait` this deadlocks.
 
+## Batch workers
+
+The [batch API](../user-guide/batched.md#split-rows-across-threads) is synchronous.
+`common._common` owns the process-wide Taskflow executor. The other extension modules
+resolve two native operations from a named capsule at import with the GIL held.
+Dispatch needs no Python lookup. Defining a pool in each extension
+would multiply the worker count on platforms with separate DLLs.
+
+- Kinematics, environment and Eigen computations give each task a contiguous range.
+  The caller waits for every task before reading the error slots in input order.
+  Keeping workers alive bounds the worker IDs seen by KDL, which retains a Jacobian
+  solver and a tree per distinct thread ID for the lifetime of the state solver.
+- One-shot collision queries submit their existing graph of tests, numbering and copies.
+  A `ContactTestEach` handle keeps its private executor, clones and scratch.
+- A worker entering another one-shot batch uses [Taskflow's cooperative execution](https://taskflow.github.io/taskflow/classtf_1_1Executor.html)
+  (`corun`). Blocking that worker on a child future can exhaust the pool. Release
+  the GIL before waiting, even for pure vector arithmetic, because a contact validator
+  on the same executor may need to enter Python.
+
+`tests/test_batch_executor.py` forces overlapping work, compares native thread IDs
+across extensions, nests batches on a busy pool and forces errors out of order.
+
 ## ThreadSanitizer on demand
 
 We keep [ThreadSanitizer (TSAN)](https://github.com/tesseract-robotics/tesseract_nanobind/actions/workflows/tsan.yml)

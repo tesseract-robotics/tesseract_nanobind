@@ -15,6 +15,8 @@ on:
   pull_request:
     paths: &tsan-paths
       - 'src/bindings/batch_threads.h'
+      - 'src/bindings/batch_taskflow.h'
+      - 'src/bindings/common.cpp'
       - 'src/bindings/common_eigen.cpp'
       - 'src/bindings/environment.cpp'
       - 'src/bindings/kinematics.cpp'
@@ -22,6 +24,7 @@ on:
       - 'src/bindings/contact_arrays.h'
       - 'src/bindings/contact_test_each.h'
       - 'tests/test_batch_threads.py'
+      - 'tests/test_batch_executor.py'
       - 'tests/tesseract_collision/test_contact_test_each.py'
       - 'tests/tesseract_collision/test_contact_test_each_handle.py'
       - 'tests/tesseract_collision/test_continuous_contact_test_each.py'
@@ -164,6 +167,7 @@ jobs:
         import pytest
         rc = pytest.main(["-p", "no:cacheprovider",
                           "tests/test_batch_threads.py",
+                          "tests/test_batch_executor.py",
                           "tests/tesseract_collision/test_contact_test_each.py",
                           "tests/tesseract_collision/test_contact_test_each_handle.py",
                           "tests/tesseract_collision/test_continuous_contact_test_each.py"])

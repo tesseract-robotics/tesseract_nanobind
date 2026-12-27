@@ -1,5 +1,6 @@
 #include "tesseract_nb.h"
 #include "common_bindings.h"
+#include "batch_taskflow.h"
 #include <nanobind/stl/string_view.h>  // PropertyTree.at / operator[] keys
 #include <algorithm>
 #include <iterator>
@@ -241,6 +242,7 @@ void bind_property_tree(nb::module_& m) {
 NB_MODULE(_common, m) {
     m.doc() = "tesseract_common Python bindings (nanobind)";
     register_python_error_translator();  // ResourceLocator trampoline
+    batch::bind_batch_executor(m);
 
     // ========== Identity types (bound first: every link/joint-addressing API below takes them) ==========
     bindNameId<tesseract::common::LinkTag>(m, "LinkId");

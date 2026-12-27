@@ -4,13 +4,15 @@
 
 #include <algorithm>
 #include <functional>
-#include <future>
 #include <thread>
-#include <vector>
 
 #if defined(__linux__)
 #include <sched.h>
 #endif
+
+namespace tf {
+class Taskflow;
+}
 
 namespace batch {
 
@@ -38,29 +40,32 @@ inline std::size_t usable_cpus() {
     return std::thread::hardware_concurrency();
 }
 
-// Aim for about 100 us of work per worker before paying for thread startup. Typical rows
+// Aim for about 100 us of work per worker before waking the pool. Typical rows
 // take roughly 0.4 us for FK, 13 ns for composition and 1-2 ns for a vector norm. Round to
 // powers of two. These are scheduling thresholds, independent of validation and results.
 constexpr std::size_t KINEMATICS_ROWS_PER_WORKER = 256;
 constexpr std::size_t TRANSFORM_ROWS_PER_WORKER = 8192;
 constexpr std::size_t VECTOR_ROWS_PER_WORKER = 65536;
 
-// Each worker owns a contiguous range and any scratch it needs. Keep the first range on
-// the caller. Joining in input order reports the first failing range, and futures from
-// launch::async join on destruction even during unwinding. Workers never touch Python.
-inline void parallel_ranges(std::size_t count, std::size_t limit,
-                            const std::function<void(std::size_t, std::size_t)>& run) {
-    const std::size_t cpus = usable_cpus();
-    const std::size_t lanes = cpus == 0 ? limit : (std::min)(limit, cpus);
-    const std::size_t width = count / lanes;
-    const std::size_t extra = count % lanes;
-    const auto boundary = [=](std::size_t i) { return i * width + (std::min)(i, extra); };
-    std::vector<std::future<void>> tasks;
-    tasks.reserve(lanes - 1);
-    for (std::size_t i = 1; i < lanes; ++i)
-        tasks.push_back(std::async(std::launch::async, std::cref(run), boundary(i), boundary(i + 1)));
-    run(0, boundary(1));
-    for (auto& task : tasks) task.get();
+// The extensions are separate shared libraries. A header-local pool would give each
+// DLL its own workers. _common publishes these two blocking operations once, without
+// starting threads. Each module resolves the named capsule at import, under the GIL.
+using Range = std::function<void(std::size_t, std::size_t)>;
+struct Executor {
+    void (*run)(tf::Taskflow&);
+    void (*parallel_ranges)(std::size_t, std::size_t, const Range&);
+};
+constexpr const char* EXECUTOR_NAME = "tesseract_robotics.common._common._batch_executor";
+
+inline const Executor& shared_executor(nb::handle common = {}) {
+    static const Executor* const executor = [common] {
+        if (!common.is_valid()) throw std::logic_error("batch executor not registered at module import");
+        const nb::object capsule = common.attr("_batch_executor");
+        void* ptr = PyCapsule_GetPointer(capsule.ptr(), EXECUTOR_NAME);
+        if (!ptr) throw nb::python_error();
+        return static_cast<const Executor*>(ptr);
+    }();
+    return *executor;
 }
 
 template <class Run>
@@ -68,7 +73,7 @@ void ranges(std::size_t count, std::size_t limit, std::size_t rows_per_worker, c
     if (limit == 1 || count < 2 * rows_per_worker)
         run(0, count);
     else
-        parallel_ranges(count, (std::min)(limit, count / rows_per_worker), run);
+        shared_executor().parallel_ranges(count, (std::min)(limit, count / rows_per_worker), run);
 }
 
 template <class Run>
