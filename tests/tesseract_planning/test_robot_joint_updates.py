@@ -58,6 +58,18 @@ def assert_same_state(actual: SceneState, expected: SceneState) -> None:
         ),
         pytest.param([True, 0.75], ["joint_1", "joint_2"], JointValueTypeError, id="mixed-bool"),
         pytest.param(
+            np.ma.array([0.25, 0.75], mask=[False, True]),
+            ["joint_1", "joint_2"],
+            JointValueTypeError,
+            id="masked-vector",
+        ),
+        pytest.param(
+            {"joint_1": 0.25, "joint_2": np.ma.array(0.75, mask=True)},
+            None,
+            JointValueTypeError,
+            id="masked-mapping",
+        ),
+        pytest.param(
             [0.25, np.array(True)], ["joint_1", "joint_2"], JointValueTypeError, id="mixed-0d-bool"
         ),
         pytest.param(

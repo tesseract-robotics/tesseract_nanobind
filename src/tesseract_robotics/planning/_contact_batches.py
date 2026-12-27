@@ -11,7 +11,11 @@ from numpy.typing import ArrayLike, NDArray
 from tesseract_robotics.collision import ContactRequest, ContactTestType, ThreadCountError
 from tesseract_robotics.common import JointId
 from tesseract_robotics.environment import Environment
-from tesseract_robotics.planning._joint_vectors import REAL_DTYPE_KINDS, active_joint_names
+from tesseract_robotics.planning._joint_vectors import (
+    REAL_DTYPE_KINDS,
+    active_joint_names,
+    require_unmasked_joint_values,
+)
 from tesseract_robotics.planning.collision import (
     Contact,
     DiscreteContactQuery,
@@ -31,6 +35,7 @@ MAX_THREADS = 1024
 
 
 def _batch_values(raw: ArrayLike, names: list[str]) -> NDArray[np.float64]:
+    require_unmasked_joint_values(raw)
     # Object conversion for Python sequences preserves flags before NumPy can promote them to
     # numbers. An ndarray has already been typed by its caller.
     numeric_array = isinstance(raw, np.ndarray)
