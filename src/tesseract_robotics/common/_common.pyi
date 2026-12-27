@@ -11,6 +11,11 @@ import numpy
 from numpy.typing import NDArray
 
 
+class NonFiniteJointValueError(ValueError):
+    """
+    A joint value or floating joint pose is NaN or infinite, so no pose is defined for it.
+    """
+
 class LinkId:
     @overload
     def __init__(self) -> None: ...

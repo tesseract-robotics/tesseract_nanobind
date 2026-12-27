@@ -53,6 +53,10 @@ static void check_limits_size(const Eigen::Ref<const Eigen::VectorXd>& values,
                                       std::to_string(limits.rows()) + " rows");
 }
 
+struct NonFiniteJointValueError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 // [components] a twist / transform error: 3 linear + 3 angular
 constexpr Eigen::Index TWIST_SIZE = 6;
 
@@ -241,6 +245,8 @@ void bind_property_tree(nb::module_& m) {
 NB_MODULE(_common, m) {
     m.doc() = "tesseract_common Python bindings (nanobind)";
     register_python_error_translator();  // ResourceLocator trampoline
+    nb::exception<NonFiniteJointValueError>(m, "NonFiniteJointValueError", PyExc_ValueError)
+        .attr("__doc__") = "A joint value or floating joint pose is NaN or infinite, so no pose is defined for it.";
 
     // ========== Identity types (bound first: every link/joint-addressing API below takes them) ==========
     bindNameId<tesseract::common::LinkTag>(m, "LinkId");

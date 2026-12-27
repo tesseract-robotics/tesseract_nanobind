@@ -5,6 +5,7 @@
 
 #include "tesseract_nb.h"
 #include "environment_bindings.h"
+#include "joint_query_values.h"
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/unique_ptr.h>
@@ -541,6 +542,7 @@ NB_MODULE(environment, m) {
                                   const tc::JointIdTransformMap& floating_joints) {
         validate_set_state_joint_ids(self, keys_of(joints), "getState");
         validate_floating_joints(self, floating_joints, "getState");
+        require_finite_joint_map(joints, "getState");
         return self.getState(joints, floating_joints);
     };
     const auto get_state_ids_values = [](const te::Environment& self,
@@ -549,6 +551,7 @@ NB_MODULE(environment, m) {
                                          const tc::JointIdTransformMap& floating_joints) {
         validate_set_state(self, joint_ids, joint_values, "getState");
         validate_floating_joints(self, floating_joints, "getState");
+        require_finite_joint_values(joint_values, joint_ids, "getState");
         return self.getState(joint_ids, joint_values, floating_joints);
     };
     // current_state.joints is keyed by exactly the active joints; a miss is std::out_of_range
@@ -678,7 +681,7 @@ NB_MODULE(environment, m) {
                                          const std::vector<tc::LinkId>& link_ids) {
             const std::size_t m = static_cast<std::size_t>(joint_values.rows());
             const std::size_t l = link_ids.size();
-            auto data = std::make_unique<double[]>(16 * m * l);
+            std::unique_ptr<double[]> data;
             {
                 nb::gil_scoped_release nogil;
                 if (static_cast<Eigen::Index>(joint_ids.size()) != joint_values.cols())
@@ -695,6 +698,8 @@ NB_MODULE(environment, m) {
                 }
                 if (!unknown.empty())
                     throw std::invalid_argument("link_transforms_batch: unknown link ids: " + unknown);
+                require_finite_joint_rows(joint_values, joint_ids, "link_transforms_batch");
+                data = std::make_unique<double[]>(16 * m * l);
                 for (std::size_t row = 0; row < m; ++row) {
                     const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
                     const auto state = self.getState(joint_ids, values);
@@ -815,6 +820,7 @@ NB_MODULE(environment, m) {
                                      const tc::JointIdTransformMap& floating_joints) {
             validate_set_state(self, joint_ids, joint_values, "getLinkTransforms");
             validate_floating_joints(self, floating_joints, "getLinkTransforms");
+            require_finite_joint_values(joint_values, joint_ids, "getLinkTransforms");
             tc::LinkIdTransformMap link_transforms;
             self.getLinkTransforms(link_transforms, joint_ids, joint_values, floating_joints);
             return link_transforms;
