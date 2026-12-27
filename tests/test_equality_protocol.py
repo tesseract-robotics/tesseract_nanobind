@@ -25,11 +25,13 @@ OPERATORS = ("__eq__", "__ne__")
 
 
 def _extension_modules() -> Iterator[str]:
+    # scikit-build-core wraps the loader of editable modules, including native extensions.
+    suffixes = tuple(importlib.machinery.EXTENSION_SUFFIXES)
     for info in pkgutil.walk_packages(tesseract_robotics.__path__, "tesseract_robotics."):
         if info.ispkg:
             continue
         spec = importlib.util.find_spec(info.name)
-        if spec is not None and isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+        if spec is not None and spec.origin is not None and spec.origin.endswith(suffixes):
             yield info.name
 
 
