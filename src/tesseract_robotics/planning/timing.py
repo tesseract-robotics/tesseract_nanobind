@@ -70,7 +70,10 @@ def _sample(i: int, point: TrajectoryPoint, names: list[str]) -> _Sample:
     )
 
 
-def _joints(rows: list[_Sample], names: list[str], limits: Mapping[str, JointRateLimits]) -> None:
+def _joints(
+    rows: list[_Sample], names: list[str], limits: Mapping[str, JointRateLimits]
+) -> set[int]:
+    """Check joint bounds and return the validated endpoints of stationary dwells."""
     means: list[Vector] = []
     dwell_ends: set[int] = set()
     for i, (left, right) in enumerate(pairwise(rows)):
@@ -141,6 +144,7 @@ def _joints(rows: list[_Sample], names: list[str], limits: Mapping[str, JointRat
                     acceleration=cap.acceleration,
                     unit=cap.unit,
                 )
+    return dwell_ends
 
 
 def check_timing(
@@ -183,8 +187,14 @@ def check_timing(
     rows = [_sample(i, point, names) for i, point in enumerate(trajectory)]
     try:
         with np.errstate(over="raise", divide="raise", invalid="raise"):
-            _joints(rows, names, limits)
+            dwell_ends = _joints(rows, names, limits)
             if tcp is not None:
+                # The joint checks have already rejected nonzero dwell derivatives.
+                # Omitted axes are parked. Rest carries into the relative TCP too.
+                for i in dwell_ends:
+                    row = rows[i]
+                    rest = np.zeros_like(row.q)
+                    rows[i] = _Sample(row.time_s, row.q, rest, rest)
                 check_tcp(env, names, rows, tcp)
     except (FloatingPointError, OverflowError) as error:
         raise InvalidTimingError("Nonfinite timing calculation") from error

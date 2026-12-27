@@ -22,6 +22,7 @@ from tesseract_robotics.planning._timing_bounds import (
     _finite,
     _Sample,
 )
+from tesseract_robotics.planning._trajectory_time import Seconds
 from tesseract_robotics.planning.errors import TCPOffsetError
 
 
@@ -103,6 +104,52 @@ def _rotary_axis(kin: tp.RelativeTCPKinematics, q: Vector) -> int | None:
     return int(angular_columns[0]) if len(angular_columns) == 1 else None
 
 
+def _linear_ramps(
+    interval: str,
+    delta_m: Vector,
+    dt_s: Seconds,
+    first: _WorkingFrameTwist,
+    last: _WorkingFrameTwist,
+    cap: TCPLimits,
+) -> None:
+    """Bound signed displacement under a vector cap and path length under a feed cap."""
+    distance_m = math.hypot(*delta_m)
+    if cap.acceleration_m_s2 is not None:
+        # A Cartesian acceleration cap bounds the projection on any fixed unit
+        # vector in the working frame. For a closed chord the displacement is
+        # zero in every direction, including the direction we must brake along.
+        axis: Vector | None
+        if distance_m:
+            axis = delta_m / distance_m
+        else:
+            mean_m_s = first.linear_m_s / 2 + last.linear_m_s / 2
+            speed_m_s = math.hypot(*mean_m_s)
+            axis = mean_m_s / speed_m_s if speed_m_s else None
+        if axis is not None:
+            _check_signed_ramps(
+                interval + " linear travel bound",
+                distance_m,
+                dt_s,
+                float(first.linear_m_s @ axis),
+                float(last.linear_m_s @ axis),
+                velocity=cap.speed_m_s,
+                acceleration=cap.acceleration_m_s2,
+                unit="m",
+            )
+    if cap.feed_acceleration_m_s2 is not None:
+        # A change in direction alone need not change speed.
+        _check_ramps(
+            interval + " feed travel bound",
+            distance_m,
+            dt_s,
+            math.hypot(*first.linear_m_s),
+            math.hypot(*last.linear_m_s),
+            velocity=cap.speed_m_s,
+            acceleration=cap.feed_acceleration_m_s2,
+            unit="m",
+        )
+
+
 def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPLimits) -> None:
     if not isinstance(cap, TCPLimits) or not isinstance(cap.frame, ManipulatorInfo):
         raise InvalidTimingError("TCP limits require a ManipulatorInfo")
@@ -129,7 +176,7 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
     single_axis = _rotary_axis(kin, rows[0].q) if check_angle else None
     previous_mean: Vector | None = None
     for i, (left, right) in enumerate(pairwise(poses)):
-        dt = rows[i + 1].time_s - rows[i].time_s
+        dt = Seconds(rows[i + 1].time_s - rows[i].time_s)
         delta = right.translation - left.translation
         mean = delta / dt
         interval = f"{i}..{i + 1} {name}"
@@ -152,18 +199,7 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
             previous_mean = mean
 
         if first is not None and last is not None:
-            for label, acc_limit in (("linear", cap.acceleration_m_s2), ("feed", feed)):
-                if acc_limit is not None:
-                    _check_ramps(
-                        interval + f" {label} travel bound",
-                        math.hypot(*delta),
-                        dt,
-                        math.hypot(*first.linear_m_s),
-                        math.hypot(*last.linear_m_s),
-                        velocity=cap.speed_m_s,
-                        acceleration=acc_limit,
-                        unit="m",
-                    )
+            _linear_ramps(interval, delta, dt, first, last, cap)
 
         if check_angle:
             # One rotary joint gives an unwrapped lower bound even for turns over π.
