@@ -437,7 +437,7 @@ NB_MODULE(environment, m) {
     nb::module_::import_("tesseract_robotics.collision");
     // Import common module for ContactManagersPluginInfo (AddContactManagersPluginInfoCommand)
     // and the ContactAllowedValidator base of EnvironmentContactAllowedValidator
-    batch::shared_executor(nb::module_::import_("tesseract_robotics.common._common"));
+    batch::import_executor(nb::module_::import_("tesseract_robotics.common._common"));
     // Import scene_graph module for JointLimits (getJointLimits) and SceneGraph
     // (EnvironmentContactAllowedValidator constructor)
     nb::module_::import_("tesseract_robotics.scene_graph._scene_graph");

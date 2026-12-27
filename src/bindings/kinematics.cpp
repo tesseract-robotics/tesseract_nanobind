@@ -289,7 +289,7 @@ NB_MODULE(kinematics, m) {
     m.doc() = "tesseract_kinematics Python bindings";
 
     // ResourceLocator, Isometry3d, LinkId / JointId / LinkIdPair live in tesseract_common
-    batch::shared_executor(nb::module_::import_("tesseract_robotics.common._common"));
+    batch::import_executor(nb::module_::import_("tesseract_robotics.common._common"));
     // SceneGraph and SceneState in JointGroup / createFwdKin / createInvKin (else stubs quote the C++ name)
     nb::module_::import_("tesseract_robotics.scene_graph._scene_graph");
     nb::module_::import_("tesseract_robotics.state_solver");

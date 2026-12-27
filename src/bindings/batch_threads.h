@@ -57,15 +57,21 @@ struct Executor {
 };
 constexpr const char* EXECUTOR_NAME = "tesseract_robotics.common._common._batch_executor";
 
-inline const Executor& shared_executor(nb::handle common = {}) {
-    static const Executor* const executor = [common] {
-        if (!common.is_valid()) throw std::logic_error("batch executor not registered at module import");
-        const nb::object capsule = common.attr("_batch_executor");
-        void* ptr = PyCapsule_GetPointer(capsule.ptr(), EXECUTOR_NAME);
-        if (!ptr) throw nb::python_error();
-        return static_cast<const Executor*>(ptr);
-    }();
-    return *executor;
+// Keep the pointer local to each extension, like nanobind's singleton cache. GCC can
+// coalesce an inline function's static initialization guard across ELF modules while
+// keeping the guarded pointer local. The second module then skips initialization.
+NB_HIDDEN inline const Executor* imported_executor = nullptr;
+
+NB_HIDDEN inline void import_executor(nb::handle common) {
+    const nb::object capsule = common.attr("_batch_executor");
+    void* ptr = PyCapsule_GetPointer(capsule.ptr(), EXECUTOR_NAME);
+    if (!ptr) throw nb::python_error();
+    imported_executor = static_cast<const Executor*>(ptr);
+}
+
+NB_HIDDEN inline const Executor& shared_executor() {
+    if (!imported_executor) throw std::logic_error("batch executor not registered at module import");
+    return *imported_executor;
 }
 
 template <class Run>

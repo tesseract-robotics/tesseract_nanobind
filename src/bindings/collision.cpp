@@ -398,7 +398,7 @@ NB_MODULE(collision, m) {
     register_python_error_translator();  // ContactResultValidator trampoline
 
     // LinkId / JointId / LinkIdPair are registered in tesseract_common
-    batch::shared_executor(nb::module_::import_("tesseract_robotics.common._common"));
+    batch::import_executor(nb::module_::import_("tesseract_robotics.common._common"));
 
     // ========== Enums ==========
     nb::enum_<tc::ContinuousCollisionType>(m, "ContinuousCollisionType")

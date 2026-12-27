@@ -73,7 +73,7 @@ inline void bind_batch_executor(nb::module_& common) {
     static const Executor executor{ [](tf::Taskflow& graph) { run_and_wait(taskflow_executor(), graph); },
                                     parallel_ranges };
     common.attr("_batch_executor") = nb::capsule(&executor, EXECUTOR_NAME);
-    shared_executor(common);
+    import_executor(common);
 }
 
 }  // namespace batch
