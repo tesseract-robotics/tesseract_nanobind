@@ -139,20 +139,19 @@ def pixi_requirement(pyproject: Mapping[str, object], name: str, feature: str | 
 
 def check(pyproject: Mapping[str, object]) -> list[str]:
     """Packages pinned in [build-system].requires and in a pixi table with different specifiers."""
-    pixi = {normalize(pin.name): pin for pin in pixi_pins(pyproject)}
+    pixi = pixi_pins(pyproject)
     errors = []
     for requirement in build_requirements(pyproject):
         match = REQUIREMENT.match(requirement)
         if match is None:
             raise PinError(f"{PYPROJECT}: cannot parse build requirement {requirement!r}")
         name, specifier = match.groups()
-        pin = pixi.get(normalize(name))
-        if pin is None or not specifier:
+        # A Pixi range can be narrower than a build range. Exact build pins govern every mirror.
+        if not specifier.startswith("=="):
             continue
-        # A pixi range may be narrower than the build requirement (an upper cap for the dev env);
-        # an exact pin must agree exactly, since the committed stubs depend on it.
-        if specifier.startswith("==") and pin.spec.replace(" ", "") != specifier:
-            errors.append(f"{name}: [build-system] {specifier} but {pin.table} {pin.spec!r}")
+        for pin in pixi:
+            if normalize(pin.name) == normalize(name) and pin.spec.replace(" ", "") != specifier:
+                errors.append(f"{name}: [build-system] {specifier} but {pin.table} {pin.spec!r}")
     return errors
 
 
