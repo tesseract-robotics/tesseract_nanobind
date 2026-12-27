@@ -61,6 +61,18 @@ class IKNoSolutionError(RuntimeError):
     """Inverse kinematics found no joint configuration for a pose."""
 
 
+class UnknownJointGroupError(KeyError):
+    """The program names a joint group absent from the environment."""
+
+
+class TCPOffsetError(ValueError):
+    """The requested TCP offset cannot be resolved to a finite transform."""
+
+
+class InvalidTrajectoryPointError(ValueError):
+    """A trajectory entry is not a planned state or has an invalid timestamp."""
+
+
 class EmptyProgramError(ValueError):
     """A motion program has no targets."""
 

@@ -175,6 +175,12 @@ from tesseract_robotics.planning.program import (
 from tesseract_robotics.planning.program import (
     StateTarget as StateTarget,
 )
+from tesseract_robotics.planning.tcp_path import (
+    TCPPath as TCPPath,
+)
+from tesseract_robotics.planning.tcp_path import (
+    TCPPathPoint as TCPPathPoint,
+)
 from tesseract_robotics.planning.transforms import (
     Pose as Pose,
 )
