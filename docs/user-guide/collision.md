@@ -488,6 +488,10 @@ manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
 
 Each continuous `ContactResult` says where along the sweep the contact happened. `cc_time[i]` is in `[0, 1]` for a cast link `i` and `-1` for a static one. `cc_type[i]` is a `ContinuousCollisionType`: `CCType_Time0`, `CCType_Time1`, `CCType_Between`, or `CCType_None` for a link that was not cast.
 
+For several candidate motions, [`ContinuousContactManager.contactTest_each`](batched.md#independent-sweeps)
+checks just the supplied start and end pairs. Use `link_index` to identify the moving body in
+each returned row. The batch orders the two slots by link name.
+
 ### Counting narrowphase tests
 
 `narrowphaseStats()` returns the calling thread's totals of the tests its contact queries ran, as

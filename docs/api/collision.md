@@ -75,6 +75,9 @@ result_map = ContactResultMap()
 my_manager.contactTest(result_map, request)
 ```
 
+For independent edges, [`contactTest_each(ids, starts, ends, request)`](../user-guide/batched.md#independent-sweeps)
+checks each pair of rows and returns full contact arrays with one slice per sweep.
+
 ### ContactManagersPluginFactory
 
 Loads contact manager plugins (Bullet, FCL) from a YAML config and creates managers.
