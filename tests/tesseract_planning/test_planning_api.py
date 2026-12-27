@@ -1280,6 +1280,97 @@ class TestTaskComposer:
         composer.plan(robot, composite, pipeline="TrajOptPipeline")
         assert composite == before
 
+    def test_plan_each_empty_and_one(self, robot, composer):
+        program = (
+            MotionProgram("manipulator", tcp_frame="tool0", working_frame="base_link")
+            .move_to(StateTarget(np.zeros(6)))
+            .move_to(JointTarget([0.3, 0, 0, 0, 0, 0]))
+        )
+        assert composer.plan_each(robot, []) == []
+        results = composer.plan_each(robot, (program,))
+        assert isinstance(results, list)
+        (only,) = results
+        assert_trajectory_valid(robot, only, JointGoal.build([0.3, 0, 0, 0, 0, 0]))
+
+    def test_plan_each_keeps_failed_slot_and_diagnostics(self, robot, composer):
+        from tesseract_robotics.task_composer import AnyPoly_as_CompositeInstruction
+
+        def candidate(target):
+            return (
+                MotionProgram("manipulator", tcp_frame="tool0", working_frame="base_link")
+                .move_to(StateTarget(np.zeros(6)))
+                .move_to(target)
+            )
+
+        names = robot.get_joint_names("manipulator")
+        # Three metres is beyond the IRB 2400's reach.
+        bad = candidate(CartesianTarget(Pose.from_xyz_quat([3.0, 0.0, 1.0], TOOL_DOWN)))
+        first = candidate(JointTarget([0.3, 0, 0, 0, 0, 0]))
+        last = candidate(JointTarget([-0.2, 0, 0, 0, 0, 0])).to_composite_instruction(names)
+        programs = [first, bad, last, first]
+        initial = robot.env.getCurrentJointValues().copy()
+        original = copy.deepcopy(last)
+        reference = [composer.plan(robot, program) for program in programs]
+        results = composer.plan_each(robot, programs)
+
+        assert [r.successful for r in results] == [True, False, True, True]
+        assert len({id(r.data_storage) for r in results}) == len(programs)
+        assert results[0].raw_results is not results[-1].raw_results
+        assert results[0].trajectory is not results[-1].trajectory
+        for result, scalar in zip(results, reference, strict=True):
+            assert result.successful == scalar.successful
+            assert result.data_storage.hasKey("planning_input")
+            assert sorted(i.name for i in result.task_infos) == sorted(
+                i.name for i in scalar.task_infos
+            )
+            if result.successful:
+                stored = AnyPoly_as_CompositeInstruction(result.data_storage.getData("output_data"))
+                assert result.raw_results == stored
+                assert_trajectory_valid(robot, result, JointGoal.build(scalar[-1].positions))
+            else:
+                assert result.raw_results is None and not result.trajectory
+                assert result.message.startswith("TrajOptMotionPlannerTask: ")
+                assert result.message == scalar.message
+        assert last == original
+        np.testing.assert_array_equal(robot.env.getCurrentJointValues(), initial)
+
+    @pytest.mark.parametrize("auto_seed", [True, False])
+    def test_plan_each_seeds_only_the_private_input(self, robot, composer, auto_seed):
+        from tesseract_robotics.task_composer import AnyPoly_as_CompositeInstruction
+
+        program = (
+            MotionProgram("manipulator", tcp_frame="tool0", working_frame="base_link")
+            .move_to(StateTarget(np.zeros(6)))
+            .move_to(CartesianTarget(Pose.from_xyz_quat([0.8, 0, 0.8], TOOL_DOWN)))
+        )
+        composite = program.to_composite_instruction(robot.get_joint_names("manipulator"))
+        original = copy.deepcopy(composite)
+        results = composer.plan_each(robot, [composite, composite], auto_seed=auto_seed)
+        assert composite == original
+        for result in results:
+            data = result.data_storage.getData("planning_input")
+            seeded = AnyPoly_as_CompositeInstruction(data)
+            waypoint = seeded[1].asMoveInstruction().getWaypoint()
+            assert waypoint.asCartesianWaypoint().hasSeed() is auto_seed
+
+    def test_plan_each_preserves_program_and_configuration_errors(self, robot, composer):
+        from tesseract_robotics.planning import EmptyProgramError
+
+        empty = MotionProgram("manipulator", tcp_frame="tool0", working_frame="base_link")
+        valid = (
+            copy.deepcopy(empty).move_to(StateTarget(np.zeros(6))).move_to(JointTarget(np.zeros(6)))
+        )
+        with pytest.raises(EmptyProgramError, match=r"programs\[1\]"):
+            composer.plan_each(robot, [valid, empty])
+        with pytest.raises(UnknownPipelineError, match="NoSuchPipeline"):
+            composer.plan_each(robot, [valid], pipeline="NoSuchPipeline")
+
+    def test_plan_each_rejects_unordered_or_non_program_inputs(self, robot, composer):
+        with pytest.raises(TypeError, match="ordered sequence"):
+            composer.plan_each(robot, set())
+        with pytest.raises(TypeError, match=r"programs\[0\]"):
+            composer.plan_each(robot, [None])
+
     @pytest.mark.ompl
     def test_ompl_pipeline_with_cartesian_targets(self, robot, composer):
         """Test OMPLPipeline execution with Cartesian targets.
