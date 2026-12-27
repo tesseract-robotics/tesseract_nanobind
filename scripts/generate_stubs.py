@@ -80,15 +80,25 @@ class StubRenderError(RuntimeError):
     """nanobind.stubgen failed for a module."""
 
 
+class NoExtensionModulesError(RuntimeError):
+    """Stub generation found no compiled bindings in the installed package."""
+
+
 def discover_modules() -> list[str]:
     """Return the dotted names of all compiled extension modules, sorted."""
+    # Editable installs can wrap the loader. The resolved extension path is still public.
+    suffixes = tuple(importlib.machinery.EXTENSION_SUFFIXES)
     names = []
     for info in pkgutil.walk_packages(PACKAGE_PATHS, "tesseract_robotics."):
         if info.ispkg:
             continue
         spec = importlib.util.find_spec(info.name)
-        if spec is not None and isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+        if spec is not None and spec.origin is not None and spec.origin.endswith(suffixes):
             names.append(info.name)
+    if not names:
+        raise NoExtensionModulesError(
+            "No compiled tesseract_robotics modules found. Run `pixi run install`."
+        )
     return sorted(names)
 
 
