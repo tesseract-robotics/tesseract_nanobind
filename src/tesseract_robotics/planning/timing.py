@@ -14,20 +14,22 @@ from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning._tcp_timing import TCPLimits as TCPLimits
 from tesseract_robotics.planning._tcp_timing import check_tcp
 from tesseract_robotics.planning._timing_bounds import InvalidTimingError as InvalidTimingError
+from tesseract_robotics.planning._timing_bounds import TimingViolation as TimingViolation
 from tesseract_robotics.planning._timing_bounds import (
-    Seconds,
+    UnsupportedTimingError as UnsupportedTimingError,
+)
+from tesseract_robotics.planning._timing_bounds import (
     Vector,
     _check,
     _check_ramps,
     _finite,
     _Sample,
 )
-from tesseract_robotics.planning._timing_bounds import TimingViolation as TimingViolation
-from tesseract_robotics.planning._timing_bounds import (
-    UnsupportedTimingError as UnsupportedTimingError,
-)
+from tesseract_robotics.planning._trajectory_time import Seconds as Seconds
+from tesseract_robotics.planning._trajectory_time import trajectory_time
 from tesseract_robotics.planning.composer import TrajectoryPoint
 from tesseract_robotics.planning.errors import (
+    InvalidTrajectoryPointError,
     JointNotFoundError,
     JointValueTypeError,
     UninitializedEnvironmentError,
@@ -46,10 +48,12 @@ class JointRateLimits:
 
 def _sample(i: int, point: TrajectoryPoint, names: list[str]) -> _Sample:
     _, order = joint_order(point.joint_names, names)
-    if point.time is None or not _finite(point.time) or point.time < 0:
-        raise InvalidTimingError(
-            f"Sample {i} requires a finite nonnegative time, got {point.time} s"
-        )
+    try:
+        time_s = trajectory_time(point.time, i)
+    except InvalidTrajectoryPointError as error:
+        raise InvalidTimingError(str(error)) from error
+    if time_s is None:
+        raise InvalidTimingError(f"Sample {i} requires a time in seconds")
 
     def read(values: Vector, field: str) -> Vector:
         try:
@@ -59,7 +63,7 @@ def _sample(i: int, point: TrajectoryPoint, names: list[str]) -> _Sample:
         return joint_vector(numbers, f"{field} at sample {i}", names, order)
 
     return _Sample(
-        Seconds(float(point.time)),
+        time_s,
         read(point.positions, "positions"),
         None if point.velocities is None else read(point.velocities, "velocities"),
         None if point.accelerations is None else read(point.accelerations, "accelerations"),

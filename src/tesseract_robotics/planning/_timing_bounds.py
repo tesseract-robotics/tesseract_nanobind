@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Literal, NewType
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
-Seconds = NewType("Seconds", float)
+from tesseract_robotics.planning._trajectory_time import Seconds
+
 type Vector = NDArray[np.float64]
 # Relative round-off in differencing poses and evaluating rates at an exact cap.
 _RATE_ROUNDOFF = 128 * math.ulp(1.0)

@@ -155,6 +155,7 @@ nav:
   - Examples:
     - examples/index.md
     - Planning: examples/planning.md
+    - TCP path in a moving frame: examples/tcp-path.md
     - Check trajectory timing: examples/check-timing.md
     - OMPL: examples/ompl.md
     - Online planning: examples/online-planning.md
@@ -162,7 +163,6 @@ nav:
     - Mobile manipulation: examples/mobile-manipulation.md
     - Basics: examples/basic.md
     - Kinematics: examples/kinematics.md
-    - TCP path in a moving frame: examples/tcp-path.md
     - Collision: examples/collision.md
     - Environment: examples/environment.md
     - Geometry: examples/geometry.md

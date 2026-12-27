@@ -11,8 +11,9 @@ import numpy as np
 
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.common import GeneralResourceLocator
-from tesseract_robotics.planning import Robot, TrajectoryPoint
-from tesseract_robotics.planning.timing import JointRateLimits, TCPLimits, TimingViolation
+from tesseract_robotics.planning import (
+    JointRateLimits, Robot, TCPLimits, TimingViolation, TrajectoryPoint,
+)
 
 locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
 robot = Robot.from_tesseract_support("abb_irb2400", locator)
@@ -59,7 +60,8 @@ the motion. Requesting `continuous=True` raises `UnsupportedTimingError`.
 Use `tcp_offset=` on `get_manipulator_info` to specify a named tool or a
 transform. The checker computes the offset point relative to the working
 frame, holding omitted axes at their current positions. Keep the environment
-unchanged during the check.
+unchanged during the check. To inspect the poses, use
+[`Robot.tcp_path`](tcp-path.md) with the same frames, tool and joint group.
 
 Translation chords bound travel from below. With one active rotary joint on
 the relative chain, the angular bound uses its unwrapped displacement. A turn
