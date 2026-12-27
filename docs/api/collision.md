@@ -50,8 +50,9 @@ my_manager.contactTest(result_map, request)
 
 ### ContinuousContactManager
 
-Checks swept motion between a start and an end pose for each moving object. For a sequence
-of joint states, use [`checkTrajectory`](../user-guide/collision.md#check-a-trajectory)
+Casts each moving object between its start and end poses. A rotating link can move
+[outside this sweep](../user-guide/collision.md#when-a-cast-misses-a-rotating-link).
+For a sequence of joint states use [`checkTrajectory`](../user-guide/collision.md#check-a-trajectory)
 with a continuous manager.
 
 ```python
@@ -318,7 +319,7 @@ from tesseract_robotics.collision import CollisionCheckConfig
 
 config = CollisionCheckConfig()
 config.contact_request = request
-config.longest_valid_segment_length = 0.01  # for continuous
+config.longest_valid_segment_length = 0.01  # joint-space step for the two LVS modes
 ```
 
 ### ContactManagerConfig
@@ -396,8 +397,8 @@ from tesseract_robotics.collision import CollisionEvaluatorType
 
 CollisionEvaluatorType.DISCRETE           # single config
 CollisionEvaluatorType.LVS_DISCRETE       # interpolated discrete
-CollisionEvaluatorType.LVS_CONTINUOUS     # swept volume
-CollisionEvaluatorType.CONTINUOUS         # continuous
+CollisionEvaluatorType.LVS_CONTINUOUS     # one cast per interpolated segment
+CollisionEvaluatorType.CONTINUOUS         # one cast per supplied segment
 ```
 
 ## Usage Example

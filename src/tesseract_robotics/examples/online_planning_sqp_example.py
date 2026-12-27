@@ -15,7 +15,7 @@ C++ Reference:
 
 **Collision Checking Modes**
 - Discrete: Single timestep collision check (SingleTimestepCollisionEvaluator)
-- Continuous: LVS (longest valid segment) between timesteps (LVSDiscreteCollisionEvaluator)
+- Segment constraint: interpolated samples between timesteps (LVSDiscreteCollisionEvaluator)
 
 **Architecture**
 1. Build a TrajOptQPProblem over the node variables, as the C++ reference does:
@@ -106,8 +106,8 @@ def build_optimization_problem(
         start_pos: Starting joint positions
         target_pos: Target joint positions
         steps: Number of trajectory waypoints
-        use_continuous_collision: If True, use LVS continuous collision.
-                                  If False, use discrete single-timestep collision.
+        use_continuous_collision: If True, check interpolated states with `LVS_DISCRETE`.
+                                  If False, check single timesteps with `DISCRETE`.
         extra_constraints: Optional callable (vars_list, manip, env) -> constraint sets,
                            added before setup(), e.g. Python-defined planning rules.
         initial_trajectory: `(steps, joints)` seed, e.g. the last solution; default the straight
@@ -344,8 +344,7 @@ def run(
     Args:
         steps: Trajectory waypoints per plan (C++ default: 12)
         verbose: Print debug info
-        use_continuous_collision: Use LVS continuous collision (True) or discrete (False)
-                                  C++ default: False (discrete collision)
+        use_continuous_collision: Use `LVS_DISCRETE` (True) or `DISCRETE` (False, the default).
         extra_constraints: see build_optimization_problem
         num_replan: replanning ticks after the initial solve; default `scene.ticks_per_run()`,
                     `scene.LAPS_PER_RUN` laps of the walk
@@ -369,7 +368,7 @@ def run(
     scene.move_person(robot.env, 0)
 
     # Build initial problem
-    collision_mode = "LVS continuous" if use_continuous_collision else "discrete"
+    collision_mode = "LVS_DISCRETE" if use_continuous_collision else "discrete"
     print(f"Building optimization problem (collision: {collision_mode})...")
     problem_data = build_optimization_problem(
         robot,

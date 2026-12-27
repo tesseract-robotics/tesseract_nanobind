@@ -47,9 +47,9 @@ CARTESIAN_POSITION_TOL_M = 1e-4
 # orientation error is a rotation vector whose norm is this angle.
 CARTESIAN_ORIENTATION_TOL_RAD = 1e-4
 
-# Longest valid segment of the collision check (rad of joint-space norm). Between two waypoints
-# the swept volume is sampled every 0.01 rad; on the ~1.5 m reach of the shipped industrial arms
-# that is 1.5 cm of tip travel, below the smallest obstacle in the tests (5 cm).
+# Joint-space step for the regression checks (rad for an all-revolute group). A 1.5 m lever
+# turning about one joint by 0.01 rad travels 15 mm. This scale gives no general bound on
+# tool travel or on deviation from the endpoint cast (test_revolute_arc.py).
 COLLISION_CHECK_RESOLUTION_RAD = 0.01
 
 
@@ -167,12 +167,13 @@ def assert_trajectory_valid(
     group: str = "manipulator",
     check_collision: bool = True,
 ) -> None:
-    """Assert a planning result is a usable trajectory.
+    """Check a planning result against the regression criteria.
 
-    Checks, in order: the plan succeeded; the trajectory is non-empty and uses the group's joints
-    in the group's order; every state is within the joint limits; with `check_collision`, no
-    state and no segment between consecutive states collides (`LVS_CONTINUOUS` at
-    `COLLISION_CHECK_RESOLUTION_RAD`); the last state reaches `goal`.
+    The planner must succeed and return a non-empty trajectory in group order, within
+    joint limits and reaching the supplied goal. With `check_collision`, `LVS_CONTINUOUS`
+    must report no contacts at `COLLISION_CHECK_RESOLUTION_RAD`.
+    A rotating link can pass outside an endpoint cast, so a passing check
+    leaves clearance between the interpolated states unresolved.
 
     Args:
         robot: The robot the trajectory was planned on, in the state it was planned in.

@@ -235,11 +235,15 @@ discrete manager. Each path has 11 waypoints:
 | FCL | `FCLDiscreteBVHManager` / `BulletCastBVHManager` | 1.2e-3 rad |
 | Coal | `CoalDiscreteBVHManager` / `CoalCastBVHManager` | 5.3e-8 rad |
 
-The differences are measurements on macOS arm64, not asserted values: they come from each
-backend's distance arithmetic. The tests assert what holds everywhere, that each plan is a valid
-trajectory on its own backend and that no check below finds a contact.
+These differences were measured on macOS arm64 and reflect each backend's distance
+arithmetic. The tests check each plan against its joint limits and goal, and require
+that none of the checks below report contact.
 
-Each path is then checked along its swept volume by the five BVH managers, 15 checks in all:
+The five BVH managers then check each path at a maximum joint-space step of 0.01 rad.
+The three discrete managers use `LVS_DISCRETE` and the two cast managers use
+`LVS_CONTINUOUS`. None of the 15 checks reported contact. A link can
+[leave the endpoint sweep](../user-guide/collision.md#when-a-cast-misses-a-rotating-link),
+so the result alone leaves continuous clearance unresolved.
 
 ```python title="collision_backends_example.py"
 --8<-- "src/tesseract_robotics/examples/collision_backends_example.py:check"
@@ -292,7 +296,7 @@ clears every check.
 Upstream's `checkTrajectoryUnit` (IIWA with a 0.15 m sphere attached to
 `base_link`, five states from `joint_a1` = −0.4 to 0.4 rad) checked with
 `LVS_CONTINUOUS`. `checkTrajectory` splits each step into sub-segments of at
-most `longest_valid_segment_length` (0.005, the default) in joint space,
+most `longest_valid_segment_length` (0.005 rad here, the default) in joint space,
 checks each with `checkTrajectorySegment` and merges the results with
 `addInterpolatedCollisionResults`. The example does the same in Python:
 
@@ -302,7 +306,8 @@ checks each with `checkTrajectorySegment` and merges the results with
 
 Each step's rebuilt result equals `checkTrajectory`'s, and both give
 upstream's counts: link pairs per step 2, 2, 3, 2, and 45 + 80 + 118 + 45 = 288
-contacts, with the most in step 2.
+contacts, with the most in step 2. This tests that the calls agree on the same casts.
+Both use the same endpoint approximation.
 
 !!! note "`ContactResultMap.clear()` keeps its keys"
     `clear()` empties every vector but keeps the key, and `==` compares keys.

@@ -179,7 +179,7 @@ COLLISION_LVS = 0.05
 NO_SLIP_COEFF = 10.0
 # The SQP's limit on convexifications per penalty iteration.
 SQP_MAX_ITER = 200
-# Final check of the plan: swept collision between waypoints at zero margin, segment [joint units].
+# Maximum step in the final zero-margin cast check, in joint coordinates (metres and radians).
 CHECK_LVS = 0.02
 # Tolerances the plan is held to: no-slip [m/s], limits [relative], tool position [m].
 SLIP_SPEED_TOL = 1e-3
@@ -570,7 +570,7 @@ def retime(
 
 
 def count_contacts(robot: Robot, positions: np.ndarray) -> int:
-    """Contacts along the plan, swept between waypoints by the continuous manager, at zero margin."""
+    """Contacts reported by zero-margin LVS casts of the interpolated joint states."""
     group = robot.env.getJointGroup(GROUP)
     manager = robot.env.getContinuousContactManager()
     manager.setActiveCollisionObjects([link.name() for link in group.getActiveLinkIds()])
@@ -601,11 +601,11 @@ def run() -> dict:
             - fixed_duration_s: the planned duration before retiming [s]
             - fixed_metrics: `DriveMetrics` of the plan before retiming
             - tool_error_m: distance of the tool from its goal [m]
-            - contacts: contacts along the plan (0 for a collision-free plan)
+            - contacts: contacts reported by `LVS_CONTINUOUS` at `CHECK_LVS`
             - solve_s: wall time of the TrajOpt solve [s]
             - retime_s: wall time of the TOPP-RA retiming [s]
-            - success: the plan reaches the goal without contact and drives within the
-              limits, both as planned and as retimed
+            - success: the plan reaches the goal, the casts find no contacts and the drive
+              metrics are within limits, both as planned and as retimed
 
     Raises:
         PlanningFailedError: TrajOpt found no solution, or TOPP-RA no timing.
@@ -715,7 +715,9 @@ def print_report(results: dict) -> None:
         f"(limit {MAX_YAW_ACCEL})",
     )
     print(f"  tool error        {results['tool_error_m'] * 1e3:8.3f} mm")
-    print(f"  contacts          {results['contacts']:8d}")
+    print(
+        f"  contacts          {results['contacts']:8d}  (LVS_CONTINUOUS, max joint step {CHECK_LVS:g})"
+    )
 
 
 def planned_trajectory(results: dict) -> Trajectory:

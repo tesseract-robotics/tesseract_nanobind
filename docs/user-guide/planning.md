@@ -497,9 +497,9 @@ collision_config.collision_check_config.longest_valid_segment_length = 0.05  # L
 `TrajOptCollisionConfig` lives in `trajopt_ifopt` and is shared by both TrajOpt planners. A
 default-constructed config has no margin (`default_margin` is `None`): the term then engages
 only at contact, TrajOpt settles paths on the obstacle's surface, and the pipeline's contact
-check can reject them. `DISCRETE` checks the waypoints only, so a thin obstacle can sit between
-two collision-free waypoints; the LVS and `CONTINUOUS` evaluators check the motion between them
-([Discrete, continuous and LVS checks](collision.md#discrete-continuous-and-lvs-checks)).
+check can reject them. `DISCRETE` checks the waypoints only. Interpolated states and
+casts can reveal contacts between waypoints, but [a rotating link can leave the cast](collision.md#when-a-cast-misses-a-rotating-link).
+Record the evaluator and joint-space resolution used for each check.
 
 ### Costs vs constraints (soft vs hard)
 

@@ -247,16 +247,22 @@ such as the one above uses.
 
 ## Discrete, continuous and LVS checks
 
-A **discrete** check tests one state. A trajectory is a sequence of states, and checking only
-those states misses an obstacle the robot passes through between them. Three remedies, chosen
-with `CollisionEvaluatorType`:
+A **discrete** check tests one state. A **cast** constructs a sweep from two link poses.
+On a rotating arm the link can travel outside that sweep. **An empty cast can therefore
+miss a collision between its endpoints.**
 
-| Evaluator | Checks | Between checks |
+| Evaluator | What the manager checks | What can escape the check |
 | --- | --- | --- |
-| `DISCRETE` | each trajectory state | nothing is checked |
-| `LVS_DISCRETE` | each state, plus interpolated states no more than `longest_valid_segment_length` apart | nothing is checked: a thin obstacle needs a short segment |
-| `LVS_CONTINUOUS` | each interpolated segment as a cast: every link swept from its start to its end pose | covered; the cast is the convex hull of the two poses, so short segments keep it close to the links' real arcs |
-| `CONTINUOUS` | each trajectory segment as one cast | covered, with the same convex-hull approximation over the whole segment |
+| `DISCRETE` | supplied states | motion between states |
+| `LVS_DISCRETE` | supplied and interpolated states | motion between samples |
+| `CONTINUOUS` | one cast per trajectory segment | motion outside the endpoint sweep |
+| `LVS_CONTINUOUS` | one cast per interpolated segment | motion outside each shorter sweep |
+
+Both LVS modes subdivide in **joint space**. `longest_valid_segment_length` limits the
+norm of a joint increment. For revolute joints this is in radians. A group with prismatic
+and revolute axes combines metres and radians, so the value gives no direct bound on tool
+travel. The cube below translates in a straight line. The [sphere on a rotating arm](#when-a-cast-misses-a-rotating-link)
+follows an arc.
 
 <figure markdown>
 ![Four top-view panels of a cube path crossing a thin grey wall. DISCRETE: three green squares, none on the wall. LVS_DISCRETE 25 cm: five green squares that jump over the wall. LVS_DISCRETE 2.5 cm: a dense row of squares, the ones on the wall red. LVS_CONTINUOUS 25 cm: four swept hulls, the one crossing the wall red.](../assets/figures/continuous_collision.svg#only-light)
@@ -275,8 +281,40 @@ from tesseract_robotics.collision import CollisionEvaluatorType
 config = TrajOptCollisionConfig(0.025, 20.0)  # 2.5cm margin, coeff=20
 config.collision_margin_buffer = 0.005  # Additional buffer beyond margin
 config.collision_check_config.type = CollisionEvaluatorType.LVS_DISCRETE
-config.collision_check_config.longest_valid_segment_length = 0.05  # 5cm interpolation
+config.collision_check_config.longest_valid_segment_length = 0.05  # joint-space norm
 ```
+
+### When a cast misses a rotating link
+
+Swing a sphere of radius 20 mm about the z axis from −0.045 to +0.045 rad. At zero
+angle its centre is at `(L, 0, 0)` on a lever of length `L`. Put a second 20 mm sphere
+at `(L + 0.040 + g, 0, 0)` in metres. Both endpoints are clear in every row below.
+At zero angle the signed gap is `g`. The endpoint hull
+follows the centre chord, which lies `L × (1 − cos(0.045))` inside the arc at its midpoint.
+Adding this distance to `g` gives the hull gap. Negative values mean overlap.
+
+| Lever (m) | Arc gap (mm) | Hull gap (mm) | Cast at 0.1 rad | Casts at 0.005 rad |
+| ---: | ---: | ---: | --- | --- |
+| 0.25 | −0.500 | −0.247 | contact | contact |
+| 1 | −0.500 | +0.512 | none | contact |
+| 2 | −0.500 | +1.525 | none | contact |
+| 1 | −1.500 | −0.488 | contact | contact |
+| 1 | +0.500 | +1.512 | none | none |
+
+These are `checkTrajectory` observations with `LVS_CONTINUOUS` and zero margin on
+macOS arm64. Both Bullet cast managers and Coal agreed. At 0.1 rad the entire swing fits
+in one cast. At 0.005 rad the midpoint is the boundary between casts 9 and 10. All four discrete
+managers, including FCL, found the midpoint overlaps. FCL has no cast manager.
+The [regression test](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/tests/tesseract_environment/test_revolute_arc.py)
+checks this geometry independently of a planner.
+
+**When is clearance established?** For this sphere and a fixed obstacle, the maximum
+distance from the centre arc to its chord over a turn of `Δθ` up to π radians is
+`L × (1 − cos(Δθ / 2))`. A lower bound on chord clearance must exceed that deviation
+to prove positive clearance by this test. An empty zero-margin cast alone gives no such
+bound. For articulated motion, bound the relative motion of both bodies under the actual
+interpolation, including numerical uncertainty. Without that bound an empty result is
+**inconclusive** about continuous clearance, even when a finer check also finds nothing.
 
 ## Contact managers
 
@@ -387,7 +425,7 @@ What follows from the last three rows, all measured on macOS arm64:
   normals and world points. Where a face of a link's hull is within a millimetre of level with
   the contact normal, Bullet's `cc_time` and `nearest_points_local` belong to that face's
   centroid and Coal's to its extreme vertex. TrajOpt's continuous collision terms build their
-  gradient from these two fields, so the same problem plans to different collision-free paths:
+  gradient from these two fields, so the same problem produces different joint paths:
   1.2e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
   `LVS_CONTINUOUS`. A contact at one end of its sweep (`CCType_Time0`, `CCType_Time1`) carries
   the nearest point as `nearest_points_local` on every cast manager.
@@ -402,8 +440,9 @@ What follows from the last three rows, all measured on macOS arm64:
 
 A plan depends on the backend through these differences.
 [One plan per backend](../examples/collision.md#one-plan-per-backend) plans the same TrajOpt
-problem on each: every path is free of contact on every backend, FCL's differs from Bullet's by
-at most 1.2e-3 rad and Coal's by 5.3e-8 rad (`DISCRETE` evaluator).
+problem on each. With `DISCRETE` planning, FCL's path differs from Bullet's by at most
+1.2e-3 rad and Coal's by 5.3e-8 rad. The subsequent `LVS_DISCRETE` and `LVS_CONTINUOUS`
+checks at 0.01 rad reported no contacts.
 
 On speed, measured on one Apple M1 Max with small scenes: Coal's managers answer the same
 queries 1.3 to 3.1 times faster than Bullet's BVH managers, and a TrajOpt plan takes 0.37
@@ -458,7 +497,9 @@ same configuration. This also applies to [batched queries](batched.md#contact-qu
 
 ### Continuous checks
 
-Check for collisions along a motion segment. Each active link needs a start and end transform, set with the three-argument (or two-mapping) `setCollisionObjectsTransform`:
+Cast each active link between two poses with the three-argument or two-mapping
+`setCollisionObjectsTransform`. The manager only sees the supplied poses. It cannot
+reconstruct the [joint arc](#when-a-cast-misses-a-rotating-link) from them.
 
 ```python
 from tesseract_robotics.collision import (
@@ -481,12 +522,12 @@ for link_name, pose_start in start_transforms.items():
     pose_end = end_transforms[link_name]
     manager.setCollisionObjectsTransform(link_name, pose_start, pose_end)
 
-# Check swept volume
+# Check the endpoint cast
 contacts = ContactResultMap()
 manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
 ```
 
-Each continuous `ContactResult` says where along the sweep the contact happened. `cc_time[i]` is in `[0, 1]` for a cast link `i` and `-1` for a static one. `cc_type[i]` is a `ContinuousCollisionType`: `CCType_Time0`, `CCType_Time1`, `CCType_Between`, or `CCType_None` for a link that was not cast.
+Each continuous `ContactResult` locates a contact on the cast. `cc_time[i]` is in `[0, 1]` for a cast link `i` and `-1` for a static one. `cc_type[i]` is a `ContinuousCollisionType`: `CCType_Time0`, `CCType_Time1`, `CCType_Between`, or `CCType_None` for a link that was not cast.
 
 For several candidate motions, [`ContinuousContactManager.contactTest_each`](batched.md#independent-sweeps)
 checks just the supplied start and end pairs. Use `link_index` to identify the moving body in
@@ -514,7 +555,11 @@ it, and `resetNarrowphaseStats()` zeroes only the calling thread's totals.
 
 ## Check a trajectory
 
-`checkTrajectory` (from `environment`) checks a whole joint trajectory and stops at the first collision. It is a port of the C++ `tesseract::environment::checkTrajectory`, with one difference: C++ fills a `contacts` out-parameter, while Python gets it back as the second element of the returned tuple. That element holds one `ContactResultMap` per checked step or segment.
+`checkTrajectory` (from `environment`) applies the configured evaluator to a joint trajectory.
+By default the first detected contact stops the check. Set `config.exit_condition` to
+`CollisionCheckExitType.ALL` to continue through the remaining segments. Python returns the
+C++ `contacts` out-parameter as the second element of the tuple, a list of `ContactResultMap`s.
+Report the manager, evaluator and resolution with a negative result.
 
 ```python
 import numpy as np
@@ -525,18 +570,22 @@ from tesseract_robotics.environment import checkTrajectory
 traj = np.linspace(start_joints, end_joints, 10)  # (steps, joints), one row per step
 
 config = CollisionCheckConfig()
-config.type = CollisionEvaluatorType.DISCRETE  # CONTINUOUS with a continuous manager
+config.type = CollisionEvaluatorType.LVS_CONTINUOUS
+config.longest_valid_segment_length = 0.01  # rad for this all-revolute group
 
-manager = env.getDiscreteContactManager()
+cast = env.getContinuousContactManager()
 # By joint group...
-results, contacts = checkTrajectory(manager, env.getJointGroup("manipulator"), traj, config)
+results, contacts = checkTrajectory(cast, env.getJointGroup("manipulator"), traj, config)
 # ...or by state solver + joint names (same order as the trajectory columns)
 names = env.getGroupJointIds("manipulator")
-results, contacts = checkTrajectory(manager, env.getStateSolver(), names, traj, config)
+results, contacts = checkTrajectory(cast, env.getStateSolver(), names, traj, config)
 
+print(f"{cast.getName()} {config.type.name} at most {config.longest_valid_segment_length:g} rad")
 if results:  # ContactTrajectoryResults is truthy when any step collided
     print(results.condensedSummary())
     worst = results.worstStep()  # ContactTrajectoryStepResults: .step, .substeps, .state0/.state1
+else:
+    print("No contacts reported on these casts. Continuous clearance remains inconclusive.")
 ```
 
 Every overload accepts either a `DiscreteContactManager` or a `ContinuousContactManager`. The GIL is released while the trajectory is checked.
@@ -969,7 +1018,7 @@ pixi run python -m tesseract_robotics.examples.sdf_collision_example
 | No contact, though the robot visibly touches the obstacle | the manager still holds the poses it was created with, or the link is not active | `setCollisionObjectsTransform(state.link_transforms)` after every state change; `setActiveCollisionObjects(env.getActiveLinkIds())` |
 | Contacts between neighbouring links in every state | the SRDF's allowed collision matrix lacks the pair | add the pair to the SRDF or with `ModifyAllowedCollisionsCommand` |
 | A contact with `distance > 0` | the margin is above zero: the pair is near, not touching | treat `distance < 0` as collision, or set the margin to 0 |
-| A trajectory passes the check and still hits a thin obstacle | `DISCRETE` checks only the states | `LVS_DISCRETE` with a segment shorter than the obstacle, or `LVS_CONTINUOUS` |
+| A trajectory check misses an obstacle | samples can straddle it and a rotating link can leave the endpoint cast | inspect intermediate states and refine the joint-space step. For a clearance claim, [bound the motion between checks](#when-a-cast-misses-a-rotating-link) |
 | An obstacle added to the environment is never reported | the manager was fetched before the obstacle was added | fetch the manager again after changing the environment |
 
 To see what a manager reports in one state:

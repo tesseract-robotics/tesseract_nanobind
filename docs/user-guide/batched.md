@@ -125,7 +125,10 @@ Choose the query by which motions you want to check.
 - **Independent edges** use `ContinuousContactManager.contactTest_each`. Each row pairs
   `starts[m]` with `ends[m]`. The manager never connects `ends[m]` to `starts[m + 1]`.
 - **A connected joint path** uses [`checkTrajectory`](collision.md#check-a-trajectory)
-  with a continuous manager to check successive waypoints.
+  with a continuous manager for casts between successive waypoints.
+
+A cast takes two poses. A rotating link can pass outside their sweep. `LVS_CONTINUOUS`
+subdivides the joint path before casting, which can [reveal a missed contact](collision.md#when-a-cast-misses-a-rotating-link).
 
 Here a probe moves along x past a sphere at the origin. The first two edges stay on opposite
 sides. The third edge explicitly crosses the gap between them. Both endpoints are clear.
@@ -180,8 +183,8 @@ row holds the world poses of `K` collision objects in the order of `link_ids`. U
 base frame different from the world frame.
 
 **Only the supplied configurations are checked.** Two clear endpoints can straddle an
-obstacle. For motion between successive states, use [`checkTrajectory`](collision.md#check-a-trajectory)
-with a continuous manager and `CollisionEvaluatorType.CONTINUOUS`.
+obstacle. For casts between successive states, see [independent sweeps](#independent-sweeps)
+and [`checkTrajectory`](collision.md#check-a-trajectory).
 
 ```python
 from tesseract_robotics.collision import ContactRequest, ContactResultMap, ContactTestType
