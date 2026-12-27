@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -47,6 +48,7 @@ from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
     DuplicateJointError,
+    InvalidInFlightLimitError,
     InvalidProgramSequenceError,
     InvalidThreadCountError,
     JointCountMismatchError,
@@ -68,6 +70,7 @@ from tesseract_robotics.task_composer import (
     AnyPoly_wrap_ProfileDictionary,
     TaskComposerDataStorage,
     TaskComposerExecutor,
+    TaskComposerFuture,
     TaskComposerNodeInfo,
     TaskComposerPluginError,
     TaskComposerPluginFactory,
@@ -234,9 +237,23 @@ DEFAULT_WARMUP_PIPELINES: Final = (
 # Name of the executor plugin the factory builds when no thread count is given.
 EXECUTOR_PLUGIN_NAME: Final = "TaskflowExecutor"
 
+# The executor exposes per-future waits only. Bound the delay before noticing another
+# completion to one millisecond, without spinning or holding the GIL between scans.
+_RESCAN_INTERVAL: Final = timedelta(milliseconds=1)
+
+
+def _ready_index(running: dict[int, tuple[TaskComposerFuture, str]]) -> int:
+    """Make room for another request even if the oldest request is still solving."""
+    oldest, _ = next(iter(running.values()))
+    while True:
+        for index, (future, _) in running.items():
+            if future.ready():
+                return index
+        oldest.waitFor(_RESCAN_INTERVAL)
+
 
 @contextmanager
-def _at_program(index: int) -> Iterator[None]:
+def _at_program(index: int) -> Generator[None, None, None]:
     """Keep the original exception type, message and traceback for callers of plan()."""
     try:
         yield
@@ -482,6 +499,17 @@ class TaskComposer:
             UnsupportedTrajectoryWaypointError: A move lacks a valid planned state.
             TaskComposerPluginError: a plugin of `pipeline` fails to load.
         """
+        return self._finish_plan(*self._start_plan(robot, program, pipeline, profiles, auto_seed))
+
+    def _start_plan(
+        self,
+        robot: Robot,
+        program: MotionProgram | CompositeInstruction,
+        pipeline: str,
+        profiles: ProfileDictionary | None,
+        auto_seed: bool,
+    ) -> tuple[TaskComposerFuture, str]:
+        """Create one independent task and storage. The binding holds both until completion."""
         plugins = self.factory.getTaskComposerNodePlugins()
         if pipeline not in plugins:
             raise UnknownPipelineError(
@@ -533,9 +561,17 @@ class TaskComposer:
         task_data.setData("environment", environment_anypoly)
         task_data.setData("profiles", profiles_anypoly)
 
-        future = None
         try:
-            future = self.executor.run(task, task_data)
+            return self.executor.run(task, task_data), output_key
+        finally:
+            del task_data
+            del program_anypoly
+            del environment_anypoly
+            del profiles_anypoly
+
+    def _finish_plan(self, future: TaskComposerFuture, output_key: str) -> PlanningResult:
+        """Read only this run's context, including its diagnostics when no path was found."""
+        try:
             future.wait()
 
             task_infos = future.context.task_infos
@@ -570,13 +606,7 @@ class TaskComposer:
             )
 
         finally:
-            # Cleanup to prevent memory issues
-            del task_data
-            del program_anypoly
-            del environment_anypoly
-            del profiles_anypoly
-            if future is not None:
-                del future
+            del future
 
     def plan_each(
         self,
@@ -585,26 +615,86 @@ class TaskComposer:
         pipeline: str = "TrajOptPipeline",
         profiles: ProfileDictionary | None = None,
         auto_seed: bool = True,
+        *,
+        max_in_flight: int | None = None,
     ) -> list[PlanningResult]:
         """Plan independent programs in one scene and return one result per input, in order.
 
         Each program is a complete request. A planner that finds no solution leaves a
         failed result in that slot. Configuration and programming errors propagate as
         in `plan()`, with a note identifying the zero-based program index.
+
+        Args:
+            robot: Keep the scene and robot state fixed until the call returns.
+            programs: Independent programs in the desired result order.
+            pipeline: One configured pipeline for the entire batch.
+            profiles: Read-only during planning. Custom callbacks must be safe to run
+                concurrently. Use one slot for callbacks requiring serial access.
+            auto_seed: Seed a private copy of each program from the robot state.
+            max_in_flight: Positive upper bound on outstanding programs. The executor's
+                worker count is the default and cap. This does not set the number
+                of planners within an OMPL request.
+
+        Returns:
+            One result per program, including failed plans. Empty input returns an empty list.
+
+        Raises:
+            InvalidProgramSequenceError: An unordered input or a non-program element.
+            InvalidInFlightLimitError: A non-integer or non-positive limit.
+
+        Started requests finish before an exception from `plan()` propagates.
         """
+        if max_in_flight is not None and (
+            isinstance(max_in_flight, bool)
+            or not isinstance(max_in_flight, int)
+            or max_in_flight < 1
+        ):
+            raise InvalidInFlightLimitError("max_in_flight must be a positive integer")
         if not isinstance(programs, Sequence) or isinstance(programs, (str, bytes)):
             raise InvalidProgramSequenceError(
                 "programs must be an ordered sequence of motion programs"
             )
-        results = []
-        for index, program in enumerate(programs):
+        count = len(programs)
+        if not count:
+            return []
+        workers = self.executor.getWorkerCount()
+        limit = min(workers, count, max_in_flight if max_in_flight is not None else workers)
+        running: dict[int, tuple[TaskComposerFuture, str]] = {}
+        results: dict[int, PlanningResult] = {}
+
+        def finish(index: int) -> None:
             with _at_program(index):
-                if not isinstance(program, MotionProgram | CompositeInstruction):
-                    raise InvalidProgramSequenceError(
-                        f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
-                    )
-                results.append(self.plan(robot, program, pipeline, profiles, auto_seed))
-        return results
+                results[index] = self._finish_plan(*running[index])
+                del running[index]
+
+        try:
+            for index, program in enumerate(programs):
+                with _at_program(index):
+                    if not isinstance(program, MotionProgram | CompositeInstruction):
+                        raise InvalidProgramSequenceError(
+                            f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
+                        )
+                    if limit == 1:
+                        results[index] = self.plan(robot, program, pipeline, profiles, auto_seed)
+                    else:
+                        running[index] = self._start_plan(
+                            robot, program, pipeline, profiles, auto_seed
+                        )
+                if index + 1 < count and len(running) == limit:
+                    finish(_ready_index(running))
+
+            # Nothing left to submit. Direct waits now avoid any further timed rescans.
+            while running:
+                finish(next(iter(running)))
+            return [results[i] for i in range(count)]
+        finally:
+            # An exception stops submission. Drain only this call's runs, on the caller
+            # thread, so a worker can still enter a Python callback and finish.
+            for future, _ in running.values():
+                future.wait()
+                del future
+            running.clear()
+            results.clear()
 
     def plan_freespace(
         self,

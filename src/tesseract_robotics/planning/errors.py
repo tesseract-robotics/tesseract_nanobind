@@ -101,6 +101,10 @@ class InvalidThreadCountError(ValueError):
     """A thread count is fewer than 1 thread."""
 
 
+class InvalidInFlightLimitError(ValueError):
+    """The number of outstanding motion programs must be a positive integer."""
+
+
 class UnknownPipelineError(ValueError):
     """A pipeline name is not among the factory's configured task nodes."""
 
