@@ -291,7 +291,7 @@ How it works, and the rules it keeps:
   spread can also come back in either order on FCL; the tests match such a group's rows as a
   set.
 - **ThreadSanitizer.** `.github/workflows/tsan.yml` builds the bindings with
-  `-fsanitize=thread` and runs both test files on Linux, serially, with `halt_on_error=1`; a
+  `-fsanitize=thread` and runs the batch tests on Linux, serially, with `halt_on_error=1`. A
   report goes to a log file the job prints and uploads. Only the bindings are instrumented:
   tesseract, Coal, Bullet, FCL and CPython are not, so a race wholly inside them is not seen.
   libomp is in the process (the native libraries link it) though no OpenMP region runs; the job
