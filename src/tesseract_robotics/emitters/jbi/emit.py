@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from tesseract_robotics.command_language import CompositeInstruction
 
@@ -22,12 +22,17 @@ def emit_jbi(
     *,
     frames: FrameBinding[int, int],
     calibration: JbiPulseCalibration,
+    joint_order: Sequence[str] | None = None,
     program_name: str | None = None,
 ) -> EmittedProgram:
     """Emit a Yaskawa Motoman INFORM `.jbi` from a tesseract `CompositeInstruction`.
 
     Args:
-        composite: Program of joint moves (Cartesian moves raise).
+        composite: `JointWaypoint` moves, waits, timers and numbered digital
+            or analog outputs. Cartesian moves raise.
+            The default TrajOpt pipeline returns unsupported `StateWaypoint` samples.
+        joint_order: Six arm names in controller order, defaulting to `joint_1`
+            through `joint_6`. Calibration follows this same order.
         profiles: tesseract profile name to `JbiProfile`; every move's profile
             must be present.
         frames: Binding of TCP frames to tool numbers (build with `jbi_frames`).
@@ -43,12 +48,13 @@ def emit_jbi(
         MissingProfileError: a move's profile is absent from `profiles`.
         UnboundFrameError: a move's TCP frame is not in `frames`.
         ToolConflictError: moves bind to more than one tool.
-        ExternalAxisError: a move carries more than six axes.
-        UnsupportedInstructionError: Cartesian or CIRCULAR moves, tool changes,
+        InvalidLayoutError: invalid controller order.
+        UncoordinatedTargetError: a target or seed does not match the axis order.
+        UnsupportedInstructionError: state or Cartesian waypoints, tool changes,
             named signals, analog values outside the AOUT range.
         IdentifierError: the job name is not legal.
     """
-    ir = lower(composite)
+    ir = lower(composite, joint_order=joint_order)
     name = program_name or ir.name
     identity = EmitIdentity.build(
         ir,

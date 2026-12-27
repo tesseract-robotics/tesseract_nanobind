@@ -43,6 +43,7 @@ from ..core.events import (
     ToolChange,
     WaitDigital,
 )
+from ..core.external_axes import require_arm_only
 from ..core.frames import FrameBinding
 from .jbi_writer import (
     AnalogOut,
@@ -116,6 +117,7 @@ class JbiBackend(ProgramBackend):
         pass
 
     def move_joint(self, m: JointMove) -> None:
+        require_arm_only(m.external_axes, BRAND)
         percent = self._profile(m.profile).joint_speed_percent
         m.frames.require_no_offset(BRAND)
         self._tools.append(self._frames.tool(m.frames, BRAND))

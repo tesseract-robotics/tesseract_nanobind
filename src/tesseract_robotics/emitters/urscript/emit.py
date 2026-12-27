@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from tesseract_robotics.command_language import CompositeInstruction
 from tesseract_robotics.planning.transforms import Pose
@@ -25,12 +25,17 @@ def emit_urscript(
     profiles: Mapping[str, UrScriptProfile],
     *,
     frames: FrameBinding[Pose, Pose],
+    joint_order: Sequence[str] | None = None,
     program_name: str | None = None,
 ) -> EmittedProgram:
     """Emit a Universal Robots `.script` from a tesseract `CompositeInstruction`.
 
     Args:
-        composite: Planned or authored program (Cartesian or joint moves).
+        composite: `JointWaypoint` moves, LINEAR or seeded FREESPACE
+            `CartesianWaypoint` moves, waits, timers and numbered digital or analog outputs.
+            The default TrajOpt pipeline returns unsupported `StateWaypoint` samples.
+        joint_order: Six arm names in controller order, defaulting to `joint_1`
+            through `joint_6`.
         profiles: tesseract profile name to `UrScriptProfile`; every move's
             profile must be present.
         frames: Binding of working frames to feature poses and TCP frames to
@@ -46,12 +51,14 @@ def emit_urscript(
         MissingProfileError: a move's profile is absent from `profiles`.
         UnboundFrameError: a move's frame is not in `frames`.
         MissingConfigurationError: a FREESPACE Cartesian move without seed joints.
-        ExternalAxisError: a move carries more than six axes.
-        UnsupportedInstructionError: CIRCULAR moves, tool changes, named signals,
+        InvalidLayoutError: invalid controller order.
+        UncoordinatedTargetError: a target or seed does not match the axis order.
+        UnsupportedInstructionError: state waypoints, CIRCULAR Cartesian moves,
+            tool changes, named signals,
             analog values outside `set_standard_analog_out`'s range.
         IdentifierError: the program name is not a legal URScript identifier.
     """
-    ir = lower(composite)
+    ir = lower(composite, joint_order=joint_order)
     name = program_name or ir.name
     identity = EmitIdentity.build(
         ir,

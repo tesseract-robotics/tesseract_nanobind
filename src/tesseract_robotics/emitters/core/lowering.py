@@ -13,7 +13,7 @@ the planner used.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -32,6 +32,7 @@ from tesseract_robotics.planning.transforms import Pose
 
 from .errors import (
     EmptyProgramError,
+    InvalidLayoutError,
     MissingManipulatorInfoError,
     TcpOffsetError,
     UncoordinatedTargetError,
@@ -52,6 +53,8 @@ from .events import (
 from .external_axes import ExternalAxisLayout, ExternalAxisValue
 from .frames import FramedPose, MoveFrames
 
+#: Controller axes 1 through 6 for the standard six-axis examples.
+_DEFAULT_JOINT_ORDER = ("joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6")
 #: `ProgramIR` name used when the `CompositeInstruction` has no description.
 _DEFAULT_PROGRAM_NAME = "program"
 #: Wait-instruction members that block on an input (vs an output) signal.
@@ -69,16 +72,16 @@ _WAIT_HIGH_TYPES = frozenset(
 def lower(
     composite: CompositeInstruction,
     *,
+    joint_order: Sequence[str] | None = None,
     external_axes: ExternalAxisLayout | None = None,
 ) -> ProgramIR:
     """Walk `composite` into a `ProgramIR`.
 
     Args:
-        composite: Program to lower (planner results or a `MotionProgram` output).
-        external_axes: Arm-vs-external joint classification. When supplied, every
-            joint vector (targets and Cartesian seeds) is split by joint name so
-            the arm keeps six axes and the external DOF travel separately. `None`
-            leaves joint vectors whole.
+        composite: Authored program of joint or Cartesian moves and control instructions.
+        joint_order: Six arm names in controller order for targets and Cartesian
+            seeds. Defaults to `joint_1` through `joint_6` in numeric order.
+        external_axes: Complete arm and external order in place of `joint_order`.
 
     Returns:
         The lowered program.
@@ -90,8 +93,22 @@ def lower(
             external-axis target values for it).
         MissingManipulatorInfoError: a move has no working or TCP frame.
         TcpOffsetError: a move's `tcp_offset` names a link instead of a pose.
-        UncoordinatedTargetError: a joint vector does not match `external_axes`.
+        InvalidLayoutError: invalid or conflicting axis orders.
+        UncoordinatedTargetError: a target or seed does not match the axis order.
     """
+    if external_axes is None:
+        names = _DEFAULT_JOINT_ORDER if joint_order is None else joint_order
+        layout = ExternalAxisLayout.build(names, ())
+    else:
+        if joint_order is not None:
+            raise InvalidLayoutError("Specify either joint_order or external_axes, never both")
+        if not isinstance(external_axes, ExternalAxisLayout):
+            raise InvalidLayoutError("external_axes must be an ExternalAxisLayout")
+        # A caller may have constructed the dataclass directly, bypassing build().
+        layout = ExternalAxisLayout.build(
+            external_axes.arm_joint_names, external_axes.external_axes
+        )
+
     leaves = list(_walk(composite, composite.getManipulatorInfo()))
     if not leaves:
         raise EmptyProgramError(composite.getDescription())
@@ -100,7 +117,7 @@ def lower(
     for instr, info in leaves:
         if instr.isMoveInstruction():
             move_index += 1
-        events.extend(_lower_instruction(instr, info, move_index, external_axes))
+        events.extend(_lower_instruction(instr, info, move_index, layout))
     return ProgramIR(name=composite.getDescription() or _DEFAULT_PROGRAM_NAME, events=tuple(events))
 
 
@@ -120,10 +137,15 @@ def _lower_instruction(
     instr: InstructionPoly,
     info: ManipulatorInfo,
     move_index: int,
-    layout: ExternalAxisLayout | None,
+    layout: ExternalAxisLayout,
 ) -> list[Event]:
     if instr.isMoveInstruction():
         move = instr.asMoveInstruction()
+        if move.getWaypoint().isStateWaypoint():
+            raise UnsupportedInstructionError(
+                f"move #{move_index} contains an unsupported StateWaypoint. "
+                "The emitter has no mapping for sample timing or controller blending."
+            )
         frames = _move_frames(info.getCombined(move.getManipulatorInfo()), move_index)
         return [_lower_move(move, frames, layout)]
 
@@ -188,9 +210,7 @@ def _move_frames(info: ManipulatorInfo, move_index: int) -> MoveFrames:
     return MoveFrames(working_frame=working, tcp_frame=tcp, tcp_offset=Pose(offset.matrix))
 
 
-def _lower_move(
-    move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalAxisLayout | None
-) -> Event:
+def _lower_move(move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalAxisLayout) -> Event:
     profile = move.getProfile()
     waypoint = move.getWaypoint()
     move_type = move.getMoveType()
@@ -206,7 +226,7 @@ def _lower_move(
                 "CIRCULAR moves cannot be lowered from a CompositeInstruction "
                 "(MoveInstructionPoly carries no via point)."
             )
-        if layout is not None and layout.external_axes:
+        if layout.external_axes:
             raise UnsupportedInstructionError(
                 "coordinated Cartesian target: a tesseract CartesianWaypoint stores no "
                 "external-axis target values (its seed is an IK hint, not a target); "
@@ -220,9 +240,7 @@ def _lower_move(
     if waypoint.isJointWaypoint():
         joint = waypoint.asJointWaypoint()
         positions = _to_tuple(joint.getPosition())
-        if layout is None:
-            return JointMove(joints=positions, profile=profile, frames=frames)
-        names = tuple(str(name) for name in joint.getJointIds())
+        names = tuple(jid.name() for jid in joint.getJointIds())
         arm, external = _split_external(names, positions, layout)
         return JointMove(joints=arm, profile=profile, frames=frames, external_axes=external)
 
@@ -250,7 +268,9 @@ def _split_external(
     missing = tuple(name for name in layout_names if name not in waypoint_set)
     extra = tuple(name for name in names if name not in layout_set)
     if missing or extra or len(names) != len(positions) or len(waypoint_set) != len(names):
-        raise UncoordinatedTargetError(missing=missing, extra=extra, waypoint_names=names)
+        raise UncoordinatedTargetError(
+            missing=missing, extra=extra, waypoint_names=names, position_count=len(positions)
+        )
     by_name = dict(zip(names, positions, strict=True))
     arm = tuple(by_name[name] for name in layout.arm_joint_names)
     external = tuple(
@@ -260,16 +280,14 @@ def _split_external(
 
 
 def _seed_joints(
-    cart: CartesianWaypointPoly, layout: ExternalAxisLayout | None
+    cart: CartesianWaypointPoly, layout: ExternalAxisLayout
 ) -> tuple[float, ...] | None:
-    """The waypoint's seed as a radians tuple (arm axes when a layout is given), or `None`."""
+    """Return radians in controller order, or `None` for an absent seed."""
     seed = cart.getSeed()
     pos = _to_tuple(seed.position)
-    if not pos:
+    names = tuple(jid.name() for jid in seed.joint_ids)
+    if not names and not pos:
         return None
-    if layout is None:
-        return pos
-    names = tuple(str(jid) for jid in seed.joint_ids)
     arm, _ = _split_external(names, pos, layout)
     return arm
 

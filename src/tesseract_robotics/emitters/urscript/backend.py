@@ -39,6 +39,7 @@ from ..core.events import (
     ToolChange,
     WaitDigital,
 )
+from ..core.external_axes import require_arm_only
 from ..core.frames import FrameBinding, MoveFrames
 from ..core.identity import EmitIdentity
 from .profile import UrScriptProfile
@@ -115,6 +116,7 @@ class UrScriptBackend(ProgramBackend):
             Comment(line)
 
     def move_joint(self, m: JointMove) -> None:
+        require_arm_only(m.external_axes, BRAND)
         self._move_index += 1
         profile = self._profile(m.profile)
         joints = joints_literal(m.joints)
@@ -122,6 +124,7 @@ class UrScriptBackend(ProgramBackend):
         MoveJ(joints, accel=profile.joint_accel_radss, speed=profile.joint_speed_rads)
 
     def move_cartesian(self, m: CartesianMove) -> None:
+        require_arm_only(m.external_axes, BRAND)
         self._move_index += 1
         profile = self._profile(m.profile)
         frames = m.target.frames

@@ -141,7 +141,7 @@ if result.successful:
 |---|---|
 | `trajectory` | `TrajectoryPoint`s: `joint_names`, `positions` (rad, or m for a prismatic joint), and `velocities`, `accelerations`, `time` (s from the start) where the pipeline time-parameterized the waypoint, else `None` |
 | `message` | `"Planning successful"`, or `"<task>: <message>"` for each task that failed |
-| `raw_results` | the output `CompositeInstruction`, for the viewer, an emitter or a second plan |
+| `raw_results` | the output `CompositeInstruction` for the viewer or a second plan. The default TrajOpt pipeline returns timed `StateWaypoint` samples that [program emitters](emitters.md) reject. |
 | `task_infos` | one `TaskComposerNodeInfo` per node that ran (`name`, `status_message`, `elapsed_time`) |
 | `data_storage` | the run's data storage, with each nested pipeline's own storage under its uuid |
 

@@ -117,7 +117,7 @@ class ExternalAxisError(EmitterError):
 
 
 class UncoordinatedTargetError(EmitterError):
-    """A coordinated move's waypoint joints do not match the external-axis layout.
+    """A joint waypoint or Cartesian seed does not match the controller axes.
 
     The split is by joint name, so a mismatched joint set cannot be resolved:
     the layout naming a joint the waypoint lacks (an omitted external DOF), or the
@@ -130,13 +130,19 @@ class UncoordinatedTargetError(EmitterError):
         missing: Sequence[str],
         extra: Sequence[str],
         waypoint_names: Sequence[str],
+        *,
+        position_count: int | None = None,
     ) -> None:
         self.missing = list(missing)
         self.extra = list(extra)
         self.waypoint_names = list(waypoint_names)
+        self.position_count = position_count
+        count = "" if position_count is None else f" with {position_count} positions"
+        duplicate = len(set(waypoint_names)) != len(waypoint_names)
         super().__init__(
-            f"coordinated waypoint joints {self.waypoint_names} do not match the "
-            f"external-axis layout; missing {self.missing}, unexpected {self.extra}"
+            f"Expected one position per controller axis. Got {self.waypoint_names}{count}, "
+            f"missing {self.missing}, unexpected {self.extra}"
+            + (", duplicate names" if duplicate else "")
         )
 
 
