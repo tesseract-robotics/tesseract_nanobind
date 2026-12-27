@@ -29,6 +29,17 @@ type JointValueMapping = (
 REAL_DTYPE_KINDS = "fiu"
 
 
+def require_unmasked_joint_values(values: object) -> None:
+    """Reject missing measurements before NumPy can expose their backing values."""
+    if np.ma.is_masked(values):
+        raise JointValueTypeError("Joint values contain a masked entry")
+    # A sequence can contain masked scalars, or whole masked rows in a batch.
+    if isinstance(values, Sequence):
+        for index, value in enumerate(values):
+            if np.ma.is_masked(value):
+                raise JointValueTypeError(f"Joint values at index {index} contain a masked entry")
+
+
 def _joint_columns(names: Sequence[str | JointId]) -> dict[str, int]:
     if isinstance(names, str | bytes) or not isinstance(names, Sequence):
         raise JointNamesTypeError(f"Expected a sequence of joint names, got {names!r}")
@@ -70,6 +81,7 @@ def joint_vector(
     values: ArrayLike, field: str, names: list[str], columns: list[int] | None = None
 ) -> NDArray[np.float64]:
     """Validate before indexing, so extra values cannot be discarded."""
+    require_unmasked_joint_values(values)
     vector = np.asarray(values, dtype=np.float64)
     if vector.shape != (len(names),):
         raise JointCountMismatchError(
@@ -92,6 +104,7 @@ def active_joint_names(env: Environment, names: Sequence[str | JointId]) -> list
 
 def real_joint_values(values: object) -> NDArray[np.float64]:
     """Convert real values to float64. Callers check shape and finiteness."""
+    require_unmasked_joint_values(values)
     try:
         # Preserve Python sequence element types before NumPy can promote mixed flags to numbers.
         original = np.asarray(values, dtype=object) if isinstance(values, Sequence) else None

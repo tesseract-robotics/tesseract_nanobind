@@ -238,6 +238,8 @@ def test_reject_short_incomplete_or_invalid_paths() -> None:
         check([p, TrajectoryPoint(p.joint_names, np.array([0.0, np.nan]))])
     with pytest.raises(errors.JointValueTypeError):
         check([p, TrajectoryPoint(p.joint_names, np.array([True, False]))])
+    with pytest.raises(errors.JointValueTypeError, match="masked"):
+        check([p, TrajectoryPoint(p.joint_names, np.ma.array([0.0, 0.5], mask=[False, True]))])
 
 
 def test_missing_manager_cannot_look_clear() -> None:
