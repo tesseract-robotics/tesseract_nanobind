@@ -44,6 +44,7 @@ A planning example raises `PlanningFailedError` when its plan is not successful.
 | `kinematics_plugins_example.py` | Kinematics plugin selection and configuration |
 | `kinematics_analysis_example.py` | Jacobians, singularities, manipulability |
 | `scene_graph_example.py` | Scene graph construction and queries |
+| `pipe_cut_example.py` | Time five holes on a rotating tube and inspect the laser feed in both frames |
 | `state_solver_example.py` | State solver |
 | `environment_commands_example.py` | Environment commands (add, move, remove links) |
 | `environment_state_example.py` | Environment state and TCP offsets |
