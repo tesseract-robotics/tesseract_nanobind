@@ -174,7 +174,7 @@ void bind_eigen_geometry(nb::module_& m) {
         .def("__init__", [](Eigen::Isometry3d* self, const Eigen::Isometry3d& other) {
             new (self) Eigen::Isometry3d(other);
         }, "other"_a)
-        // A rigid transform: bottom row exactly [0, 0, 0, 1] and an orthonormal rotation block
+        // A rigid transform: bottom row exactly [0, 0, 0, 1] and a proper rotation block
         // (the Quaterniond(rotation_matrix) rule); NotRotationError otherwise.
         .def("__init__", [](Eigen::Isometry3d* self, const Eigen::Matrix4d& mat) {
             if (const auto defect = rigid_transform_defect(mat))
@@ -295,7 +295,8 @@ void bind_eigen_geometry(nb::module_& m) {
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
             for (std::size_t i = 0; i < m; ++i) {
-                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (self * stack_isometry(stack, i)).matrix();
+                const auto pose = stack_isometry(stack, i, "Isometry3d.compose_each: transforms");
+                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (self * pose).matrix();
             }
             return out;
         }, "transforms"_a)
@@ -305,7 +306,8 @@ void bind_eigen_geometry(nb::module_& m) {
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
             for (std::size_t i = 0; i < m; ++i) {
-                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (stack_isometry(stack, i) * self).matrix();
+                const auto pose = stack_isometry(stack, i, "Isometry3d.precompose_each: transforms");
+                Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (pose * self).matrix();
             }
             return out;
         }, "transforms"_a)
@@ -676,7 +678,7 @@ void bind_eigen_geometry(nb::module_& m) {
                                         std::to_string(vectors.rows()) + " vector rows");
         PointsRowMajor rotated(vectors.rows(), 3);
         for (std::size_t i = 0; i < count; ++i) {
-            Eigen::Isometry3d rotation = stack_isometry(stack, i);
+            Eigen::Isometry3d rotation = stack_isometry(stack, i, "apply_directions_each: transforms");
             rotation.translation().setZero();
             rotated.row(static_cast<Eigen::Index>(i)) =
                 (rotation * Eigen::Vector3d(vectors.row(static_cast<Eigen::Index>(i)).transpose())).transpose();
@@ -687,7 +689,8 @@ void bind_eigen_geometry(nb::module_& m) {
     // ========== nearest_rotation ==========
     nb::exception<NotRotationError>(m, "NotRotationError", PyExc_ValueError)
         .attr("__doc__") = "A matrix offered as a rotation (or rigid transform) is not one: max|RᵀR − I| above "
-                           "EIGEN_DEFAULT_PREC, a non-finite entry, or a bottom row other than [0, 0, 0, 1].";
+                           "EIGEN_DEFAULT_PREC, a non-positive determinant, a non-finite entry, or a bottom row "
+                           "other than [0, 0, 0, 1].";
     nb::exception<DegenerateRotationError>(m, "DegenerateRotationError", PyExc_ValueError)
         .attr("__doc__") = "A quaternion or rotation axis that is zero or not finite: it names no rotation.";
     nb::exception<DegenerateGeometryError>(m, "DegenerateGeometryError", PyExc_ValueError)

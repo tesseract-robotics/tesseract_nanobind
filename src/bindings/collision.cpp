@@ -138,13 +138,8 @@ void set_transform_stack(M& self, const std::vector<tcommon::LinkId>& ids, const
                                           " transforms");
     tcommon::VectorIsometry3d poses;
     poses.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * i);
-        if (const auto defect = rigid_transform_defect(matrix))
-            raise_not_rotation("setCollisionObjectsTransform(ids, transforms): transforms[" + std::to_string(i) +
-                               "]: " + *defect);
-        poses.push_back(stack_isometry(transforms, i));
-    }
+    for (std::size_t i = 0; i < count; ++i)
+        poses.push_back(stack_isometry(transforms, i, "setCollisionObjectsTransform(ids, transforms): transforms"));
     nb::gil_scoped_release release;
     self.setCollisionObjectsTransform(ids, poses);
 }

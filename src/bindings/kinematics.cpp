@@ -210,10 +210,8 @@ std::pair<SolutionRows, SolutionOffsets> inv_kin_each(const tk::KinematicGroup& 
     std::vector<tk::KinGroupIKInput> inputs;
     inputs.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
-        const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(tip_link_poses.data() + 16 * i);
-        if (const auto defect = rigid_transform_defect(matrix))
-            raise_not_rotation("calcInvKin_each: tip_link_poses[" + std::to_string(i) + "]: " + *defect);
-        inputs.emplace_back(stack_isometry(tip_link_poses, i), working_frame, tip_link_id);
+        const auto pose = stack_isometry(tip_link_poses, i, "calcInvKin_each: tip_link_poses");
+        inputs.emplace_back(pose, working_frame, tip_link_id);
     }
     const auto joints = static_cast<std::size_t>(group.numJoints());
     std::vector<Eigen::VectorXd> solutions;

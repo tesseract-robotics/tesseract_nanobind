@@ -260,12 +260,12 @@ class Pose(Isometry3d):
     def from_matrix_position(cls, rotation: ArrayLike, position: ArrayLike) -> Self:
         """Pose from a 3x3 rotation matrix and `[x, y, z]` position.
 
-        The rotation must be orthonormal — `Quaterniond(Matrix3d)` validates
-        this at the binding boundary and raises `ValueError` for non-rotation
-        input (scaling, shear, or accumulated FP drift beyond ~1e-12).
+        The rotation must be finite, have positive determinant and satisfy
+        `orthonormality_residual(rotation) <= EIGEN_DEFAULT_PREC`.
 
         Raises:
             InvalidArrayShapeError: `rotation` is not 3x3 or `position` has no 3 elements.
+            NotRotationError: `rotation` fails the rotation check, including reflections.
         """
         R = np.asarray(rotation, dtype=np.float64)
         if R.shape != (3, 3):

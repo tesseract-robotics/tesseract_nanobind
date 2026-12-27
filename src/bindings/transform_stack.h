@@ -24,7 +24,7 @@ struct TransformCountMismatchError : std::invalid_argument {
 };
 
 // [dimensionless] Eigen's float64 dummy_precision (1e-12): exported as EIGEN_DEFAULT_PREC, and the
-// rigidity bound — a 3x3 is a rotation iff orthonormality_residual <= this.
+// inclusive bound on the orthonormality residual of a proper rotation.
 constexpr double EIGEN_DEFAULT_PREC = Eigen::NumTraits<double>::dummy_precision();
 
 // (M, 4, 4) homogeneous matrices as numpy holds a stack of them: C order, row-major 4 x 4 per
@@ -33,13 +33,6 @@ constexpr double EIGEN_DEFAULT_PREC = Eigen::NumTraits<double>::dummy_precision(
 using TransformStackIn = nb::ndarray<nb::numpy, const double, nb::shape<-1, 4, 4>, nb::c_contig>;
 using TransformStackOut = nb::ndarray<nb::numpy, double, nb::shape<-1, 4, 4>, nb::c_contig>;
 using RowMajor4d = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
-
-// Transform i of a stack, built as `Isometry3d(matrix)` builds one: assigned through matrix().
-static Eigen::Isometry3d stack_isometry(const TransformStackIn& stack, std::size_t i) {
-    Eigen::Isometry3d iso;
-    iso.matrix() = Eigen::Map<const RowMajor4d>(stack.data() + 16 * i);
-    return iso;
-}
 
 // max|RᵀR − I| of a 3x3, dimensionless: how far it is from orthonormal. A consumer bounds it to
 // accept a matrix as a rotation; computed here so that check is Eigen's, as the rotation is.
@@ -52,18 +45,23 @@ static double orthonormality_residual(const Eigen::Matrix3d& r) {
     return std::isnan(trace) ? trace : deviation.maxCoeff();
 }
 
-// Why `r` is not a rotation (orthonormality_residual above EIGEN_DEFAULT_PREC, or NaN), or nothing
-// if it is one. Written as !(dev <= ...) so a NaN residual refuses.
+// The residual rejects non-finite entries and puts |det(R)| near one. Only the sign
+// distinguishes a proper rotation from a reflection. No second tolerance is needed.
 static std::optional<std::string> rotation_defect(const Eigen::Matrix3d& r) {
     const double dev = orthonormality_residual(r);
-    if (dev <= EIGEN_DEFAULT_PREC)
-        return std::nullopt;
+    if (dev <= EIGEN_DEFAULT_PREC) {
+        if (r.determinant() > 0.0)
+            return std::nullopt;
+        return "the rotation is a reflection (negative determinant)";
+    }
+    if (!r.allFinite())
+        return "the rotation is not orthonormal (an entry is not finite)";
     std::ostringstream ss;
     ss << "the rotation is not orthonormal (max |Rᵀ·R − I| = " << dev << ", bound " << EIGEN_DEFAULT_PREC << ")";
     return ss.str();
 }
 
-// Raise tesseract_robotics.common.NotRotationError from a module other than common. The C++ type
+// Raise tesseract_robotics.common.NotRotationError from any binding module. The C++ type
 // lives in the common module, and a C++ exception thrown elsewhere would not match that module's
 // translator: every module links nanobind statically, and libc++ on macOS compares typeinfo by
 // pointer (see register_python_error_translator). So the Python class is raised directly, with the
@@ -88,11 +86,22 @@ nb::ndarray<nb::numpy, double, Shape, nb::c_contig> owned_array(std::unique_ptr<
 // [0, 0, 0, 1], every entry is finite and the rotation block passes rotation_defect. The rule
 // Isometry3d(matrix) enforces; a caller prefixes its own name and raises NotRotationError.
 static std::optional<std::string> rigid_transform_defect(const Eigen::Matrix4d& mat) {
-    if (mat.row(3) != Eigen::RowVector4d(0.0, 0.0, 0.0, 1.0) || !mat.allFinite()) {
+    if (mat.row(3) != Eigen::RowVector4d(0.0, 0.0, 0.0, 1.0)) {
         std::ostringstream ss;
-        ss << "the bottom row is [" << mat.row(3) << "], not [0 0 0 1]"
-           << (mat.allFinite() ? "" : ", or an entry is not finite");
+        ss << "the bottom row is [" << mat.row(3) << "], expected [0 0 0 1]";
         return ss.str();
     }
+    if (!mat.topRightCorner<3, 1>().allFinite())
+        return "the translation is not finite";
     return rotation_defect(mat.topLeftCorner<3, 3>());
+}
+
+// With the GIL held, validate the exact copy the caller will use. Format the index
+// only on failure. Diagnostics read the block directly so they can inspect bad poses.
+static Eigen::Isometry3d stack_isometry(const TransformStackIn& stack, std::size_t i, const char* field) {
+    Eigen::Isometry3d iso;
+    iso.matrix() = Eigen::Map<const RowMajor4d>(stack.data() + 16 * i);
+    if (const auto defect = rigid_transform_defect(iso.matrix()))
+        raise_not_rotation(std::string(field) + "[" + std::to_string(i) + "]: " + *defect);
+    return iso;
 }
