@@ -161,6 +161,7 @@ nav:
     - Mobile manipulation: examples/mobile-manipulation.md
     - Basics: examples/basic.md
     - Kinematics: examples/kinematics.md
+    - TCP path in a moving frame: examples/tcp-path.md
     - Collision: examples/collision.md
     - Environment: examples/environment.md
     - Geometry: examples/geometry.md

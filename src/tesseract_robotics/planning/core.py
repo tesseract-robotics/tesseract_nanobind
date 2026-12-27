@@ -71,6 +71,8 @@ from tesseract_robotics.planning.errors import (
     UninitializedEnvironmentError,
 )
 from tesseract_robotics.planning.path_contacts import PathContactReport, Radians, contacts_along
+from tesseract_robotics.planning.program import MotionProgram
+from tesseract_robotics.planning.tcp_path import TCPPath, evaluate_tcp_path
 from tesseract_robotics.planning.transforms import Pose
 from tesseract_robotics.scene_graph import (
     Joint,
@@ -434,6 +436,36 @@ class Robot:
         poses = group.calcFwdKin(joint_positions)
 
         return Pose(poses[tip_link])
+
+    def tcp_path(self, program: MotionProgram, trajectory: Sequence[TrajectoryPoint]) -> TCPPath:
+        """Return the offset TCP pose in the program's working frame at each input state.
+
+        Each state names every group joint once, in any order (rad revolute, m prismatic).
+        Other axes are held at their current values when the chain is built for this call.
+        Keep the environment unchanged during the query. Input order and timestamps (s or
+        None) are preserved without interpolation.
+
+        Raises:
+            UninitializedEnvironmentError: The environment holds no scene.
+            UnknownJointGroupError: The program's group does not exist.
+            TCPChainParseError: The working frame or TCP link cannot be resolved.
+            TCPOffsetError: The requested tool offset is unknown or nonfinite.
+            InvalidTrajectoryPointError: An entry is not a trajectory point or has invalid time.
+            JointNamesRequiredError: A state has no joint names.
+            JointNamesTypeError: A joint name or list of names is malformed.
+            DuplicateJointError: A state names a joint more than once.
+            JointNotFoundError: A joint is outside the program's group.
+            JointCountMismatchError: A group joint is missing or a position vector has wrong size.
+            JointValueTypeError: Joint positions are not real numbers.
+            NonFiniteJointValueError: A position or the resulting pose is nonfinite.
+        """
+        info = self.get_manipulator_info(
+            program.group_name,
+            program.tcp_frame,
+            program.working_frame,
+            tcp_offset=program.tcp_offset,
+        )
+        return evaluate_tcp_path(self.env, info, trajectory)
 
     @overload
     def ik(
