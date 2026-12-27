@@ -372,6 +372,22 @@ def test_the_default_thread_count_is_the_usable_cpus_and_is_used(scene):
         assert stats["workers_used"] == 1
 
 
+@pytest.mark.parametrize("guided", [False, True], ids=["dynamic", "guided"])
+def test_two_chunks_reach_two_workers_on_a_cold_and_a_warm_handle(scene, guided):
+    """Even a fast worker cannot claim both chunks before its peer starts."""
+    handle = ContactTestEach(scene, threads=2)
+    chunk = ContactTestEach.inline_below // handle.threads
+    handle._set_schedule(guided=guided, chunk=chunk)
+    poses = _configurations(ContactTestEach.inline_below)
+    request = ContactRequest(ContactTestType.ALL)
+    for call in ("cold", "warm"):
+        recorder = _RecordThreads()
+        request.is_valid = recorder
+        _, offsets = handle.run(list(MOVING), poses, request)
+        assert 0 < offsets[chunk] < offsets[-1], "both chunks must trigger the validator"
+        assert len(recorder.native_ids) == handle.threads, call
+
+
 def test_the_free_method_defaults_to_one_worker(scene):
     recorder = _RecordThreads()
     request = ContactRequest(ContactTestType.ALL)

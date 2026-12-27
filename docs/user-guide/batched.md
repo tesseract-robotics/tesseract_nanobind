@@ -283,6 +283,12 @@ container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu
 defaults to `threads=1` instead: it clones the manager once per thread at every call, so it
 parallelises only when asked.
 
+When a handle runs a parallel batch with at least two chunks, two different workers take the
+first two chunks. The first worker starts immediately. If it finishes its chunk before a peer
+has claimed the second, it waits for that claim. All remaining chunks are scheduled dynamically.
+The one-shot call shares its pool with other calls, including nested calls, so its workers
+never wait for a peer to claim work.
+
 A worker keeps the capacity of its buffers between calls. Until the copy, it holds one whole
 `ContactResult` per row (about 784 B, against about 161 B for a lean output row): the scratch is
 about 5× the lean output, up to 10× reserved after geometric growth. A worker that held more
