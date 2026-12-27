@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- **Repeated Coal poses give reproducible discrete contacts** — `contactTest_each` and `ContactTestEach.run` start each row with a fresh GJK direction, even when the row updates no transforms. Scalar `contactTest` still benefits from warm starts.
 - **`pixi run deps-upgrade ty ruff` accepts named packages.** Only a full upgrade passes `--exclude` to Pixi. Named upgrades filter out exact build pins before calling Pixi.
 - **The macOS and Windows wheel jobs install the pinned build requirements** — `${{ env.NB_BUILD_REQS }}` was pasted into their `run:` scripts, where `scikit-build-core>=0.11` reads as `scikit-build-core` with its output redirected to a file `=0.11`: scikit-build-core and setuptools-scm went in unpinned. The jobs now expand `$NB_BUILD_REQS` in bash.
 - **Single-vector FK, Jacobian and IK check the number of joint values ([#528])** — `calcFwdKin` and `calcJacobian` of `JointGroup` and `ForwardKinematics`, and the seed of `calcInvKin` of `KinematicGroup` and `InverseKinematics`, raise `ValueError: got 2 joint values, expected 6`, as the `*_each` forms did. A short vector was read past its end and gave a plausible pose; a long one was cut off.

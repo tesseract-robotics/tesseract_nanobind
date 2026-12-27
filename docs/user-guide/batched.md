@@ -270,7 +270,11 @@ How it works, and the rules it keeps:
   M = 20,000 (checked on 200 configurations), and six Python threads calling one handle, several
   handles, or `contactTest_each` on one manager at once.
 - **Reproducibility with `ALL`.** On Bullet and Coal, the tests compare rows, slots, ids,
-  shapes and floats exactly across 1, 2, 5 and 18 threads. FCL does not reproduce its
+  shapes and floats exactly across 1, 2, 5 and 18 threads. For a repeated pose, a scalar
+  Coal query can reuse its previous GJK search direction and change the last digits of
+  the distance and nearest points. Each discrete batch row starts with a fresh direction,
+  even on a reused worker. Compare such a row with a query on a fresh clone.
+  FCL does not reproduce its
   own floats: the same Python loop run twice on two clones in one process, 6 loops of 2000
   configurations, gives the same pairs but distances up to 4.6e-7 m apart, normal components
   up to 6.3e-3 and nearest points up to 4.7e-4 m (Bullet and Coal: bitwise equal). The tests
