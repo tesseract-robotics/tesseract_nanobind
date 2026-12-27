@@ -162,6 +162,29 @@ class InvalidDeclarationError(EmitterError, ValueError):
     """A DSL data declaration (tooldata, zonedata, …) has an out-of-domain field."""
 
 
+class NonFiniteAxisValueError(InvalidDeclarationError):
+    """A named target or seed coordinate is NaN or infinite."""
+
+    def __init__(self, move_index: int, joint_name: str, field: str, value: float) -> None:
+        self.move_index = move_index
+        self.joint_name = joint_name
+        self.field = field
+        self.value = value
+        super().__init__(
+            f"move #{move_index} {field} for {joint_name!r} must be finite, got {value}"
+        )
+
+
+class InvalidSeedFieldError(InvalidEventError):
+    """A Cartesian seed has inconsistent joint fields or a nonfinite timestamp."""
+
+    def __init__(self, move_index: int, field: str, reason: str) -> None:
+        self.move_index = move_index
+        self.field = field
+        self.reason = reason
+        super().__init__(f"move #{move_index} seed {field} {reason}")
+
+
 class UnboundFrameError(EmitterError):
     """A move's working or TCP frame has no controller frame in the binding."""
 

@@ -13,10 +13,11 @@ the planner used.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Sequence
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import NDArray
 
 from tesseract_robotics.command_language import (
     CartesianWaypointPoly,
@@ -33,7 +34,9 @@ from tesseract_robotics.planning.transforms import Pose
 from .errors import (
     EmptyProgramError,
     InvalidLayoutError,
+    InvalidSeedFieldError,
     MissingManipulatorInfoError,
+    NonFiniteAxisValueError,
     TcpOffsetError,
     UncoordinatedTargetError,
     UnsupportedInstructionError,
@@ -95,6 +98,8 @@ def lower(
         TcpOffsetError: a move's `tcp_offset` names a link instead of a pose.
         InvalidLayoutError: invalid or conflicting axis orders.
         UncoordinatedTargetError: a target or seed does not match the axis order.
+        NonFiniteAxisValueError: an axis value is NaN or infinite.
+        InvalidSeedFieldError: a supplied seed field has the wrong length or invalid time.
     """
     if external_axes is None:
         names = _DEFAULT_JOINT_ORDER if joint_order is None else joint_order
@@ -147,7 +152,7 @@ def _lower_instruction(
                 "The emitter has no mapping for sample timing or controller blending."
             )
         frames = _move_frames(info.getCombined(move.getManipulatorInfo()), move_index)
-        return [_lower_move(move, frames, layout)]
+        return [_lower_move(move, frames, layout, move_index)]
 
     if instr.isWaitInstruction():
         wait = instr.asWaitInstruction()
@@ -210,7 +215,9 @@ def _move_frames(info: ManipulatorInfo, move_index: int) -> MoveFrames:
     return MoveFrames(working_frame=working, tcp_frame=tcp, tcp_offset=Pose(offset.matrix))
 
 
-def _lower_move(move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalAxisLayout) -> Event:
+def _lower_move(
+    move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalAxisLayout, move_index: int
+) -> Event:
     profile = move.getProfile()
     waypoint = move.getWaypoint()
     move_type = move.getMoveType()
@@ -234,14 +241,17 @@ def _lower_move(move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalA
             )
         target = FramedPose(pose=Pose(cart.getTransform().matrix), frames=frames)
         return CartesianMove(
-            target=target, kind=kind, profile=profile, seed_joints=_seed_joints(cart, layout)
+            target=target,
+            kind=kind,
+            profile=profile,
+            seed_joints=_seed_joints(cart, layout, move_index),
         )
 
     if waypoint.isJointWaypoint():
         joint = waypoint.asJointWaypoint()
         positions = _to_tuple(joint.getPosition())
         names = tuple(jid.name() for jid in joint.getJointIds())
-        arm, external = _split_external(names, positions, layout)
+        arm, external = _split_external(names, positions, layout, move_index, "target position")
         return JointMove(joints=arm, profile=profile, frames=frames, external_axes=external)
 
     raise UnsupportedInstructionError(
@@ -249,10 +259,20 @@ def _lower_move(move: MoveInstructionPoly, frames: MoveFrames, layout: ExternalA
     )
 
 
+def _require_finite(
+    names: tuple[str, ...], values: tuple[float, ...], move_index: int, field: str
+) -> None:
+    for name, value in zip(names, values, strict=True):
+        if not math.isfinite(value):
+            raise NonFiniteAxisValueError(move_index, name, field, value)
+
+
 def _split_external(
     names: tuple[str, ...],
     positions: tuple[float, ...],
     layout: ExternalAxisLayout,
+    move_index: int,
+    field: str,
 ) -> tuple[tuple[float, ...], tuple[ExternalAxisValue, ...]]:
     """Split a coordinated joint vector into (six arm values, external values) by name.
 
@@ -271,6 +291,7 @@ def _split_external(
         raise UncoordinatedTargetError(
             missing=missing, extra=extra, waypoint_names=names, position_count=len(positions)
         )
+    _require_finite(names, positions, move_index, field)
     by_name = dict(zip(names, positions, strict=True))
     arm = tuple(by_name[name] for name in layout.arm_joint_names)
     external = tuple(
@@ -280,18 +301,33 @@ def _split_external(
 
 
 def _seed_joints(
-    cart: CartesianWaypointPoly, layout: ExternalAxisLayout
+    cart: CartesianWaypointPoly, layout: ExternalAxisLayout, move_index: int
 ) -> tuple[float, ...] | None:
     """Return radians in controller order, or `None` for an absent seed."""
     seed = cart.getSeed()
     pos = _to_tuple(seed.position)
     names = tuple(jid.name() for jid in seed.joint_ids)
+    # Only positions determine controller posture. Check supplied metadata before dropping it.
+    for field, values in (
+        ("velocity", seed.velocity),
+        ("acceleration", seed.acceleration),
+        ("effort", seed.effort),
+    ):
+        if not values.size:
+            continue
+        if len(values) != len(names):
+            raise InvalidSeedFieldError(
+                move_index, field, f"has {len(values)} values for {len(names)} joints"
+            )
+        _require_finite(names, _to_tuple(values), move_index, f"seed {field}")
+    if not math.isfinite(seed.time):
+        raise InvalidSeedFieldError(move_index, "time", f"must be finite, got {seed.time} s")
     if not names and not pos:
         return None
-    arm, _ = _split_external(names, pos, layout)
+    arm, _ = _split_external(names, pos, layout, move_index, "seed position")
     return arm
 
 
-def _to_tuple(values: ArrayLike) -> tuple[float, ...]:
-    """Flatten an array-like of joint values to a plain float tuple (radians)."""
-    return tuple(float(v) for v in np.asarray(values, dtype=np.float64).ravel())
+def _to_tuple(values: NDArray[np.float64]) -> tuple[float, ...]:
+    """Read the values of a native joint vector in their supplied units."""
+    return tuple(float(v) for v in values)

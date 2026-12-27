@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
+from numbers import Real
 from typing import Final
 
-from ..core.errors import InvalidCalibrationError, InvalidFrameBindingError
+from ..core.errors import InvalidCalibrationError, InvalidDeclarationError, InvalidFrameBindingError
 from ..core.frames import FrameBinding
 from ..core.naming import IdentifierRules
 from ..core.text import single_line
@@ -64,6 +65,17 @@ def jbi_frames(*, tools: Mapping[str, int]) -> FrameBinding[int, int]:
     return FrameBinding.build(work_frames={}, tools=tools)
 
 
+def _check_axis_columns(ratios: Sequence[float], zeros: Sequence[int]) -> None:
+    # Iterating a mapping yields keys, silently substituting axis numbers for ratios.
+    if any(isinstance(column, (Mapping, Set, str, bytes)) for column in (ratios, zeros)):
+        raise InvalidCalibrationError("JBI calibration requires ordered axis values")
+    if len(ratios) != ROBOT_AXES or len(zeros) != ROBOT_AXES:
+        raise InvalidCalibrationError(
+            f"JBI calibration needs {ROBOT_AXES} ratios and {ROBOT_AXES} zero pulses; "
+            f"got {len(ratios)} and {len(zeros)}"
+        )
+
+
 @dataclass(frozen=True)
 class JbiPulseCalibration:
     """Per-axis encoder calibration: `pulse = zero_pulse + round(angle * pulses_per_rad)`.
@@ -77,6 +89,18 @@ class JbiPulseCalibration:
     pulses_per_rad: tuple[float, float, float, float, float, float]
     zero_pulses: tuple[int, int, int, int, int, int]
 
+    def __post_init__(self) -> None:
+        ratios = self.pulses_per_rad
+        _check_axis_columns(ratios, self.zero_pulses)
+        if any(isinstance(r, bool) or not isinstance(r, Real) for r in ratios):
+            raise InvalidCalibrationError(f"pulses_per_rad must be real numbers, got {ratios}")
+        if any(not math.isfinite(r) or r == 0.0 for r in ratios):
+            raise InvalidCalibrationError(
+                f"pulses_per_rad must be finite and nonzero; got {ratios}"
+            )
+        if any(isinstance(z, bool) or not isinstance(z, int) for z in self.zero_pulses):
+            raise InvalidCalibrationError(f"zero_pulses must be integers; got {self.zero_pulses}")
+
     @classmethod
     def build(
         cls, *, pulses_per_rad: Sequence[float], zero_pulses: Sequence[int]
@@ -84,21 +108,11 @@ class JbiPulseCalibration:
         """Validate and construct.
 
         Raises:
-            InvalidCalibrationError: not six entries each, a ratio that is zero or
-                non-finite, or a non-integer zero pulse.
+            InvalidCalibrationError: missing six ordered entries, a boolean, a zero or
+                non-finite ratio, or a non-integer zero pulse.
         """
-        if len(pulses_per_rad) != ROBOT_AXES or len(zero_pulses) != ROBOT_AXES:
-            raise InvalidCalibrationError(
-                f"JBI calibration needs {ROBOT_AXES} ratios and {ROBOT_AXES} zero pulses; "
-                f"got {len(pulses_per_rad)} and {len(zero_pulses)}"
-            )
-        ratios = tuple(float(r) for r in pulses_per_rad)
-        if any(not math.isfinite(r) or r == 0.0 for r in ratios):
-            raise InvalidCalibrationError(
-                f"pulses_per_rad must be finite and nonzero; got {ratios}"
-            )
-        if any(isinstance(z, bool) or not isinstance(z, int) for z in zero_pulses):
-            raise InvalidCalibrationError(f"zero_pulses must be integers; got {tuple(zero_pulses)}")
+        _check_axis_columns(pulses_per_rad, zero_pulses)
+        ratios = tuple(pulses_per_rad)
         z = tuple(zero_pulses)
         return cls(
             (ratios[0], ratios[1], ratios[2], ratios[3], ratios[4], ratios[5]),
@@ -107,12 +121,16 @@ class JbiPulseCalibration:
 
     def pulses(self, joints: Sequence[Radians]) -> tuple[int, ...]:
         """Encoder pulses of six joint angles (nearest integer, ties to even)."""
-        return tuple(
-            zero + round(angle * ratio)
-            for angle, ratio, zero in zip(
-                joints, self.pulses_per_rad, self.zero_pulses, strict=True
-            )
-        )
+        pulses: list[int] = []
+        axes = zip(joints, self.pulses_per_rad, self.zero_pulses, strict=True)
+        for axis, (angle, ratio, zero) in enumerate(axes, start=1):
+            delta = angle * float(ratio)
+            if not math.isfinite(delta):
+                raise InvalidDeclarationError(
+                    f"JBI axis {axis} pulse offset must be finite, got {delta}"
+                )
+            pulses.append(zero + round(delta))
+        return tuple(pulses)
 
 
 def comment_text(text: str) -> str:

@@ -50,6 +50,8 @@ def emit_jbi(
         ToolConflictError: moves bind to more than one tool.
         InvalidLayoutError: invalid controller order.
         UncoordinatedTargetError: a target or seed does not match the axis order.
+        NonFiniteAxisValueError: an axis value is NaN or infinite.
+        InvalidSeedFieldError: a seed field has an invalid length or time.
         UnsupportedInstructionError: state or Cartesian waypoints, tool changes,
             named signals, analog values outside the AOUT range.
         IdentifierError: the job name is not legal.

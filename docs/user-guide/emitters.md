@@ -179,9 +179,19 @@ For a plain six-axis arm, the default order is exactly `joint_1`, `joint_2`,
 `joint_3`, `joint_4`, `joint_5`, `joint_6`. For other names or assignments,
 pass the names of physical axes 1–6 to any of the five emitters, for example
 `joint_order=("waist", "shoulder", "elbow", "roll", "pitch", "yaw")`.
-Use that same order for JBI calibration. Every joint target and every supplied
+Use that same order for JBI calibration. Supply ratios and zero pulses as
+ordered sequences. Mappings, sets and boolean entries raise
+`core.InvalidCalibrationError`. Every joint target and every supplied
 Cartesian seed must pair one value with each name exactly once. Their column
 order can vary, including on the first move.
+
+All emitters check arm positions, external positions and seed values before
+deriving posture or converting units. `core.NonFiniteAxisValueError` reports
+the one-based `move_index`, original `joint_name`, `field` and `value`.
+Seed velocity, acceleration and effort may be empty. When supplied, each must
+have one finite value per joint. A wrong length or nonfinite seed time raises
+`core.InvalidSeedFieldError`. Only seed positions determine posture.
+Overflow in degrees, millimetres or JBI pulses raises `core.InvalidDeclarationError`.
 
 ## External axes
 

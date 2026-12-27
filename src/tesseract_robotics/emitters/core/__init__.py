@@ -15,11 +15,13 @@ from .errors import InvalidEventError as InvalidEventError
 from .errors import InvalidFrameBindingError as InvalidFrameBindingError
 from .errors import InvalidLayoutError as InvalidLayoutError
 from .errors import InvalidProfileError as InvalidProfileError
+from .errors import InvalidSeedFieldError as InvalidSeedFieldError
 from .errors import MissingCalibrationError as MissingCalibrationError
 from .errors import MissingConfigurationError as MissingConfigurationError
 from .errors import MissingManipulatorInfoError as MissingManipulatorInfoError
 from .errors import MissingProfileError as MissingProfileError
 from .errors import NoActiveWriterError as NoActiveWriterError
+from .errors import NonFiniteAxisValueError as NonFiniteAxisValueError
 from .errors import ProgramFileCountError as ProgramFileCountError
 from .errors import ProgramStructureError as ProgramStructureError
 from .errors import SingularPostureError as SingularPostureError
