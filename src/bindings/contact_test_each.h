@@ -46,6 +46,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <exception>
 #include <iterator>
@@ -375,7 +376,7 @@ inline tf::Executor& shared_executor() {
 // whatever clone() computes on the geometry the clones share is computed before any query runs.
 //
 // Who touches what during a call (the graph's edges, test tasks -> numbering -> copy tasks, and
-// executor.run().wait() order everything else; there is no other synchronisation):
+// executor.run().wait() order the phases; the private pool coordinates its first two claims):
 //   member                        written by                       read by
 //   source_, record_,             calling thread, before the graph calling thread; record_ and
 //     object_index_, generation_,                                  object_index_ also by lanes
@@ -535,10 +536,35 @@ private:
         std::size_t count = 0;
     };
 
+    // A fast worker can finish a whole batch before Taskflow schedules a second lane. Let it
+    // process its first chunk immediately, then give the second claim to another worker.
+    // Only a handle can promise a peer: its executor runs one graph at a time with a worker
+    // per lane. Waiting on the shared executor could deadlock concurrent or nested calls.
+    struct PrivatePool {
+        explicit PrivatePool(std::size_t lanes) : executor(lanes) {}
+
+        void wait_for_peer(const std::atomic<std::size_t>& next, std::size_t first_end) {
+            const auto claimed = [&next, first_end] { return next.load(std::memory_order_relaxed) > first_end; };
+            if (claimed()) return;
+            std::unique_lock lock(mutex);
+            peer.wait(lock, claimed);
+        }
+
+        void notify_first() {
+            // Pair with the waiter's predicate check so a notification cannot be lost.
+            const std::scoped_lock lock(mutex);
+            peer.notify_one();
+        }
+
+        std::mutex mutex;
+        std::condition_variable peer;
+        tf::Executor executor;
+    };
+
     tf::Executor& executor_for_call() {
         if (pool_ == Pool::SHARED) return shared_executor();
         if (!own_) own_.emplace(lanes_);
-        return *own_;
+        return own_->executor;
     }
 
     // lanes test tasks -> one numbering task -> lanes copy tasks; built once, run at every call.
@@ -589,14 +615,17 @@ private:
         ++growths;
     }
 
+    std::size_t claim_size(std::size_t remaining) const {
+        return schedule_ == Schedule::GUIDED ? (std::max)(chunk_, remaining / (2 * lanes_)) : chunk_;
+    }
+
     // Claims the next configurations [begin, end) from `next`; false when none are left.
     bool claim(std::atomic<std::size_t>& next, std::size_t& begin, std::size_t& end) const {
         std::size_t current = next.load(std::memory_order_relaxed);
         std::size_t take = 0;
         do {
             if (current >= configurations_) return false;
-            take = chunk_;
-            if (schedule_ == Schedule::GUIDED) take = (std::max)(take, (configurations_ - current) / (2 * lanes_));
+            take = claim_size(configurations_ - current);
         } while (!next.compare_exchange_weak(current, current + take, std::memory_order_relaxed));
         begin = current;
         end = (std::min)(current + take, configurations_);
@@ -627,15 +656,22 @@ private:
     void run_tests(std::size_t l) {
         if (l >= active_lanes_) return;
         Lane& lane = *lane_state_[l];
+        const bool need_peer = own_ && active_lanes_ > 1;
         std::size_t begin = 0;
         std::size_t end = 0;
         try {
             while (!failed_ && claim(next_test_, begin, end)) {
                 const auto chunk_start = Clock::now();
-                if (!lane.used) prepare(lane);
+                if (!lane.used) {
+                    // The second claim starts at the end of the first, even for guided claims.
+                    // Signal before prepare() or a validator can throw.
+                    if (need_peer && begin == claim_size(configurations_)) own_->notify_first();
+                    prepare(lane);
+                }
                 for (std::size_t m = begin; m < end && !failed_; ++m) test(lane, l, m);
                 lane.finished = Clock::now();
                 lane.busy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(lane.finished - chunk_start).count();
+                if (begin == 0 && need_peer) own_->wait_for_peer(next_test_, end);
             }
         } catch (...) {
             // The query was unwound part way: the contacts it had added stay in the map and the
@@ -798,7 +834,7 @@ private:
     std::size_t retained_rows_;  // a lane that held more rows in a call frees them after it
     Pool pool_;
     std::vector<std::unique_ptr<Lane>> lane_state_;  // lane_state_[l]: lane l's; [0] also the inline path's
-    std::optional<tf::Executor> own_;  // lanes_ workers, started by the first parallel call
+    std::optional<PrivatePool> own_;  // lanes_ workers, started by the first parallel call
     std::optional<tf::Taskflow> flow_;  // the call graph, built by the first parallel call
     Schedule schedule_ = Schedule::DYNAMIC;
     std::size_t chunk_ = CHUNK_CONFIGURATIONS;
