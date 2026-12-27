@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         "--headless", action="store_true", help="Time the path without starting Viser."
     )
     parser.add_argument("--port", type=int, default=0, help="Viser port (0 selects a free port).")
-    parser.add_argument("--view", choices=get_args(View), default="Cell", help="Initial camera.")
+    parser.add_argument("--view", choices=get_args(View), default="Follow", help="Initial camera.")
     args = parser.parse_args(argv)
     env = build_cell()
     path, cuts = plan(env)
