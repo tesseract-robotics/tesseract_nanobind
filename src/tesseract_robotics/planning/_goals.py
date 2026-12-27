@@ -94,32 +94,29 @@ def _matches(
 
 
 def _moves(
-    program: CompositeInstruction, root: ManipulatorInfo, inherited: ManipulatorInfo
+    program: CompositeInstruction, inherited: ManipulatorInfo
 ) -> Iterator[tuple[MoveInstructionPoly, ManipulatorInfo]]:
+    """Resolve each leaf in its own enclosing frames, before matching UUIDs."""
     if program.getOrder() != CompositeInstructionOrder.ORDERED:
         raise GoalConfigurationError("Goal correspondence requires an ordered program")
+    info = inherited.getCombined(program.getManipulatorInfo())
     for item in program:
         if item.isCompositeInstruction():
-            child = item.asCompositeInstruction()
-            yield from _moves(child, root, inherited.getCombined(child.getManipulatorInfo()))
+            yield from _moves(item.asCompositeInstruction(), info)
         elif item.isMoveInstruction():
             move = item.asMoveInstruction()
-            override = move.getManipulatorInfo()
-            info = root.getCombined(override)
-            if info != inherited.getCombined(override) or info.manipulator != root.manipulator:
-                raise GoalConfigurationError("Conflicting nested manipulator or frames")
-            yield move, info
+            yield move, info.getCombined(move.getManipulatorInfo())
 
 
 def _states(
     raw: CompositeInstruction, result: PlanningResult, names: list[str]
-) -> dict[str, tuple[int, NDArray[np.float64]]]:
-    moves = raw.flatten(moveFilter)
+) -> dict[str, tuple[int, NDArray[np.float64], ManipulatorInfo]]:
+    moves = list(_moves(raw, ManipulatorInfo()))
     if len(moves) != len(result):
         raise GoalValidationError(f"Expected {len(moves)} states, got {len(result)}")
     states = {}
-    for i, (move, point) in enumerate(zip(moves, result, strict=True)):
-        waypoint = move.asMoveInstruction().getWaypoint()
+    for i, ((move, info), point) in enumerate(zip(moves, result, strict=True)):
+        waypoint = move.getWaypoint()
         if not waypoint.isStateWaypoint():
             raise GoalValidationError(f"No planned state at sample {i}")
         state = waypoint.asStateWaypoint()
@@ -135,7 +132,7 @@ def _states(
         uuid = move.getUUID()
         if uuid in states:
             raise GoalValidationError(f"Duplicate planned move at sample {i}")
-        states[uuid] = i, q
+        states[uuid] = i, q, info
     return states
 
 
@@ -150,9 +147,7 @@ def check_goals(
     request = result._goals
     if request is None:
         raise GoalConfigurationError("No unambiguous planning request recorded for this result")
-    env = robot.env
-    if env.getSceneGraph() is not request.scene or env.getRevision() != request.revision:
-        raise GoalConfigurationError("The planning scene has changed")
+    env = request.scene.for_check(robot.env)
     original = request.original
     root = original.getManipulatorInfo()
     try:
@@ -167,19 +162,22 @@ def check_goals(
     states = _states(result.raw_results, result, names)
     previous = -1
     seen: set[str] = set()
-    for number, (move, info) in enumerate(_moves(original, root, root), 1):
+    for number, (move, info) in enumerate(_moves(original, ManipulatorInfo()), 1):
+        direct = root.getCombined(move.getManipulatorInfo())
+        if not _same_frames(info, direct) or info.manipulator != root.manipulator:
+            raise GoalConfigurationError(f"move {number}: Conflicting nested manipulator or frames")
         uuid = move.getUUID()
         if uuid in seen:
             raise GoalConfigurationError(f"move {number} repeats a request UUID")
         seen.add(uuid)
         if uuid not in states or states[uuid][0] <= previous:
             raise GoalValidationError(f"move {number} is missing or out of order")
-        previous, q = states[uuid]
+        previous, q, returned = states[uuid]
         if number == 1 and previous != 0:
             raise GoalValidationError("Trajectory starts before move 1")
         try:
             profile = request.profile(move.getProfile(request.namespace), profiles)
-            check_waypoint(env, info, move.getWaypoint(), profile, names, q)
+            check_waypoint(env, info, returned, move.getWaypoint(), profile, names, q)
         except GoalValidationError as error:
             raise GoalValidationError(f"move {number} {error}") from error
         except (KeyError, TypeError, ValueError, RuntimeError) as error:
