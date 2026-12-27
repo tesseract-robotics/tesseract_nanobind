@@ -19,8 +19,9 @@ check every path.
    evaluator, which reads the active discrete manager.
 3. Compare each path with Bullet's, and check each path on the managers of every backend.
 
-The paths differ slightly, by each backend's distance arithmetic, and none of the checks finds a
-contact.
+The paths differ slightly with each backend's distance arithmetic. At a 0.01 rad joint-space
+step, neither the interpolated states nor the endpoint casts report contact. A rotating link
+can leave a cast, so clearance between the checked states remains unresolved.
 
 Related Examples:
     - glass_upright_example.py - the same problem on the default managers, with the viewer
@@ -75,9 +76,8 @@ BACKENDS: dict[str, tuple[str, str | None]] = {
 }
 # The backend the other paths are compared with: its managers are the config's defaults.
 REFERENCE_BACKEND = "Bullet"
-# Longest valid segment of the collision checks (rad of joint-space norm): the swept volume
-# between two waypoints is sampled every 0.01 rad, under 1 cm of tip travel on the iiwa's
-# 0.82 m reach, well below the sphere's 0.15 m radius.
+# Joint-space step shared with tests/planning_validity.py. Tool travel also depends on the
+# active axes and lever arms.
 CHECK_RESOLUTION_RAD = 0.01
 
 
@@ -130,7 +130,7 @@ def _plan(robot: Robot, composer: TaskComposer) -> PlanningResult:
 
 
 def _collides(robot: Robot, manager_name: str, path: np.ndarray) -> bool:
-    """Whether `manager_name` finds a contact along `path`, the swept volume included."""
+    """Whether the interpolated states or casts checked by `manager_name` report contact."""
     # --8<-- [start:check]
     config = CollisionCheckConfig()
     config.longest_valid_segment_length = CHECK_RESOLUTION_RAD
@@ -213,6 +213,10 @@ def main() -> int:
             f"largest joint difference to {REFERENCE_BACKEND}'s path "
             f"{results['difference_rad'][backend]:.1e} rad"
         )
+    print(
+        f"Maximum joint step {CHECK_RESOLUTION_RAD:g} rad "
+        "(LVS_DISCRETE for discrete managers, LVS_CONTINUOUS for cast managers)"
+    )
     for (backend, manager), hit in results["collides"].items():
         print(f"{backend}'s path checked by {manager}: {'CONTACT' if hit else 'no contact'}")
     return 1 if any(results["collides"].values()) else 0

@@ -127,8 +127,8 @@ Cost and constraint
 ## Collision
 
 Contact manager
-:   A collision world. **Discrete** managers check one state; **continuous** managers check the
-    swept volume between two states. Bullet and FCL implementations, loaded as plugins.
+:   A collision world. **Discrete** managers (Bullet, FCL, Coal) check one state.
+    **Continuous** managers (Bullet, Coal) cast objects between two supplied poses.
 
 Contact distance
 :   The signed distance between two collision objects: positive when apart, negative when
@@ -139,6 +139,6 @@ Margin
     of 0.05 reports every pair closer than 5 cm, touching or not.
 
 LVS (longest valid segment)
-:   A trajectory check that subdivides each motion into segments no longer than a set length and
-    checks each, discretely (`LVS_DISCRETE`) or as a swept volume (`LVS_CONTINUOUS`). See
-    [Collision](../user-guide/collision.md).
+:   A limit on the joint-space step between interpolated states. `LVS_DISCRETE` checks those
+    states and `LVS_CONTINUOUS` casts between them. A rotating link can
+    [leave the cast](../user-guide/collision.md#when-a-cast-misses-a-rotating-link).

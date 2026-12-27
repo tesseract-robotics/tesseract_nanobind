@@ -101,16 +101,17 @@ The plan as TrajOpt times it, before retiming. Measured on an Intel i7-10750H (`
 | planned | 2.62 s | 1.2e-7 m/s | 0.53 m/s | 0.60 m/s² | 1.50 rad/s² |
 | limit | | 0 | 1.0 m/s | 0.6 m/s² | 1.5 rad/s² |
 
-It reaches the tool goal without contact. The accelerations that sit on their limit are the
-start and the stop: the plan speeds up and slows down as hard as it is allowed to.
+It reaches the tool goal. The zero-margin `LVS_CONTINUOUS` check reports no contacts at
+a maximum joint-space step of 0.02 (metres and radians combined). The check linearly
+interpolates joint coordinates. It cannot establish clearance along the base's curved motion
+or the [arm's arcs](../user-guide/collision.md#when-a-cast-misses-a-rotating-link).
+The plan reaches its acceleration limit at the start and stop.
 
 ## Retiming with TOPP-RA
 
 TrajOpt's waypoints are a fixed `dt` apart, and that `dt` came from a guessed cruising speed.
 After the solve, `ToppraParameterization` keeps the waypoints and finds the fastest timing along
-them. The path does not change, so neither does anything that depends only on the path: the
-base still does not slip, the plan still clears the shelves, and the tool still reaches its
-goal.
+them. The unchanged waypoints give the same tool goal and the same inputs to the cast check.
 
 TOPP-RA limits each joint, and one frame's speed and acceleration. A wheel's speed is neither:
 it couples the base's forward speed `v` and yaw rate `ω`, `|v| + |ω| · track / 2 ≤ vmax` at the

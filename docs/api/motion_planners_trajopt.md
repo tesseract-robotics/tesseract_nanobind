@@ -170,12 +170,14 @@ only at contact and TrajOpt settles paths on the obstacle's surface.
 !!! note "Module Location"
     `CollisionEvaluatorType` lives in `tesseract_robotics.collision`.
 
-| Type | Description | Speed |
-|------|-------------|-------|
-| `DISCRETE` | Check at waypoints only | Fast |
-| `LVS_DISCRETE` | Interpolate between waypoints, discrete checks | Medium |
-| `LVS_CONTINUOUS` | Swept volume check, LVS interpolation | Slow |
-| `CONTINUOUS` | Full continuous collision | Slowest |
+| Type | Description |
+|------|-------------|
+| `DISCRETE` | Check the waypoints |
+| `LVS_DISCRETE` | Check waypoints and interpolated states |
+| `LVS_CONTINUOUS` | Cast between successive interpolated states |
+| `CONTINUOUS` | Cast once per trajectory segment |
+
+Even a continuous cast can [miss an overlap on a joint arc](../user-guide/collision.md#when-a-cast-misses-a-rotating-link).
 
 ## Waypoint Configurations
 

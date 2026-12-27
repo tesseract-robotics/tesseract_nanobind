@@ -56,7 +56,7 @@ sequenceDiagram
 |--------|----------|
 | Task Composer | Moderate scene changes; each `plan` runs a whole pipeline |
 | Low-Level SQP (discrete) | Replanning from the last solution; collisions checked at the waypoints |
-| Low-Level SQP (LVS continuous) | Swept collision between waypoints; slower per step |
+| Low-Level SQP (`use_continuous_collision=True`) | `LVS_DISCRETE` checks interpolated states between waypoints |
 
 The reference
 [`online_planning_sqp_example.py`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/online_planning_sqp_example.py)
@@ -199,18 +199,18 @@ from tesseract_robotics.trajopt_ifopt import DiscreteCollisionConstraint
 for i in range(0, n_steps, 2):
     collision = DiscreteCollisionConstraint(evaluator, vars_list[i], name=f"collision_{i}")
 
-# Every waypoint (slower, safer)
+# Every waypoint (gaps remain between them)
 for i in range(n_steps):
     collision = DiscreteCollisionConstraint(evaluator, vars_list[i], name=f"collision_{i}")
 ```
 
 ## Continuous collision
 
-To check the motion between waypoints, not only the waypoints, use
-`ContinuousCollisionConstraint` with an LVS evaluator. Each evaluator requires its own check type
-in the collision config, and its constructor raises otherwise: `LVSDiscreteCollisionEvaluator`
-needs `LVS_DISCRETE` (the example's continuous mode), and
-`LVSContinuousCollisionEvaluator` needs `LVS_CONTINUOUS` or `CONTINUOUS`:
+`ContinuousCollisionConstraint` connects two waypoints. The evaluator determines how the
+segment is checked. The example uses `LVSDiscreteCollisionEvaluator` with `LVS_DISCRETE` to
+sample intermediate states. The variant below uses `LVSContinuousCollisionEvaluator` with
+`LVS_CONTINUOUS` to cast between them. It also accepts `CONTINUOUS` for one cast per segment.
+Both casts and samples can [miss an overlap on a joint arc](../user-guide/collision.md#when-a-cast-misses-a-rotating-link).
 
 ```python
 from tesseract_robotics.collision import CollisionEvaluatorType

@@ -86,7 +86,7 @@ with TesseractViewer() as viewer:
     input(f"{len(result.trajectory)} states, {result.trajectory[-1].time:.2f} s: open {viewer.url}, Enter quits")
 ```
 
-`plan_freespace` runs the `TrajOptPipeline`: TrajOpt, a discrete collision check of every state, and time parameterization. That check does not cover the motion between states; [discrete, continuous and LVS checks](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/#discrete-continuous-and-lvs-checks) explains how to cover it. The [quickstart](https://tesseract-robotics.github.io/tesseract_nanobind/getting-started/quickstart/) goes on to kinematics, collision checks and the other planners.
+`plan_freespace` runs TrajOpt, a discrete collision check of every state, and time parameterization in `TrajOptPipeline`. The discrete check leaves the motion between states unchecked. Even a continuous cast can miss a rotating link's arc. See [what each evaluator checks](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/#discrete-continuous-and-lvs-checks). The [quickstart](https://tesseract-robotics.github.io/tesseract_nanobind/getting-started/quickstart/) goes on to kinematics, collision checks and the other planners.
 
 ## Documentation
 
