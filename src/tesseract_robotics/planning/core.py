@@ -449,7 +449,7 @@ class Robot:
             UninitializedEnvironmentError: The environment holds no scene.
             UnknownJointGroupError: The program's group does not exist.
             TCPChainParseError: The working frame or TCP link cannot be resolved.
-            TCPOffsetError: The requested tool offset is unknown or nonfinite.
+            TCPOffsetError: The tool offset is unresolved, nonfinite or left-handed.
             InvalidTrajectoryPointError: An entry is not a trajectory point or has invalid time.
             JointNamesRequiredError: A state has no joint names.
             JointNamesTypeError: A joint name or list of names is malformed.
