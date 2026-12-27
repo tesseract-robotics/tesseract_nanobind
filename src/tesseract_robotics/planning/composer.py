@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -33,7 +34,6 @@ from numpy.typing import NDArray
 
 if TYPE_CHECKING:
     from tesseract_robotics.planning.core import Robot
-    from tesseract_robotics.planning.program import MotionProgram
 
 from tesseract_robotics.command_language import (
     CompositeInstruction,
@@ -47,6 +47,7 @@ from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
     DuplicateJointError,
+    InvalidProgramSequenceError,
     InvalidThreadCountError,
     JointCountMismatchError,
     JointNamesRequiredError,
@@ -59,6 +60,7 @@ from tesseract_robotics.planning.errors import (
 )
 from tesseract_robotics.planning.profile_types import check_descartes_profile_types
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
+from tesseract_robotics.planning.program import MotionProgram
 from tesseract_robotics.task_composer import (
     AnyPoly_as_CompositeInstruction,
     AnyPoly_wrap_CompositeInstruction,
@@ -231,6 +233,16 @@ DEFAULT_WARMUP_PIPELINES: Final = (
 
 # Name of the executor plugin the factory builds when no thread count is given.
 EXECUTOR_PLUGIN_NAME: Final = "TaskflowExecutor"
+
+
+@contextmanager
+def _at_program(index: int) -> Iterator[None]:
+    """Keep the original exception type, message and traceback for callers of plan()."""
+    try:
+        yield
+    except Exception as error:
+        error.add_note(f"programs[{index}]")
+        raise
 
 
 class TaskComposer:
@@ -565,6 +577,34 @@ class TaskComposer:
             del profiles_anypoly
             if future is not None:
                 del future
+
+    def plan_each(
+        self,
+        robot: Robot,
+        programs: Sequence[MotionProgram | CompositeInstruction],
+        pipeline: str = "TrajOptPipeline",
+        profiles: ProfileDictionary | None = None,
+        auto_seed: bool = True,
+    ) -> list[PlanningResult]:
+        """Plan independent programs in one scene and return one result per input, in order.
+
+        Each program is a complete request. A planner that finds no solution leaves a
+        failed result in that slot. Configuration and programming errors propagate as
+        in `plan()`, with a note identifying the zero-based program index.
+        """
+        if not isinstance(programs, Sequence) or isinstance(programs, (str, bytes)):
+            raise InvalidProgramSequenceError(
+                "programs must be an ordered sequence of motion programs"
+            )
+        results = []
+        for index, program in enumerate(programs):
+            with _at_program(index):
+                if not isinstance(program, MotionProgram | CompositeInstruction):
+                    raise InvalidProgramSequenceError(
+                        f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
+                    )
+                results.append(self.plan(robot, program, pipeline, profiles, auto_seed))
+        return results
 
     def plan_freespace(
         self,

@@ -71,6 +71,10 @@ class UnsupportedTrajectoryWaypointError(RuntimeError):
     """A pipeline returned a move without a planned joint state."""
 
 
+class InvalidProgramSequenceError(TypeError):
+    """A batch is unordered or contains something other than a motion program."""
+
+
 class InvalidTargetError(ValueError):
     """A motion target is built from inconsistent or missing fields."""
 
