@@ -46,7 +46,7 @@ jobs:
     # about an hour. A hung job otherwise holds a runner for 6 h.
     timeout-minutes: 150
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
@@ -98,7 +98,7 @@ jobs:
 
     # Its own compiler cache: the instrumented objects never match the wheel build's.
     - name: restore instrumented compiler cache
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ github.workspace }}/.ccache-tsan
         key: tsan-ccache-${{ github.run_id }}
@@ -128,7 +128,7 @@ jobs:
 
     - name: save instrumented compiler cache
       if: ${{ !cancelled() }}
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ github.workspace }}/.ccache-tsan
         key: tsan-ccache-${{ github.run_id }}

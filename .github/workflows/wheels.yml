@@ -801,7 +801,7 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
       with:
         name: python-wheels-linux-x64
@@ -810,7 +810,7 @@ jobs:
       with:
         name: python-wheels-support-any
         path: test-wheels
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
     - name: install wheels
