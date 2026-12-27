@@ -15,6 +15,12 @@
     "ContactTestData": {
       "wont_fix": "Internal to the collision checkers (types.h:322)."
     },
+    "ContactTestEach": {
+      "wont_fix": "Python exposes the binding's `contact_test_each::Engine` as a reusable handle for discrete queries. It keeps workers, manager clones and scratch buffers between batches."
+    },
+    "ContactTestEach.inline_below": {
+      "wont_fix": "Exposes the binding's `INLINE_BELOW_CONFIGURATIONS` threshold so callers can tell when a batch runs on the calling thread."
+    },
     "ContinuousContactManager.setCollisionObjectsTransform": {
       "wont_fix": "Python-only batch form for numpy callers over (K, 4, 4) arrays; no C++ counterpart."
     },
