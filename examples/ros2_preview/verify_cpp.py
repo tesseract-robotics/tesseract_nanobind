@@ -1,6 +1,7 @@
 """Check a complete C++ capture against independent native ABB plans."""
 
 import argparse
+import logging
 from pathlib import Path
 from uuid import UUID
 
@@ -43,8 +44,10 @@ def verify_result(data: bytes, goal: ABBRadians, native: list[NativeState]) -> N
     result = deserialize_message(data, Motion.Result)
     start = result.start
     path = result.trajectory
-    if result.failure or result.message:
+    if result.failure:
         raise PreviewMismatch(f"{result.failure} {result.message}")
+    if result.message:
+        logging.getLogger(__name__).warning("Preview diagnostic. %s", result.message)
     if sorted(start.name) != NAMES or len(start.position) != len(NAMES):
         raise PreviewMismatch("Incomplete encoder pose")
     if dict(zip(start.name, start.position, strict=True)) != dict(zip(NAMES, START, strict=True)):

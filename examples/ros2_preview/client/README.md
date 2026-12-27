@@ -32,7 +32,10 @@ libraries. The client checks for one publisher and zero subscribers on
 `/cell/display`. It publishes a 20 Hz simulated encoder on `/cell/encoders`, then
 alternates two independently permuted six-axis goals on `/cell/query`. The action
 feedback subscription retains the wire UUID even if feedback arrives before the
-client receives its goal handle.
+client receives its goal handle. Before saving a result, the client checks that
+the confirmation comes from its encoder stream and follows both the start and
+the server's goal acceptance in ROS time. The acceptance stamp belongs to the
+live action exchange and is absent from the saved result.
 Each row of `results.tsv` records the accepted UUID and steady nanoseconds from send
 to terminal response, including the first request. The matching CDR file contains
 the ROS result. The client stops on first failure. Use a fresh output directory
@@ -40,7 +43,8 @@ with `-p output:=repeat` for another capture and pass that directory to the veri
 
 The separate [verifier](../verify_cpp.py) runs in the server workspace and
 extracts both native plans. It checks every joint name, timestamp, position,
-velocity and acceleration. Run `pixi run test --testmon-noselect` there for the
+velocity and acceleration. A display warning is reported separately and leaves
+all motion checks in place. Run `pixi run test --testmon-noselect` there for the
 failure and recovery cases. Stop the server with Ctrl+C when finished.
 
 ## Measured from the client

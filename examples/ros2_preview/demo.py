@@ -6,7 +6,7 @@ import argparse
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from time import monotonic
 from typing import NewType
@@ -16,6 +16,7 @@ import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
+from builtin_interfaces.msg import Time as Stamp
 from rclpy.action import ActionClient
 from rclpy.constants import S_TO_NS
 from rclpy.node import Node
@@ -76,10 +77,14 @@ def check_path(message: JointTrajectory, goal: ABBRadians, expected: list[Native
         if [joint.name() for joint in native.joint_ids] != NAMES:
             raise PreviewMismatch(f"Unexpected native joint order at point {i}")
         stamp = point.time_from_start
-        elapsed_ns = stamp.sec * S_TO_NS + stamp.nanosec
-        if elapsed_ns <= previous_ns or elapsed_ns != round(native.time * S_TO_NS):
-            raise PreviewMismatch(f"Wrong time at point {i}: {elapsed_ns} ns")
-        previous_ns = elapsed_ns
+        expected_ns = round(native.time * S_TO_NS)
+        sec, nanosec = divmod(expected_ns, S_TO_NS)
+        if expected_ns <= previous_ns or (stamp.sec, stamp.nanosec) != (sec, nanosec):
+            raise PreviewMismatch(
+                f"Wrong time at point {i}: {stamp.sec} s {stamp.nanosec} ns, "
+                f"expected {sec} s {nanosec} ns"
+            )
+        previous_ns = expected_ns
         for field, values in (
             ("positions", native.position),
             ("velocities", native.velocity),
@@ -91,6 +96,26 @@ def check_path(message: JointTrajectory, goal: ABBRadians, expected: list[Native
     for point, target in ((message.points[0], START), (message.points[-1], goal)):
         if not np.array_equal(np.asarray(point.positions)[order], target):
             raise PreviewMismatch(f"Endpoint differs from {target}")
+
+
+def check_confirmation(
+    samples: Mapping[int, JointState], result: PreviewJointMotion.Result, accepted: Stamp
+) -> None:
+    """Compare the server's acceptance and both encoder stamps in ROS time."""
+    start = Time.from_msg(result.start.header.stamp)
+    confirmed = Time.from_msg(result.trajectory.header.stamp)
+    acceptance = Time.from_msg(accepted)
+    if acceptance.nanoseconds <= 0 or confirmed <= acceptance:
+        raise PreviewMismatch("Expected confirmation after goal acceptance")
+    sample = samples.get(confirmed.nanoseconds)
+    if (
+        start.nanoseconds <= 0
+        or samples.get(start.nanoseconds) != result.start
+        or confirmed <= start
+        or sample is None
+        or sample.header.stamp != result.trajectory.header.stamp
+    ):
+        raise PreviewMismatch("Expected dated start and later confirmation from the encoders")
 
 
 def observe(node: Node, child: subprocess.Popen[bytes], trials: int) -> None:
@@ -164,10 +189,7 @@ def observe(node: Node, child: subprocess.Popen[bytes], trials: int) -> None:
         mirrors.clear()
         if feedback != [(uid, result.start)]:
             raise PreviewMismatch("Feedback and result disagree on the initial state or goal ID")
-        start = Time.from_msg(result.start.header.stamp).nanoseconds
-        confirmed = Time.from_msg(result.trajectory.header.stamp).nanoseconds
-        if samples.get(start) != result.start or confirmed not in samples or confirmed <= start:
-            raise PreviewMismatch("Expected dated start and later confirmation from the encoders")
+        check_confirmation(samples, result, handle.stamp)
         check_path(result.trajectory, goal, plans[goal])
         return elapsed
 

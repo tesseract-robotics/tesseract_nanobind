@@ -1,5 +1,4 @@
 #include <chrono>
-#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -74,14 +73,14 @@ void capture() {
            client->action_server_is_ready() && disconnected();
   }, discovery, "Expected encoder, action and unsubscribed display");
 
-  std::map<int64_t, State> samples;
+  std::map<rclcpp::Time, State> samples;
   auto timer = node->create_wall_timer(EncoderPeriod, [&] {
     State state;
     state.name = {"joint_2", "joint_3", "joint_4", "joint_5", "joint_6", "joint_1"};
     state.position = {0.10, 0, 0, 0, 0, 0};
     const auto now = node->now();
     state.header.stamp = now;
-    samples.emplace(now.nanoseconds(), state);
+    samples.emplace(now, state);
     encoder->publish(state);
   });
   wait([&] { return samples.size() >= PrerollSamples; }, discovery, "Encoder preroll timed out");
@@ -116,10 +115,15 @@ void capture() {
     wait([&] { return feedback != nullptr; }, deadline, "Missing feedback");
     require(feedback->goal_id.uuid == reply.goal_id && feedback->feedback.start == value.start,
             "Feedback and result disagree");
-    const auto start = rclcpp::Time(value.start.header.stamp).nanoseconds();
-    const auto end = rclcpp::Time(value.trajectory.header.stamp).nanoseconds();
-    require(samples.count(start) && samples.at(start) == value.start &&
-            end > start && samples.count(end), "Unobserved start or confirmation");
+    const auto accepted = handle->get_goal_stamp();
+    const rclcpp::Time start(value.start.header.stamp, RCL_ROS_TIME);
+    const rclcpp::Time end(value.trajectory.header.stamp, RCL_ROS_TIME);
+    require(accepted.nanoseconds() > 0 && end > accepted,
+            "Expected confirmation after goal acceptance");
+    require(start.nanoseconds() > 0 && samples.count(start) && samples.at(start) == value.start &&
+            end > start && samples.count(end) &&
+            samples.at(end).header.stamp == value.trajectory.header.stamp,
+            "Unobserved start or confirmation");
     require(disconnected(), "Expected display disconnected");
     samples.erase(samples.begin(), samples.lower_bound(end));
 
