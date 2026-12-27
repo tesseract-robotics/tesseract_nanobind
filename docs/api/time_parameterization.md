@@ -13,18 +13,26 @@ order throughout. Any consistent permutation works. A missing joint, changed
 order or invalid position makes `compute()` return `False` before writing times.
 Velocity and acceleration limits must be finite and positive.
 
-The timer joins consecutive TCP poses by a straight translation and the shortest
-rotation. Each segment takes at least the longer of its translation time and
-rotation time at the scaled speed limits. The tightest linear or angular
+The timer measures translation along the chord between consecutive TCP poses.
+When one rotary joint moves on the working-frame to TCP chain, its full turn
+counts. For example, a wrist moving from −2.9 to +2.9 rad travels 5.8 rad even
+when the two endpoint orientations look close. Slides and joints outside the
+chain do not contribute to the turn. When several rotary joints move, the timer
+uses the shortest rotation between the two poses. If the sum of their absolute
+joint changes exceeds π radians, `compute()` returns `False`. Supply intermediate
+joint positions to specify that motion.
+
+Each segment takes at least the longer of its translation time and rotation
+time at the scaled speed limits. The tightest linear or angular
 acceleration bound over all segments sets the ramps of one rest-to-rest profile.
 For example, a 1 rad turn at 1 rad/s and 2.5 rad/s² takes 1.4 s, including the
 two ramps. Changing only the linear limits cannot shorten that pure turn.
 
-These are bounds along the segments. Use intermediate waypoints to specify a
-longer turn. Check the actual interpolation separately for curved TCP motion,
-changes of direction at corners and joint limits. If the joints move while the
-relative TCP stays still, the segment has no TCP length to time and `compute()`
-returns `False`.
+These bounds apply along the modeled segments. Check the actual interpolation
+separately for curved TCP motion, changes of direction at corners and joint
+limits. A joint move with a stationary relative TCP has no TCP length to time.
+That case, nonfinite joint dynamics and a moving segment whose timestamp fails
+to advance all return `False` before any times or derivatives are written.
 
 `RelativeTCPKinematics.build(env, joint_ids, working_frame, tcp_frame, tcp_offset)`
 uses the same chain. The offset is a pose in `tcp_frame`. Supply the joint vectors
