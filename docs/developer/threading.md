@@ -345,6 +345,14 @@ its server alive while it waits on the gate. The gate compensates for upstream's
 Tests: `tests/tesseract_task_composer/test_output_handler_deadlocks.py`
 (`TestServerReloadAgainstLogHandlers`).
 
+## Planning from a worker callback
+
+A Python callback that starts a nonempty `plan_each()` on its own executor could
+occupy the last worker while waiting for a batch slot. The call raises
+`PlanEachFromWorkerError` before submitting work, even across composers sharing a pool.
+Native child graphs can still run on that pool because their waiting workers help
+execute the graph.
+
 ## The viewer's player and viser's event loop
 
 viser applies a browser's GUI update on its asyncio event loop: it sets the handle's value, then

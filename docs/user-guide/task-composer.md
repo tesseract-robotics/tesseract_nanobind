@@ -108,6 +108,45 @@ output) or to read intermediate data. `PlanningResult` is described under
 | `executor` | none | a pre-built executor; excludes `num_threads` |
 | `warmup` | `False` | `True` builds the [common pipelines](#plugin-warmup) now; a list builds those |
 
+## Plugin warmup
+
+The task composer loads its tasks as plugins (`boost_plugin_loader`, `dlopen`). Building a
+`TaskComposer` loads the factory, and the first plan through a pipeline creates its nodes; later
+plans through the same composer reuse them. Measured on an Apple M1 Max (10 cores):
+`TaskComposer.from_config()` takes 0.3 to 1.0 s (0.6 s on a re-measurement here), and the first
+plan through a pipeline is slower than later ones through the same composer (a
+`basic_cartesian_example` `TrajOptPipeline` plan: 1.02 s first, 0.95 s after, on the same machine).
+
+`warmup` moves the node creation to startup, where it does not land on the first plan:
+
+```python
+from tesseract_robotics.planning import TaskComposer
+
+composer = TaskComposer.from_config()
+composer.warmup(["FreespacePipeline"])  # create this pipeline's nodes now
+result = composer.plan(robot, program, pipeline="FreespacePipeline")
+assert result.successful, result.message
+
+composer = TaskComposer.from_config(warmup=True)  # the common pipelines, listed below
+composer = TaskComposer.from_config(warmup=["TrajOptPipeline", "OMPLPipeline"])
+```
+
+`warmup=True` builds `TrajOptPipeline`, `TrajOptIfoptPipeline`, `FreespacePipeline`,
+`FreespaceIfoptPipeline`, `CartesianPipeline` and `OMPLPipeline`. A name that does not load
+raises `PipelineWarmupError`. Warming up pays off in a REPL, a service and a benchmark; a script
+that plans once spends the same time either way.
+
+The module-level `plan_*` functions build a new composer on every call unless you pass
+`composer=`, and pay the load again each time:
+
+```python
+from tesseract_robotics.planning import TaskComposer, plan_cartesian
+
+composer = TaskComposer.from_config(warmup=["DescartesDPipeline"])
+for program in programs:
+    result = plan_cartesian(robot, program, composer=composer)
+```
+
 ## Plan independent candidates
 
 `plan_each()` accepts a sequence of complete programs for one scene. The call blocks
@@ -164,7 +203,10 @@ outstanding OMPL requests with two planners each can run eight searches.
 Keep the scene, programs and profiles unchanged until the call returns. Each run
 owns its task and input copy. Automatic seeding uses the robot's current state.
 Custom callbacks may run concurrently. Use `max_in_flight=1` for serial callbacks.
-Call from outside the executor's workers so they remain available to the plans.
+Call from outside the executor's workers. A callback trying to start a nonempty
+`plan_each()` batch on its own Taskflow pool raises `PlanEachFromWorkerError`
+before the first submission. This also applies to a second composer that shares
+the executor. A callback can submit to an independent executor.
 
 Pipelines may contain child graphs. For example, `RasterFtOnlyPipeline` submits
 its passes to the same executor. A waiting worker can run those passes even
@@ -176,45 +218,6 @@ An empty sequence returns `[]`. An infeasible plan keeps its slot with
 `successful=False`. A malformed program or configuration raises the same exception
 as `plan()`, with a note such as `programs[1]`. Submission stops and started runs
 finish before the exception reaches the caller.
-
-## Plugin warmup
-
-The task composer loads its tasks as plugins (`boost_plugin_loader`, `dlopen`). Building a
-`TaskComposer` loads the factory, and the first plan through a pipeline creates its nodes; later
-plans through the same composer reuse them. Measured on an Apple M1 Max (10 cores):
-`TaskComposer.from_config()` takes 0.3 to 1.0 s (0.6 s on a re-measurement here), and the first
-plan through a pipeline is slower than later ones through the same composer (a
-`basic_cartesian_example` `TrajOptPipeline` plan: 1.02 s first, 0.95 s after, on the same machine).
-
-`warmup` moves the node creation to startup, where it does not land on the first plan:
-
-```python
-from tesseract_robotics.planning import TaskComposer
-
-composer = TaskComposer.from_config()
-composer.warmup(["FreespacePipeline"])  # create this pipeline's nodes now
-result = composer.plan(robot, program, pipeline="FreespacePipeline")
-assert result.successful, result.message
-
-composer = TaskComposer.from_config(warmup=True)  # the common pipelines, listed below
-composer = TaskComposer.from_config(warmup=["TrajOptPipeline", "OMPLPipeline"])
-```
-
-`warmup=True` builds `TrajOptPipeline`, `TrajOptIfoptPipeline`, `FreespacePipeline`,
-`FreespaceIfoptPipeline`, `CartesianPipeline` and `OMPLPipeline`. A name that does not load
-raises `PipelineWarmupError`. Warming up pays off in a REPL, a service and a benchmark; a script
-that plans once spends the same time either way.
-
-The module-level `plan_*` functions build a new composer on every call unless you pass
-`composer=`, and pay the load again each time:
-
-```python
-from tesseract_robotics.planning import TaskComposer, plan_cartesian
-
-composer = TaskComposer.from_config(warmup=["DescartesDPipeline"])
-for program in programs:
-    result = plan_cartesian(robot, program, composer=composer)
-```
 
 ## Available pipelines
 
@@ -577,6 +580,7 @@ without a collision checker when collisions are disabled).
 | `PipelineLayoutError` | the node has no `program` output or no `planning_input` / `program` input | run it through the plugin factory |
 | `ProfileTypeMismatchError` | a Descartes node reads `D` profiles and the dictionary holds only `F` ones, or the reverse | see [two scalar types](planning.md#descartes) |
 | `PipelineWarmupError` | a name passed to `warmup` does not load | check the name and the plugin search paths |
+| `PlanEachFromWorkerError` | a callback starts a batch on its own executor | submit from the caller or use an independent executor |
 | `TaskComposerPluginError` (a `RuntimeError`) from the factory | `createTaskComposerNode` / `createTaskComposerExecutor` found no such plugin | as above; the factory never returns `None` |
 | `ConflictingExecutorError`, `InvalidThreadCountError` | both `num_threads` and `executor`, or `num_threads < 1` | pass one, at least 1 |
 | `successful=False`, `"<task>: <message>"` | the named task failed | [When a plan fails](planning.md#when-a-plan-fails); render the [annotated graph](#debugging-a-failed-plan) |

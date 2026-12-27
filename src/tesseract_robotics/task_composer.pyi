@@ -612,6 +612,9 @@ class TaskflowTaskComposerExecutor(TaskComposerExecutor):
 
     def getTaskCount(self) -> int: ...
 
+    def isWorkerThread(self) -> bool:
+        """Return whether the calling thread belongs to this executor."""
+
     @staticmethod
     def schema() -> tesseract_robotics.common.PropertyTree:
         """The config schema of a TaskflowTaskComposerExecutor."""
