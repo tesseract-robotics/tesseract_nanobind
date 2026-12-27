@@ -42,3 +42,7 @@ The following measurements used the public 0.36.0.1 planner and support wheels, 
 | Ubuntu 24.04.5 x86-64, 7.1.12, emulated container on ARM64 | 100/100 | 0 | 49.20 | 53.78 | 54.66 | 54.68 |
 
 In this fixture the two directions each contained 11 states over 1.375351585 s of motion. Count and duration come from the reference solution. Neither is a protocol constant. The measurements describe a local experiment on a single machine. They do not predict real-time performance or controller behavior.
+
+## Reproduce the independent ROS consumer check
+
+Follow the [C++ client exercise](client/README.md) to send both goals from a separate Ubuntu workspace. The client uses only ROS dependencies and the generated interface. It checks action UUIDs and the encoder samples before writing the serialized results. The verifier runs separately with the native planner. This measurement includes the first request to a newly started server and has no display subscriber.

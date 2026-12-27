@@ -252,6 +252,16 @@ def test_lost_confirmation_aborts(cell: Cell) -> None:
     cell.recover()
 
 
+def test_stale_encoder_aborts_while_solver_owns_the_model(cell: Cell) -> None:
+    cell.watch()
+    cell.state()
+    request = cell.request()
+    cell.until(cell.entered.is_set)
+    cell.failure(request, "ClockError")
+    assert not cell.request().accepted
+    cell.recover()
+
+
 def test_clock_change_during_solve_requires_a_new_measurement(cell: Cell) -> None:
     def use_sim_time(enabled: bool) -> None:
         # Jazzy's Parameter constructor has no annotations. Keep its input typed here.

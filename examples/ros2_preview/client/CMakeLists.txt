@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.22)
+project(preview_client LANGUAGES CXX)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(tesseract_preview_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+
+add_executable(capture capture.cpp)
+target_compile_features(capture PRIVATE cxx_std_17)
+ament_target_dependencies(capture rclcpp rclcpp_action tesseract_preview_msgs sensor_msgs)
