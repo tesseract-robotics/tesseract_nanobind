@@ -77,6 +77,14 @@ class EmptyProgramError(ValueError):
     """A motion program has no targets."""
 
 
+class GoalValidationError(RuntimeError):
+    """A plan failed, lost requested moves or missed a hard goal."""
+
+
+class GoalConfigurationError(ValueError):
+    """The request, correspondence or hard constraints cannot be established."""
+
+
 class UnsupportedTrajectoryWaypointError(RuntimeError):
     """A pipeline returned a move without a planned joint state."""
 
