@@ -472,7 +472,7 @@ packaging = "*"
 pyyaml = ">=6.0"
 
 [tool.pixi.feature.deps.tasks]
-deps-outdated = { cmd = "python scripts/deps_outdated.py", description = "Print every pin (pixi, [build-system], native sources, vcpkg, GitHub Actions) against its newest upstream release; exit 1 if any is behind" }
+deps-outdated = { cmd = "python scripts/deps_outdated.py", description = "Compare pins with upstream releases. Outdated pins exit 1 by default or warn with --advisory" }
 deps-upgrade = { cmd = "python scripts/deps_upgrade.py", description = "Move pins to their newest release (all, or the names given), rebuild what moved, regenerate stubs if nanobind moved, run the full suite; never commits" }
 
 [tool.pixi.environments]

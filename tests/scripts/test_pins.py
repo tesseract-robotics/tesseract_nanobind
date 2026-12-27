@@ -61,6 +61,39 @@ def test_ci_pixi_version_is_reported_and_upgradable(monkeypatch: pytest.MonkeyPa
     assert deps_upgrade._newest(previous) == cli.current
 
 
+def test_advisory_warns_without_changing_the_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row = deps_outdated.Row("pixi", "ty", "1.4", "1.5", "pyproject.toml", deps_outdated.BEHIND)
+    monkeypatch.setattr(deps_outdated, "collect", lambda **kwargs: [row])
+    assert deps_outdated.main([]) == 1
+    local = capsys.readouterr()
+    assert deps_outdated.main(["--advisory"]) == 0
+    ci = capsys.readouterr()
+    assert ci.out == local.out
+    assert "1 behind" in ci.out
+    assert "::warning" in ci.err
+
+
+def test_current_dependencies_produce_no_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(deps_outdated, "collect", lambda **kwargs: [])
+    assert deps_outdated.main(["--advisory"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_advisory_still_reports_lookup_failures(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def offline(*, include_pixi: bool) -> None:
+        raise deps_latest.UpstreamError("registry unavailable")
+
+    monkeypatch.setattr(deps_outdated, "collect", offline)
+    assert deps_outdated.main(["--advisory"]) == 2
+    assert "registry unavailable" in capsys.readouterr().err
+
+
 def test_build_requirements_survive_bash_command_substitution() -> None:
     # Bash removes trailing LF only. A CR would end up inside NB_BUILD_REQS on Windows.
     output = subprocess.check_output([sys.executable, SCRIPTS / "pins.py", "build-system"])
