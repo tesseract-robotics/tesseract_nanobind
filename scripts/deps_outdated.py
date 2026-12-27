@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -63,9 +65,58 @@ def _package_version(locked: dict[str, object] | None) -> str:
     return str(locked["version"])
 
 
-def _pixi_move_status(name: str, before: str, after: str) -> str:
+# (environment, platform, package manager, name) -> (locked version, proposed version)
+type _PixiKey = tuple[str, str, str, str]
+type _PixiChanges = dict[_PixiKey, tuple[str, str]]
+
+
+# Conda permits arbitrary letter suffixes. A bare patch letter is not an RC.
+_NUMERIC_RELEASE = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+_CONDA_PRE = re.compile(
+    r"(?:^|[0-9._-])(?:dev|alpha|beta|rc|pre(?:view)?|[abc](?=\d))[\d._-]*(?:\+.*)?$",
+    re.IGNORECASE,
+)
+
+
+@cache
+def _conda_is_newer(manifest: Path, platform: str, name: str, before: str, after: str) -> bool:
+    """Ask Pixi to compare against the proposal in the solve's cached channel metadata."""
+    diagnostics = []
+    for relation in (">", "<="):
+        result = subprocess.run(
+            [
+                "pixi",
+                "search",
+                "--offline",
+                "--manifest-path",
+                str(manifest),
+                "--platform",
+                platform,
+                f"{name}=={after},{relation}{before}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return relation == ">"
+        diagnostics.append(result.stderr.strip())
+    # No-match and lookup failures both exit nonzero. Demand positive evidence
+    # for either order instead of parsing version-specific command diagnostics.
+    raise PixiUpgradeError(
+        f"Cannot compare {name} {before} to {after} on {platform}: " + "\n".join(diagnostics)
+    )
+
+
+def _pixi_move_status(manifest: Path, key: _PixiKey, before: str, after: str) -> str:
     if before == after or "-" in (before, after):
         return INFO  # Build changes, additions and removals are not upgrades.
+    _, platform, kind, name = key
+    # Dotted numeric releases have the same ordering under both schemes.
+    if kind == "conda" and not all(_NUMERIC_RELEASE.fullmatch(v) for v in (before, after)):
+        if not _conda_is_newer(manifest, platform, name, before, after):
+            return INFO
+        return PRE if _CONDA_PRE.search(after) else BEHIND
     try:
         current, latest = Version(before), Version(after)
     except InvalidVersion as error:
@@ -75,10 +126,6 @@ def _pixi_move_status(name: str, before: str, after: str) -> str:
     if latest <= current:
         return INFO
     return PRE if latest.is_prerelease else BEHIND
-
-
-# (environment, platform, package manager, name) -> (locked version, proposed version)
-type _PixiChanges = dict[tuple[str, str, str, str], tuple[str, str]]
 
 
 def _pixi_changes(manifest: Path, *args: str) -> _PixiChanges:
@@ -105,9 +152,37 @@ def _pixi_changes(manifest: Path, *args: str) -> _PixiChanges:
         raise PixiUpgradeError(f"Invalid pixi {args[0]} report: {error}") from error
 
 
+def _exclude_prereleases(manifest: Path, key: _PixiKey, versions: set[str]) -> None:
+    """Constrain only this environment and platform, keeping the seed lock intact."""
+    environment, platform, kind, name = key
+    result = subprocess.run(
+        [
+            "pixi",
+            "add",
+            "--manifest-path",
+            str(manifest),
+            "--environment",
+            environment,
+            "--platform",
+            platform,
+            "--frozen",
+            "--no-install",
+            *(["--pypi"] if kind == "pypi" else []),
+            name + ",".join(f"!={version}" for version in sorted(versions)),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise PixiUpgradeError(
+            f"Cannot exclude {name} prereleases in {environment}/{platform}: {result.stderr.strip()}"
+        )
+
+
 def _pixi_upgrades(manifest: Path) -> _PixiChanges:
     preview = _pixi_changes(manifest, "upgrade", "--dry-run")
-    if not any(_pixi_move_status(key[-1], *move) == PRE for key, move in preview.items()):
+    if not any(_pixi_move_status(manifest, key, *move) == PRE for key, move in preview.items()):
         return preview
 
     # Pixi only re-solves a lock that violates a one-off constraint. Seed the
@@ -120,30 +195,23 @@ def _pixi_upgrades(manifest: Path) -> _PixiChanges:
                 f"Pixi changed the proposed upgrade of {key[-1]} during the stable probe"
             )
     selected = preview
-    rejected: dict[tuple[str, str], set[str]] = defaultdict(set)
+    rejected: dict[_PixiKey, set[str]] = defaultdict(set)
     while True:
         candidates = {
-            (kind, name, after)
-            for (_, _, kind, name), (before, after) in selected.items()
-            if _pixi_move_status(name, before, after) == PRE
+            key: after
+            for key, (before, after) in selected.items()
+            if _pixi_move_status(manifest, key, before, after) == PRE
         }
         if not candidates:
             break
-        for kind, name, version in candidates:
-            if version in rejected[kind, name]:
-                raise PixiUpgradeError(f"Pixi selected excluded prerelease {name} {version}")
-            rejected[kind, name].add(version)
-        constraints = [
-            arg
-            for (kind, name), versions in sorted(rejected.items())
-            for arg in (
-                "--with-constraint" if kind == "conda" else "--with-pypi-constraint",
-                name + ",".join(f"!={version}" for version in sorted(versions)),
-            )
-        ]
+        for key, version in candidates.items():
+            if version in rejected[key]:
+                raise PixiUpgradeError(f"Pixi selected excluded prerelease {key[-1]} {version}")
+            rejected[key].add(version)
+            _exclude_prereleases(manifest, key, rejected[key])
         # Every dry run is relative to the same seed. A new constraint can
         # invalidate a stable candidate from a previous round, even for another pin.
-        alternatives = _pixi_changes(manifest, "lock", "--dry-run", *constraints)
+        alternatives = _pixi_changes(manifest, "lock", "--dry-run")
         selected = preview.copy()
         for key in preview.keys() & alternatives.keys():
             seed, candidate = alternatives[key]
@@ -154,10 +222,9 @@ def _pixi_upgrades(manifest: Path) -> _PixiChanges:
 
     # Keep the original prerelease visible if no newer stable version was solvable.
     for key, move in preview.items():
-        name = key[-1]
         if (
-            _pixi_move_status(name, *move) == PRE
-            and _pixi_move_status(name, *selected[key]) == INFO
+            _pixi_move_status(manifest, key, *move) == PRE
+            and _pixi_move_status(manifest, key, *selected[key]) == INFO
         ):
             selected[key] = move
     return selected
@@ -170,18 +237,25 @@ def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
         manifest = preview / "pyproject.toml"
         copyfile(repo / "pyproject.toml", manifest)
         copyfile(repo / "pixi.lock", preview / "pixi.lock")
-        moves = _pixi_upgrades(manifest)
+        moves = {
+            key: (before, after, _pixi_move_status(manifest, key, before, after))
+            for key, (before, after) in _pixi_upgrades(manifest).items()
+        }
 
     tables: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for pin in pins.pixi_pins(pins.load(repo / "pyproject.toml")):
-        kind = "pypi" if pin.table.endswith("pypi-dependencies") else "conda"
-        tables[kind, pins.normalize(pin.name)].append(pin.table)
+    tool = pins.load(repo / "pyproject.toml").get("tool")
+    pixi = tool.get("pixi") if isinstance(tool, dict) else None
+    # Table-valued dependencies also have a source location, even without a string pin.
+    for table, entries in pins._dependency_tables(pixi, "tool.pixi"):
+        kind = "pypi" if table.endswith("pypi-dependencies") else "conda"
+        for name in entries:
+            tables[kind, pins.normalize(name)].append(table)
     rows = []
-    for (environment, platform, kind, name), (before, after) in sorted(moves.items()):
+    for (environment, platform, kind, name), (before, after, status) in sorted(moves.items()):
         found = tables[kind, pins.normalize(name)]
         location = f" [{found[0]}]" if len(found) == 1 else ""
         where = f"pyproject.toml{location} ({environment}/{platform}, {kind})"
-        rows.append(Row("pixi", name, before, after, where, _pixi_move_status(name, before, after)))
+        rows.append(Row("pixi", name, before, after, where, status))
     return rows
 
 

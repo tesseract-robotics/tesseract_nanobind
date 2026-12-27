@@ -140,10 +140,54 @@ def test_solve_or_lookup_error(
         assert output.out == ""
 
 
-def test_non_pep440_version_is_an_explicit_failure(
+def test_conda_upgrade_accepts_lettered_versions(
     workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_index(workspace / "channel", "1.0.0", "1.1.1w")
+    assert deps_outdated.main(["--advisory"]) == 0
+    result = capsys.readouterr()
+    assert "| behind | pixi | example-package | 1.0.0 | 1.1.1w |" in result.out
+    assert result.err.count("::warning") == 1
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "status"),
+    [("1.1.1v", "1.1.1w", "behind"), ("1.1.1w", "1.1.1v", "info"), ("1.1.1", "1.1.1v", "info")],
+)
+def test_conda_suffix_order(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    before: str,
+    after: str,
+    status: str,
+) -> None:
+    # The locked build need no longer be on the channel. The proposal must be.
+    _write_index(workspace / "channel", after)
+    report = {("default", "linux-64", "conda", "example-package"): (before, after)}
+    monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
+    assert deps_outdated.main(["--advisory"]) == 0
+    result = capsys.readouterr()
+    assert f"| {status} | pixi | example-package | {before} | {after} |" in result.out
+    assert result.err.count("::warning") == (status == "behind")
+
+
+def test_inconsistent_conda_metadata_is_an_explicit_failure(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = {("default", "linux-64", "conda", "example-package"): ("1.0.0", "1.1.1w")}
+    monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
+    assert deps_outdated.main(["--advisory"]) == 2
+    result = capsys.readouterr()
+    assert not result.out and "::warning" not in result.err
+    assert "example-package" in result.err and "1.1.1w" in result.err
+
+
+def test_non_pep440_pypi_version_is_an_explicit_failure(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = {("default", "linux-64", "pypi", "example-package"): ("1.0.0", "1.1.1w")}
+    monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
     assert deps_outdated.main(["--advisory"]) == 2
     error = capsys.readouterr()
     assert not error.out and "::warning" not in error.err
@@ -154,6 +198,54 @@ def _extend_manifest(workspace: Path, addition: str) -> None:
     manifest = workspace / "pyproject.toml"
     manifest.write_text(manifest.read_text() + addition)
     subprocess.run(["pixi", "lock", "--manifest-path", str(manifest)], check=True)
+
+
+def test_table_dependency_identifies_its_location(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = workspace / "pyproject.toml"
+    manifest.write_text(manifest.read_text().replace('= "*"', '= { version = "*" }'))
+    _write_index(workspace / "channel", "1.0.0", "1.1.0")
+    assert deps_outdated.main([]) == 1
+    result = capsys.readouterr()
+    assert "pyproject.toml [tool.pixi.dependencies] (default/linux-64, conda)" in result.out
+
+
+@pytest.mark.parametrize("other", ["environment", "platform"])
+def test_stable_probe_preserves_an_independent_required_prerelease(
+    workspace: Path, capsys: pytest.CaptureFixture[str], other: str
+) -> None:
+    channel = workspace / "channel"
+    manifest = workspace / "pyproject.toml"
+    required = (("needs-rc", "1", ("example-package ==2.0rc1",)),)
+    if other == "environment":
+        _write_index(channel, "1.0.0", "2.0rc1", additional=required)
+        addition = (
+            '[tool.pixi.feature.next.dependencies]\nneeds-rc = "*"\n'
+            '[tool.pixi.environments]\nnext = {features = ["next"], no-default-feature = true}\n'
+        )
+    else:
+        _write_index(channel, "2.0rc1", additional=required)
+        sibling = channel / "linux-aarch64"
+        sibling.mkdir()
+        index = (channel / "linux-64" / "repodata.json").read_text()
+        (sibling / "repodata.json").write_text(index.replace("linux-64", "linux-aarch64"))
+        _write_index(channel, "1.0.0")
+        platforms = manifest.read_text().replace('["linux-64"]', '["linux-64", "linux-aarch64"]')
+        manifest.write_text(platforms)
+        addition = '[tool.pixi.target.linux-aarch64.dependencies]\nneeds-rc = "*"\n'
+    _extend_manifest(workspace, addition)
+    _write_index(channel, "1.0.0", "1.1.0", "2.0rc1", additional=required)
+    locked = (workspace / "pixi.lock").read_bytes()
+    original = manifest.read_bytes()
+    assert deps_outdated.main(["--advisory"]) == 0
+    result = capsys.readouterr()
+    assert "| behind | pixi | example-package | 1.0.0 | 1.1.0 |" in result.out
+    assert "default/linux-64" in result.out
+    assert "1 behind, 0 with a newer pre-release only" in result.out
+    assert result.err.count("::warning") == 1
+    assert manifest.read_bytes() == original
+    assert (workspace / "pixi.lock").read_bytes() == locked
 
 
 def test_two_environments_keep_their_own_version_pair_and_status(
