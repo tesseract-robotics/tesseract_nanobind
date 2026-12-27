@@ -1,16 +1,18 @@
 # Batched API
 
-If you have many configurations, poses or transforms, pass them as one numpy array instead of
-looping in Python. Each batched call crosses into C++ once, computes every row there and returns
-one array. Row for row, the result is bitwise what the single-sample call returns: the batched
-call makes the same upstream call with the same values. On a 6-joint arm, batched forward
-kinematics is **6× faster** than a Python loop over `calcFwdKin`, and inverse kinematics is
-**5.1× faster**. The kinematics calls also release the GIL, so splitting the rows across threads
-multiplies the gain. With 8 threads on one group, forward kinematics costs **85 ns a row against
+Pass a stack of configurations, poses or transforms to C++ in one call. Forward kinematics and
+Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics) and
+[discrete contact queries](#contact-queries) can return zero or many results per input. They
+pack the results together and return `M + 1` offsets for `M` inputs. For example, counts of
+`[2, 0, 3]` give offsets `[0, 2, 2, 5]`. The middle input keeps its place.
+
+In the [six-joint IRB2400 benchmark](#performance), batched forward kinematics ran **6× faster**
+than a Python loop over `calcFwdKin` and inverse kinematics ran **5.1× faster**. The kinematics
+calls also release the GIL. With 8 threads on one group, forward kinematics cost **85 ns a row against
 2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
 2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
 
-| Call | In | Out | Each row is |
+| Call | In | Out | Single-sample equivalent |
 |---|---|---|---|
 | `JointGroup.calcFwdKin_each(q, link_ids)` | `(M, N)` rad | `(M, L, 4, 4)`, group base frame, m | `calcFwdKin(q[m])[link].matrix` |
 | `JointGroup.calcJacobian_each(q, ...)` | `(M, N)` rad, the four `calcJacobian` argument forms | `(M, 6, N)` | `calcJacobian(q[m], ...)` |
@@ -21,16 +23,15 @@ multiplies the gain. With 8 threads on one group, forward kinematics costs **85 
 | `Isometry3d.apply_points(p)` / `apply_directions(v)` | `(M, 3)` | `(M, 3)` | `self * p[m]` / the rotation applied to `v[m]` |
 | `apply_directions_each(T, v)` | `(M, 4, 4)`, `(M, 3)` | `(M, 3)` | `T[m]`'s rotation applied to `v[m]` |
 | `orthonormality_residual_each(T)`, `rotation_determinant_each(T)`, `norm_each(v)` | `(M, 4, 4)` / `(M, 3)` | `(M,)` | the single readout of row `m` |
-| `ContactManager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | (sets) | the `(ids, list[Isometry3d])` overload |
-| `ContactResultMap.to_arrays()` | (reads) | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
+| `manager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | sets one pose per object | the `(ids, list[Isometry3d])` overload on a discrete or continuous manager |
+| `ContactResultMap.to_arrays()` / `ContactResultVector.to_arrays()` | stored contacts | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
 | `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
 
-Any C-contiguous float64 array is read in place; any other layout or dtype is converted first.
-The batched calls refuse input the single call would refuse, and they check it before computing
-any row: a joint count other than the group's raises `ValueError`, a link outside the group
-raises `KeyError`, and a pose that is not a rigid transform raises `NotRotationError`, naming its
-row.
+Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
+in the group calls. FK and Jacobians raise `KeyError` for links outside the group. IK and
+contact queries check the transforms before starting the batch and report the index of a
+non-rigid pose in `NotRotationError`.
 
 ## Forward kinematics
 
@@ -116,11 +117,14 @@ ignore the seed; numerical solvers such as KDL start from it.
 
 ## Contact queries
 
-`DiscreteContactManager.contactTest_each` checks M configurations of the same scene in one call.
-A configuration is a pose for each of K collision objects, typically a robot's links at one
-joint state (`link_transforms_batch` gives them in the world frame). For each configuration it
-does what this loop does, and returns every configuration's contacts as one `ContactArrays`
-plus `(M + 1,)` offsets:
+`DiscreteContactManager.contactTest_each` checks `M` configurations of one scene. Each input
+row holds the world poses of `K` collision objects in the order of `link_ids`. Use
+`Environment.link_transforms_batch` to get those poses from joint states. A group can have a
+base frame different from the world frame.
+
+**Only the supplied configurations are checked.** Two clear endpoints can straddle an
+obstacle. For motion between successive states, use [`checkTrajectory`](collision.md#check-a-trajectory)
+with a continuous manager and `CollisionEvaluatorType.CONTINUOUS`.
 
 ```python
 from tesseract_robotics.collision import ContactRequest, ContactResultMap, ContactTestType
@@ -132,29 +136,30 @@ T = env.link_transforms_batch(manip.getJointIds(), qs, link_ids)  # (M, K, 4, 4)
 request = ContactRequest(ContactTestType.ALL)
 arrays, offsets = manager.contactTest_each(link_ids, T, request, threads=8)
 assert offsets.shape == (len(qs) + 1,)
+assert offsets[0] == 0 and offsets[-1] == len(arrays.distance)
+contact_counts = np.diff(offsets)
 
-# the same contacts, one configuration at a time
-for m in range(5):
+# Compare the configurations with the fewest and most contacts to the scalar query.
+for m in (contact_counts.argmin(), contact_counts.argmax()):
+    distances = arrays.distance[offsets[m]:offsets[m + 1]]
     manager.setCollisionObjectsTransform(link_ids, T[m])
     results = ContactResultMap()
     manager.contactTest(results, request)
-    rows = results.to_arrays()  # arrays rows offsets[m]:offsets[m + 1], up to canonical form
-    assert len(rows.distance) == offsets[m + 1] - offsets[m]
+    assert len(distances) == len(results.to_arrays().distance)
 ```
 
-Configuration `m`'s contacts are rows `offsets[m]:offsets[m + 1]` of every `ContactArrays`
-field; `np.diff(offsets)` counts them, 0 for a free configuration. `links` and `link_index`
-span the whole batch.
+The same slice selects configuration `m` in each populated field, including `link_index`.
+All rows share one `links` table. Look up body `k` of row `r` with
+`arrays.links[arrays.link_index[r, k]]`. A zero count means the request reported no contacts
+at that configuration under the current margins and filters.
 
 How it works, and the rules it keeps:
 
-- **One C++ call; the GIL held only to check the arguments and to hand back the arrays.** With
-  the GIL held the call checks K ids against axis 1 of `T` and every pose by
-  `Isometry3d(matrix)`'s rule (so nothing runs if any pose is refused) and copies the request;
-  it releases the GIL for the batch (the comparison of the manager with what the clones were
-  built from, the clones, transform updates, broad and narrow phase, canonical form, the copy into the output buffers)
-  and takes it back to hand the buffers to numpy. Threads calling it, or anything else, run in
-  parallel.
+- **One C++ call.** The caller checks the number of ids against axis 1 of `T`, validates each
+  pose by `Isometry3d(matrix)`'s rule and copies the request while holding the GIL. It releases
+  the GIL while synchronizing and cloning the manager, updating poses, testing contacts and
+  assembling the output. Python validators reacquire it for each callback, and the caller
+  takes it back to hand the buffers to NumPy.
 - **The manager is not changed.** The batch runs on `clone()`s of the manager, one per worker
   that can get work (at most one per chunk of configurations), made by the calling thread, one
   after another, before any worker starts (or kept by a
@@ -163,22 +168,20 @@ How it works, and the rules it keeps:
   Coal, a geometry's local bounding box is computed once, before the geometry is shared, and a
   clone copies its collision objects over the shared geometry and writes only their own world
   boxes (cited line by line at the head of `src/bindings/contact_test_each.h`); Bullet and FCL
-  likewise. So no geometry is copied per worker and the query takes no lock. Objects other than `ids` keep the poses, enabled state, margins
-  and validators they have in the manager. Afterwards the manager is as it was, so it is safe to
-  call from several Python threads at once. Any call that changes the manager, `contactTest`
-  included (it is not `const`), must not run on the same manager at the same time.
-- **Dynamic scheduling.** `threads` workers (a [Taskflow](https://taskflow.github.io/) executor)
+  likewise. Objects outside `ids` keep their manager poses. You can call `contactTest_each`
+  concurrently on one manager. While a batch is running, avoid any operation that can change
+  that manager, including the scalar `contactTest`.
+- **Dynamic scheduling.** Workers on a [Taskflow](https://taskflow.github.io/) executor
   claim configurations in chunks of `ContactTestEach.chunk` (8) from a shared counter, so a
-  worker on a slower core, or one that draws costly configurations, takes fewer. No fixed split:
-  on a machine with mixed core types (an M5 Pro's "Super" and performance cores) the slow cores
-  do not set the wall time. A chunk of 8 makes the claim (one atomic add on a counter all
+  worker on a slower core, or one that draws costly configurations, can take fewer.
+  A chunk of 8 makes the claim (one atomic add on a counter all
   workers share) cheap against 8 contact tests, and still gives 32 chunks for M = 256 on 18
-  workers. `threads` above M runs M workers. The calling thread waits while the workers run
-  the batch. Below `ContactTestEach.inline_below` (64) configurations, or with `threads=1`, the
-  calling thread runs the batch itself and no worker is woken: 64 configurations are 8 chunks,
-  and fewer leave most workers idle while the wake-up and join still cost tens of
-  microseconds on a loaded machine. The worker pool starts at the first call that needs it, so
-  `contactTest_each` on a small batch starts no thread.
+  workers. `threads` sets an upper bound. With 64 configurations and 8 per chunk, at most
+  8 workers can claim work, even with `threads=18`. The shared pool also limits concurrency.
+  Below `ContactTestEach.inline_below` (64) configurations, or with `threads=1`, the
+  calling thread runs the batch itself. This avoids waking workers and waiting for them
+  to finish, which can cost tens of microseconds on a loaded machine. The pool starts at
+  the first call that needs it.
 - **No allocation per configuration.** Each worker keeps its poses, its `ContactResultMap`
   (keys and vectors kept from one configuration to the next), and the rows and read order of
   the configurations it ran, in buffers that grow geometrically. The canonical order is an index
@@ -209,9 +212,8 @@ How it works, and the rules it keeps:
   raises after accepting pairs: the next call has no stale rows), a scene of triangle meshes,
   M = 20,000 (checked on 200 configurations), and six Python threads calling one handle, several
   handles, or `contactTest_each` on one manager at once.
-- **`threads` changes nothing but the time, on Bullet and Coal.** Rows, slots, ids, shapes and
-  floats are identical for any `threads`, bit for bit (`assert_array_equal` in the tests, 1, 2,
-  5 and 18 threads). FCL does not reproduce its
+- **Reproducibility with `ALL`.** On Bullet and Coal, the tests compare rows, slots, ids,
+  shapes and floats exactly across 1, 2, 5 and 18 threads. FCL does not reproduce its
   own floats: the same Python loop run twice on two clones in one process, 6 loops of 2000
   configurations, gives the same pairs but distances up to 4.6e-7 m apart, normal components
   up to 6.3e-3 and nearest points up to 4.7e-4 m (Bullet and Coal: bitwise equal). The tests
@@ -231,6 +233,8 @@ How it works, and the rules it keeps:
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
   the manager's history, in the loop as in the batch. The batch reports one row exactly for the
   configurations in contact, and its pair is one that ALL reports.
+- **LIMITED** follows the [same per-pair behavior as the scalar query](collision.md#request-options).
+  Use `ALL` when you need every reported contact.
 - **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
   that is not rigid raises `NotRotationError` naming `[m, k]`, `threads` outside 1 to 1024 raises
   `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
@@ -251,37 +255,43 @@ same tests reported that race.
 
 ### Keeping the workers: ContactTestEach
 
-`contactTest_each` runs on a process-wide pool of threads, started once, but clones the manager
-once per worker at every call and drops the clones after. A caller that checks batch after batch against the same scene (a planner
-validating edges, an optimizer checking each iterate) keeps them with a handle:
+`contactTest_each` borrows a process-wide pool for parallel calls and drops its clones after
+each batch. For repeated queries on the same scene, `ContactTestEach` keeps its own pool,
+clones and scratch buffers. Each `run` returns offsets starting at zero.
 
 ```python
 from tesseract_robotics.collision import ContactTestEach
 
-checker = ContactTestEach(manager)        # threads=None: the usable CPUs
-batches = [T[:100], T[100:]]               # e.g. a planner's edges, each (M, K, 4, 4)
+checker = ContactTestEach(manager)  # threads=None uses the available CPUs
+batches = [T[:100], T[100:]]
+batch_counts = []
 for batch in batches:
-    arrays, offsets = checker.run(link_ids, batch, request)
+    batch_arrays, batch_offsets = checker.run(link_ids, batch, request)
+    assert batch_offsets[0] == 0 and batch_offsets[-1] == len(batch_arrays.distance)
+    batch_counts.append(np.diff(batch_offsets))
+np.testing.assert_array_equal(np.concatenate(batch_counts), contact_counts)
 ```
 
-`run()` gives what `manager.contactTest_each(link_ids, T, request, threads=checker.threads)`
-gives. The handle keeps the manager alive and re-reads it at every `run()`: objects added or
-removed, enabled or disabled, a geometry or shape pose replaced, the active set, the margins or
-the contact-allowed validator changed, and the clones are rebuilt; only object poses changed,
-and they are applied to the clones as they are. Each is tested, as is a call with other `ids`
-than the last (the objects the last call moved stand at the manager's poses again). Margins are
-compared exactly: `CollisionMarginData`'s own `==` allows 1e-5, and a margin moved by 1e-9 m
-still rebuilds the clones (tested, default and pair margins). The manager
-must not be changed while a `run()` is under way. Calls on one handle run one at a time, so
-Python threads may share it; calls on different handles run at once (tested with six threads on
-one shared handle and two others). A Python validator must not call `run()` on the handle that
-is running it: the inner call waits for the outer one.
+`run()` accepts the same inputs and `full` option as `contactTest_each`. Choose `threads`
+when constructing the handle. The handle keeps its manager alive. Each call checks for changes
+to the scene before workers start.
+
+- If only world poses changed, the handle updates the existing clones. When `ids` changes,
+  objects omitted from the new call return to their poses in the manager.
+- Changes to the object list, enabled flags, geometry, shape poses, active set, margins or
+  contact-allowed validator rebuild the clones. The comparison of default and pair margins
+  is exact. Tests cover a change of 1e-9 m, within `CollisionMarginData`'s equality tolerance.
+- If you remove and re-add an object with only a different `mask_id`, create a new handle.
+  The manager exposes no getter for this ID, so a kept clone can retain the old value.
+
+Keep the manager unchanged during a call. Calls on one handle run one at a time. Calls on
+different handles can run concurrently. A Python validator must never call `run()` on the
+handle that invoked it, because each call would wait for the other.
 
 `threads=None` is the CPUs the process may run on: its affinity mask on Linux (`taskset`, a
 container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
 `docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
-defaults to `threads=1` instead: it clones the manager once per thread at every call, so it
-parallelises only when asked.
+defaults to `threads=1` and parallelises only when asked.
 
 When a handle runs a parallel batch with at least two chunks, two different workers take the
 first two chunks. The first worker starts immediately. If it finishes its chunk before a peer
@@ -531,13 +541,13 @@ What the numbers show:
   never took such a lock: the state solver's FK path keeps its joint cache in a `thread_local`,
   and OPW holds no per-call state.
 
-!!! note "Status"
-    Confirmed: every batched row is bitwise the single-sample call, and threaded chunks are
-    bitwise the serial result (tests). Confirmed on macOS: with tesseract#1430, Jacobians on one
-    shared group scale with threads (table above; `test_ratio_threads_scale[jacobian]` asserts
-    it), and the fix is race-free (upstream gtests and a ThreadSanitizer run). Unmeasured:
-    Linux, before and after the fix; libstdc++'s `shared_mutex` is a `pthread_rwlock`, so the
-    old cap may have been lower there.
+!!! note "Kinematics results"
+    The FK, Jacobian and OPW IK tests compare batch results with scalar calls and threaded
+    chunks with serial batches using exact equality. [Contact queries](#contact-queries) have
+    backend-specific tolerances. On macOS with tesseract#1430, Jacobians on one
+    shared group scale with threads (see `test_ratio_threads_scale[jacobian]`). The upstream
+    tests passed and ThreadSanitizer reported no race in that run. The change in throughput
+    on Linux remains unmeasured.
 
 Reproduce the tables with:
 

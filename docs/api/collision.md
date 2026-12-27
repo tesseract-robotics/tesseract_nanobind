@@ -21,7 +21,10 @@ Collision detection managers and contact queries.
 
 ### DiscreteContactManager
 
-Checks collision at a single configuration.
+Use `contactTest` for one configuration or [`contactTest_each`](../user-guide/batched.md#contact-queries)
+for a stack of world poses with shape `(M, K, 4, 4)`. For repeated batches,
+[`ContactTestEach.run`](../user-guide/batched.md#keeping-the-workers-contacttesteach) reuses
+the workers and manager clones. These calls check the supplied configurations.
 
 ```python
 from tesseract_robotics.collision import ContactResultMap, DiscreteContactManager
@@ -47,7 +50,9 @@ my_manager.contactTest(result_map, request)
 
 ### ContinuousContactManager
 
-Checks collision along swept motion.
+Checks swept motion between a start and an end pose for each moving object. For a sequence
+of joint states, use [`checkTrajectory`](../user-guide/collision.md#check-a-trajectory)
+with a continuous manager.
 
 ```python
 from tesseract_robotics.collision import ContactResultMap, ContinuousContactManager
@@ -112,16 +117,16 @@ request.type = ContactTestType.ALL  # find all contacts
 
 # Alternatively
 request.type = ContactTestType.FIRST    # stop at first contact
-request.type = ContactTestType.CLOSEST  # only closest contact
-request.type = ContactTestType.LIMITED  # up to max contacts
+request.type = ContactTestType.CLOSEST  # closest contact per link pair
+request.type = ContactTestType.LIMITED  # per-pair behavior described below
 ```
 
 | ContactTestType | Description |
 |-----------------|-------------|
 | `FIRST` | Stop at first contact found |
-| `CLOSEST` | Only return closest contact |
-| `ALL` | Return all contacts |
-| `LIMITED` | Return up to N contacts |
+| `CLOSEST` | Return the closest contact per link pair |
+| `ALL` | Return all accepted contacts |
+| `LIMITED` | Current discrete managers retain at most one contact per link pair, even for larger `contact_limit` values. See [Request options](../user-guide/collision.md#request-options). |
 
 ### Validating contacts
 

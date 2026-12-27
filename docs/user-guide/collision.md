@@ -101,6 +101,11 @@ A finite value outside a joint's limits is legal: the check answers for that pos
 
 ### With a contact manager
 
+For many joint states, use [`contactTest_each`](batched.md#contact-queries) to check a stack of
+world poses and get contacts grouped by configuration. For repeated batches on the same scene,
+[`ContactTestEach.run`](batched.md#keeping-the-workers-contacttesteach) reuses the workers and
+manager clones. To check motion between states, see [Check a trajectory](#check-a-trajectory).
+
 Drive a manager yourself for its full API: contact test types, validators, results as arrays. Give
 it the link poses of the state to check, and run a test. A manager is a clone: it keeps the poses it
 was last given and the geometry the environment had when you took it, so take a new one after the
@@ -443,8 +448,13 @@ for i in range(len(results)):
     print(f"{r.link_ids[0]} <-> {r.link_ids[1]}: {r.distance:.4f}m")
 ```
 
-`ContactTestType.FIRST` stops at the first contact, `CLOSEST` keeps the closest per pair, and
-`ALL` keeps every contact; `LIMITED` stops after a set count.
+`ContactTestType.FIRST` stops at the first accepted contact. Which pair appears first can
+depend on the manager's history. `CLOSEST` keeps the closest contact per link pair and
+`ALL` keeps every accepted contact.
+
+On the current Bullet, FCL and Coal discrete managers, `LIMITED` keeps at most one contact
+per link pair, even with `contact_limit=2`. Several pairs can each contribute a row to the
+same configuration. This also applies to [batched queries](batched.md#contact-queries).
 
 ### Continuous checks
 
@@ -583,8 +593,9 @@ An id the manager does not hold is reported, never silently dropped: `removeColl
 and `setCollisionObjectsEnabled` return `False` (the ids that are present are still applied),
 and `getCollisionObjectsTransform` or a transform map that lacks an id raises `IndexError`.
 
-Poses already held in one `(K, 4, 4)` float64 array (the layout of `Isometry3d.compose_each` and
-`Environment.link_transforms_batch`) go in as the array, with no `Isometry3d` per object:
+To set `K` objects at one configuration, pass a `(K, 4, 4)` float64 array directly.
+`Environment.link_transforms_batch` returns `(M, K, 4, 4)` for `M` configurations. Pass one
+slice `T[m]` to the setter or the whole stack to [`contactTest_each`](batched.md#contact-queries).
 
 ```python
 import numpy as np

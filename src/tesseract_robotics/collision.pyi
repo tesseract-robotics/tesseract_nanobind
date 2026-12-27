@@ -218,17 +218,16 @@ class ContactResult:
 
 class ContactArrays:
     """
-    Every ContactResult of a ContactResultMap or ContactResultVector as arrays, from `to_arrays()`.
+    Contact results as NumPy arrays with one row per contact in each populated field.
 
-    n rows, row r for result r in the container's order. Each array owns its buffer (each read
-    returns a view of that buffer), independent of the results it was read from. A field
-    of the same name on ContactResult reads `results[r].<field>` as `arrays.<field>[r]`;
-    `link_ids` becomes `links` plus `link_index`.
+    `ContactResultMap.to_arrays()` and `ContactResultVector.to_arrays()` preserve the
+    container's order and the manager's choice of slot 0. `contactTest_each` and
+    `ContactTestEach.run` group rows by configuration and put the link whose name
+    sorts first in slot 0. Pass `full=True` to populate the optional batch fields.
 
-    Slots: column k (axis 1) of every two-slot field describes `link_ids[k]`, the same body
-    for every field of a row. Which body is slot 0 is chosen by the contact manager, not by
-    the binding (see ContactResult.link_ids); resolve a body by `links[link_index[r, k]]`,
-    never by k. `normal[r]` points from slot 0 towards slot 1.
+    For row r, column k of each two-slot field describes `links[link_index[r, k]]`.
+    `normal[r]` points from slot 0 towards slot 1. Each array owns its buffer, so the
+    data remains valid independently of the source results.
     """
 
     @property
@@ -868,45 +867,40 @@ class DiscreteContactManager:
 
     def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """
-        Contact test at each of M configurations: every configuration's contacts as one ContactArrays.
+        Check M discrete configurations of the same scene in one call.
 
-        Configuration m sets the K objects `ids` to `transforms[m]` and runs contactTest(request);
-        every other object keeps its pose in this manager. The result equals, configuration by
-        configuration, setCollisionObjectsTransform(ids, transforms[m]), contactTest into a fresh
-        ContactResultMap and to_arrays(), in canonical form: in each row, slot 0 is the link whose
-        name sorts first (the slots swapped and the normal negated where the manager chose the
-        other); a configuration's rows are sorted by the two link names, shape_id and subshape_id
-        of both slots, then distance (NaN last); rows equal in all of these keep the manager's
-        order. On Bullet and Coal the result does not depend on `threads`, bit for bit. FCL does
-        not reproduce itself: the same loop on two clones differs by up to ~5e-7 m in distance, so
-        its floats, and the order of one pair's rows closer than that, can vary between calls.
-        FIRST reports one pair in contact, which one depending on the order the broad phase meets
-        them.
+        For configuration m, a clone sets the K objects in `ids` to `transforms[m]` and runs
+        `contactTest`. Other objects keep their poses. The original manager stays unchanged.
+        Only the supplied poses are checked. For swept motion between samples, use
+        `checkTrajectory` with a continuous manager.
 
-        The batch runs on clones of this manager, one per thread, which is left unchanged. The
-        threads claim configurations in chunks of ContactTestEach.chunk (dynamic scheduling); fewer
-        than ContactTestEach.inline_below configurations run on the calling thread alone. The
-        threads are a process-wide pool, one per usable CPU, started by the first call that needs
-        it; `threads` bounds how many of them one call uses. The GIL is released from the first
-        clone to the last row copied; a Python validator takes it for each pair it judges. This
-        call clones the manager and drops the clones after; to keep them between calls, use
-        ContactTestEach(manager), which gives the same result.
+        Slot 0 holds the link whose name sorts first. Swapping the slots also reverses the
+        normal. Within a configuration, rows sort by link names, shape and subshape IDs, then
+        distance (NaN last). Ties keep the manager's order. With `ALL`, the Bullet and Coal
+        tests give identical rows across thread counts. FCL clones can differ slightly in
+        distance, points and normals, so close distances can change the order within a pair.
+        With `FIRST`, the broad phase determines which contact is reported.
+
+        Workers claim chunks of `ContactTestEach.chunk` configurations on a shared pool.
+        With one thread or fewer than `ContactTestEach.inline_below` configurations, the
+        caller runs the batch inline. The GIL is released from cloning through the final
+        copy. A Python validator reacquires it for each callback. To reuse clones and
+        buffers between calls, keep a `ContactTestEach` handle.
 
         Args:
             ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
             transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
                 in configuration m.
             request: The ContactRequest of every query.
-            threads: Threads, 1 to 1024; more than M runs M, more than the pool runs the pool's.
-                The default is 1: every call clones the manager once per thread, so it parallelises
-                only when asked; the handle, which keeps its clones, defaults to every usable CPU.
-            full: Every field of a row. False (default): a lean row, without transform, cc_time,
-                cc_type and cc_transform, which have 0 rows: the poses are transforms[m] for ids
-                and this manager's for the rest, and a discrete test has no cast.
+            threads: Maximum parallelism, 1 to 1024 (default 1). The pool size and number of
+                chunks also bound how many workers can run concurrently.
+            full: Include all fields. By default `transform`, `cc_time`, `cc_type` and
+                `cc_transform` have zero rows.
 
         Returns:
-            (arrays, offsets): configuration m's contacts are rows offsets[m]:offsets[m + 1] of
-            every field of arrays; offsets is (M + 1,) int64, offsets[0] == 0.
+            A `ContactArrays` and an int64 array of M + 1 offsets starting at zero. Slice
+            `arrays.distance[offsets[m]:offsets[m + 1]]` for configuration m. Equal adjacent
+            offsets mean no contacts were reported. The link table spans the whole batch.
 
         Raises:
             TransformCountMismatchError: len(ids) is not transforms.shape[1].
