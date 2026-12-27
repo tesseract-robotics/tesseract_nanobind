@@ -8,6 +8,24 @@ Time parameterization: the algorithms (time-optimal trajectory generation, itera
 in `ManipulatorInfo.working_frame`. Set that frame to a link on the part when
 a positioner moves the part under the tool.
 
+Give the timer state waypoints with every group joint exactly once, in the same
+order throughout. Any consistent permutation works. A missing joint, changed
+order or invalid position makes `compute()` return `False` before writing times.
+Velocity and acceleration limits must be finite and positive.
+
+The timer joins consecutive TCP poses by a straight translation and the shortest
+rotation. Each segment takes at least the longer of its translation time and
+rotation time at the scaled speed limits. The tightest linear or angular
+acceleration bound over all segments sets the ramps of one rest-to-rest profile.
+For example, a 1 rad turn at 1 rad/s and 2.5 rad/s² takes 1.4 s, including the
+two ramps. Changing only the linear limits cannot shorten that pure turn.
+
+These are bounds along the segments. Use intermediate waypoints to specify a
+longer turn. Check the actual interpolation separately for curved TCP motion,
+changes of direction at corners and joint limits. If the joints move while the
+relative TCP stays still, the segment has no TCP length to time and `compute()`
+returns `False`.
+
 `RelativeTCPKinematics.build(env, joint_ids, working_frame, tcp_frame, tcp_offset)`
 uses the same chain. The offset is a pose in `tcp_frame`. Supply the joint vectors
 in `joint_ids` order. Joints outside the chain have zero Jacobian columns. A chain
