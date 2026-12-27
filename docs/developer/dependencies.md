@@ -18,11 +18,19 @@ and publishes the table in the job summary. When newer releases are available, G
 Actions shows a warning and the job succeeds. A failed lookup or solve still fails the job.
 
 `deps-outdated` runs the Pixi preview on temporary copies of `pyproject.toml` and `pixi.lock`.
-When Pixi proposes a pre-release, the checker asks Pixi to solve again without that
-candidate. It reports the stable upgrade from the final solve, or `pre` if only a
-pre-release is newer. A failed solve, inconsistent preview or version that cannot be
-compared under PEP 440 stops the check with exit 2. Different upgrade pairs appear
-on separate rows with the environment and platform where Pixi found them.
+When Pixi proposes a pre-release, the checker excludes it in that environment and
+platform and asks Pixi to solve the group again. Other groups can still require
+that version. The report shows a stable upgrade from the final solve or `pre` if
+only a pre-release is newer. Different upgrade pairs appear on separate rows with
+their environment and platform. This check also works with Pixi 0.85.
+
+PyPI versions follow PEP 440. For non-numeric Conda versions such as `1.1.1w`, the
+checker asks Pixi to compare the proposal against the locked version using cached
+channel metadata. It recognizes common development, alpha, beta, preview and RC
+suffixes. Failed lookups, failed solves and inconsistent previews exit 2.
+
+The stable selection is advisory. `deps-upgrade` runs the ordinary Pixi upgrade,
+which can choose a pre-release. Review its changes before committing.
 
 ## What is checked
 
