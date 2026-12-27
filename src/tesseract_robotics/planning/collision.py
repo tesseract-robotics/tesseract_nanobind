@@ -18,13 +18,12 @@ Edits made directly to a scene graph are not commands, so they do not change the
 from __future__ import annotations
 
 import threading
-from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NewType
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 
 from tesseract_robotics.collision import (
     ContactRequest,
@@ -34,14 +33,14 @@ from tesseract_robotics.collision import (
 )
 from tesseract_robotics.common import JointId
 from tesseract_robotics.environment import Environment
+from tesseract_robotics.planning._joint_vectors import (
+    REAL_DTYPE_KINDS as REAL_DTYPE_KINDS,
+)
+from tesseract_robotics.planning._joint_vectors import (
+    JointValueMapping,
+    named_joint_values,
+)
 from tesseract_robotics.planning.errors import (
-    AmbiguousJointNamesError,
-    DuplicateJointError,
-    JointCountMismatchError,
-    JointNamesRequiredError,
-    JointNamesTypeError,
-    JointNotFoundError,
-    JointValueTypeError,
     NoContactManagerError,
     NonFiniteJointValueError,
     UninitializedEnvironmentError,
@@ -53,10 +52,6 @@ Metres = NewType("Metres", float)
 WorldPoint = NewType("WorldPoint", np.ndarray)
 # (3,) direction in the world frame: unit length, or zero where none is defined
 WorldDirection = NewType("WorldDirection", np.ndarray)
-
-# numpy dtype kinds that are real numbers: float, signed and unsigned integer. Bool is not among
-# them: a flag is not a joint value, and it would silently read as 0 or 1.
-REAL_DTYPE_KINDS = "fiu"
 
 
 @dataclass(frozen=True, eq=False)
@@ -137,61 +132,6 @@ def _canonical_contacts(results: ContactResultMap) -> tuple[Contact, ...]:
     return tuple(contact for _, contact in ordered)
 
 
-def _joint_name(joint: object) -> str:
-    if isinstance(joint, JointId):
-        return joint.name()
-    if isinstance(joint, str):
-        return joint
-    raise JointNamesTypeError(f"Joint names must be str or JointId, got {joint!r}")
-
-
-def _real_values(values: object, count: int) -> NDArray[np.float64]:
-    try:
-        array = np.asarray(values)
-    except ValueError as error:
-        raise JointValueTypeError(
-            f"Joint values are not an array of numbers: {values!r}"
-        ) from error
-    # An empty list is float64 and passes; an object, string, complex or bool array does not.
-    if array.dtype.kind not in REAL_DTYPE_KINDS:
-        raise JointValueTypeError(f"Joint values must be real numbers, got {values!r}")
-    if array.shape != (count,):
-        raise JointCountMismatchError(
-            f"{count} joint names but joint_values has shape {array.shape}"
-        )
-    return array.astype(np.float64)
-
-
-def _named_values(
-    joint_values: Mapping[str, float] | ArrayLike,
-    joint_names: Sequence[str] | None,
-) -> tuple[list[str], NDArray[np.float64]]:
-    raw_names: Iterable[object]
-    raw_values: object
-    if isinstance(joint_values, Mapping):
-        if joint_names is not None:
-            raise AmbiguousJointNamesError("joint_names given with a mapping of joint values")
-        raw_names, raw_values = joint_values, list(joint_values.values())
-    else:
-        if joint_names is None:
-            raise JointNamesRequiredError("joint_names required when joint_values is a sequence")
-        if isinstance(joint_names, str | bytes) or not isinstance(joint_names, Iterable):
-            raise JointNamesTypeError(f"joint_names must be a sequence, got {joint_names!r}")
-        raw_names, raw_values = joint_names, joint_values
-    names = [_joint_name(joint) for joint in raw_names]
-    return names, _real_values(raw_values, len(names))
-
-
-def _require_settable(env: Environment, names: list[str]) -> None:
-    repeated = [name for name, count in Counter(names).items() if count > 1]
-    if repeated:
-        raise DuplicateJointError(f"Joints given more than once: {repeated}")
-    active = {joint.name() for joint in env.getActiveJointIds()}
-    unknown = [name for name in names if name not in active]
-    if unknown:
-        raise JointNotFoundError(f"Not active joints of this environment: {unknown}")
-
-
 def _require_finite(state: SceneState) -> None:
     """Refuse a state with no defined pose; a manager would answer it with "no collision"."""
     bad = [name for name, value in state.joints.items() if not np.isfinite(value)]
@@ -248,8 +188,8 @@ class DiscreteContactQuery:
     def contacts(
         self,
         env: Environment,
-        joint_values: Mapping[str, float] | ArrayLike | None = None,
-        joint_names: Sequence[str] | None = None,
+        joint_values: JointValueMapping | ArrayLike | None = None,
+        joint_names: Sequence[str | JointId] | None = None,
     ) -> tuple[Contact, ...]:
         """Every contact at a joint state; `Robot.contacts` documents the contract.
 
@@ -261,16 +201,12 @@ class DiscreteContactQuery:
         Returns:
             The contacts in canonical form and order.
         """
-        # First: getActiveJointIds dereferences a null state solver on an environment without one.
-        if not env.isInitialized():
-            raise UninitializedEnvironmentError("The environment holds no scene to check")
-        if joint_values is None:
-            if joint_names is not None:
-                raise JointCountMismatchError("joint_names given without joint_values")
+        if joint_values is None and joint_names is None:
+            if not env.isInitialized():
+                raise UninitializedEnvironmentError("The environment holds no scene to check")
             state = env.getState()
         else:
-            names, values = _named_values(joint_values, joint_names)
-            _require_settable(env, names)
+            names, values = named_joint_values(env, joint_values, joint_names)
             state = env.getState(names, values)
         _require_finite(state)
 

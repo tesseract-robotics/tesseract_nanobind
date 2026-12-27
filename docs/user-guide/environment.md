@@ -188,7 +188,11 @@ joint_values = np.zeros(6)
 env.setState(joint_names, joint_values)
 ```
 
-The `Robot` wrapper exposes the same behaviour via `robot.set_joints({...})` or `robot.set_joints(values, joint_names=[...])`.
+Use `robot.set_joints({"joint_1": 0.5})` or `robot.set_joints([0.5], joint_names=["joint_1"])`
+to update the named joints and keep the current values of omitted joints. Both `Robot.set_joints`
+and `Robot.contacts` require unique active joint names and finite real values in radians for rotary
+joints and metres for prismatic joints. Booleans are rejected when passed as joint values, including
+in a sequence mixed with numbers. A rejected update leaves the scene state unchanged.
 
 ### Link transforms
 
