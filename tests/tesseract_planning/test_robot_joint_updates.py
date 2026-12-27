@@ -22,8 +22,8 @@ from tesseract_robotics.planning.errors import (
 )
 from tesseract_robotics.scene_graph import SceneState
 
-from ..contact_manager_backends import BULLET_DISCRETE_BVH
-from .test_robot_contacts import LOCATOR, build_robot
+from .test_robot_contacts import LOCATOR, active_plugin, build_robot, normalize_high, rows_match
+from .test_robot_contacts import robot as robot
 
 
 def assert_same_state(actual: SceneState, expected: SceneState) -> None:
@@ -82,10 +82,8 @@ def assert_same_state(actual: SceneState, expected: SceneState) -> None:
     ],
 )
 def test_rejected_joint_inputs_preserve_scene(
-    operation: str, values: object, names: object, error: type[Exception]
+    robot: Robot, operation: str, values: object, names: object, error: type[Exception]
 ) -> None:
-    robot = build_robot()
-    assert robot.env.setActiveDiscreteContactManager(BULLET_DISCRETE_BVH)
     before = robot.env.getState()
     contacts = robot.contacts()
     assert contacts
@@ -98,7 +96,11 @@ def test_rejected_joint_inputs_preserve_scene(
             call(values, joint_names=names)
 
     assert_same_state(robot.env.getState(), before)
-    assert robot.contacts() == contacts
+    # Coal can vary its last digits on an unchanged scene. Apply the same
+    # per-manager comparison as the scalar differential tests.
+    assert rows_match(
+        normalize_high(robot.contacts()), normalize_high(contacts), active_plugin(robot.env)
+    )
 
 
 def test_partial_track_and_arm_updates_follow_names() -> None:

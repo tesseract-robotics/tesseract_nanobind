@@ -27,12 +27,12 @@ from tesseract_robotics.planning.errors import (
     NonFiniteJointValueError,
 )
 
-from ..contact_manager_backends import BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE
+from ..contact_manager_backends import DISCRETE_MANAGERS
 from .test_robot_contacts import (
-    BULLET_DISTANCE_TOL,
     FCL_DISTANCE_TOL,
-    FCL_WITNESS_TOL,
     active_plugin,
+    normalize_high,
+    rows_match,
 )
 from .test_robot_contacts import robot as robot
 from .test_robot_contacts import spheres as spheres
@@ -48,18 +48,10 @@ WORKERS = 4
 def _assert_same_contacts(
     actual: tuple[Contact, ...], expected: tuple[Contact, ...], plugin: str
 ) -> None:
-    bullet = plugin in (BULLET_DISCRETE_BVH, BULLET_DISCRETE_SIMPLE)
-    distance_tol = BULLET_DISTANCE_TOL if bullet else FCL_DISTANCE_TOL
-    witness_tol = BULLET_DISTANCE_TOL if bullet else FCL_WITNESS_TOL
-    for got, want in zip(actual, expected, strict=True):
-        assert (got.link_a, got.link_b) == (want.link_a, want.link_b)
-        assert got.distance == pytest.approx(want.distance, abs=distance_tol)
-        for value, reference in (
-            (got.point_a, want.point_a),
-            (got.point_b, want.point_b),
-            (got.normal, want.normal),
-        ):
-            np.testing.assert_allclose(value, reference, rtol=0, atol=witness_tol)
+    for hit in actual:
+        assert np.isfinite(hit.distance)
+        assert np.isfinite([hit.point_a, hit.point_b, hit.normal]).all()
+    assert rows_match(normalize_high(actual), normalize_high(expected), plugin)
 
 
 def test_independent_rows_against_spheres_and_scalar_contacts(spheres: Robot) -> None:
@@ -145,11 +137,7 @@ def test_batch_sees_edits_to_the_scene(spheres: Robot, monkeypatch: pytest.Monke
     assert len(spheres.contacts_each([[HIT]], joint_names=SLIDE)[0]) == 1
     spheres.remove_link("extra")
     assert spheres.contacts_each([[HIT]], joint_names=SLIDE) == ((),)
-    other = (
-        BULLET_DISCRETE_BVH
-        if active_plugin(spheres.env) != BULLET_DISCRETE_BVH
-        else BULLET_DISCRETE_SIMPLE
-    )
+    other = next(name for name in DISCRETE_MANAGERS if name != active_plugin(spheres.env))
     previous = spheres.env.getDiscreteContactManager()
     assert spheres.env.setActiveDiscreteContactManager(other)
     current = spheres.env.getDiscreteContactManager()
