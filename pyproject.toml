@@ -320,6 +320,9 @@ stubs = { cmd = "python scripts/generate_stubs.py", depends-on = [
 ], description = "Regenerate the committed .pyi stubs from the built extension modules" }
 stubs-check = { cmd = "python scripts/generate_stubs.py --check", description = "Fail if any committed .pyi stub differs from the built extension modules" }
 
+[tool.pixi.target.unix.tasks]
+bench-plan-each = { cmd = "python -m tests.benchmarks.plan_each_report", env = { OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1" }, description = "Compare plan and plan_each on Linux and macOS with separate peak RSS per process" }
+
 [tool.pixi.target.osx-arm64.tasks]
 # Same as above plus the libomp prefix: Apple clang has no OpenMP of its own.
 native-build = { cmd = "python scripts/native_stack.py all --libomp-prefix $CONDA_PREFIX", description = "Build the native C++ stack into .native/<triplet>, exactly as the wheel workflow does (scripts/native_stack.py); skipped when its inputs are unchanged" }
