@@ -4,6 +4,7 @@
  */
 
 #include "tesseract_nb.h"
+#include "batch_threads.h"
 #include "collision_defaults.h"
 #include "python_gc.h"
 #include "transform_stack.h"
@@ -312,14 +313,7 @@ void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::
     manager.contactTest(collisions, held);
 }
 
-// The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
-std::size_t checked_threads(long threads, const char* name) {
-    if (threads < 1 || threads > contact_test_each::THREADS_MAX)
-        throw contact_test_each::ThreadCountError(std::string(name) + ": threads must be 1 to " +
-                                                  std::to_string(contact_test_each::THREADS_MAX) + ", got " +
-                                                  std::to_string(threads));
-    return static_cast<std::size_t>(threads);
-}
+using batch::checked_threads;
 
 // The ids and poses of contactTest_each and ContactTestEach.run, checked with the GIL held, so
 // that nothing runs when any of them is refused.
@@ -345,13 +339,14 @@ void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_eac
 template <class Engine>
 std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
     Engine& engine, const std::vector<tcommon::LinkId>& ids, typename Engine::Transforms transforms,
-    std::size_t configurations, const tc::ContactRequest& request, bool full) {
+    std::size_t configurations, const tc::ContactRequest& request, bool full, std::size_t max_threads) {
     const tc::ContactRequest held = request;
     std::optional<contact_test_each::Collected> collected;
     {
         nb::gil_scoped_release release;
         collected.emplace(engine.run(ids, transforms, configurations, held,
-                                     full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN));
+                                     full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN,
+                                     max_threads));
     }
     return { std::move(collected->buffers).wrap(std::move(collected->links)),
              contact_arrays::own<contact_test_each::Offsets>(std::move(collected->offsets), { configurations + 1 }) };
@@ -361,20 +356,20 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
 // the process-wide executor (no thread started per call; its clones are this call's).
 std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_test_each_binding(
     const tc::DiscreteContactManager& self, const std::vector<tcommon::LinkId>& ids,
-    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
+    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, std::optional<long> threads,
     bool full) {
     const std::size_t workers = checked_threads(threads, "contactTest_each");
     check_batch(ids, transforms, "contactTest_each(ids, transforms)");
     contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })),
                                      contact_test_each::RETAINED_ROWS_PER_WORKER, contact_test_each::Engine::Pool::SHARED);
-    return run_batch(engine, ids, { transforms.data() }, transforms.shape(0), request, full);
+    return run_batch(engine, ids, { transforms.data() }, transforms.shape(0), request, full, workers);
 }
 
 // Each pair is a complete cast. Always return both body slots' start poses and cast fields.
 std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> sweep_test_each_binding(
     const tc::ContinuousContactManager& self, const std::vector<tcommon::LinkId>& ids,
     const contact_test_each::TransformBatchIn& starts, const contact_test_each::TransformBatchIn& ends,
-    const tc::ContactRequest& request, long threads) {
+    const tc::ContactRequest& request, std::optional<long> threads) {
     const std::size_t workers = checked_threads(threads, "contactTest_each");
     const std::size_t sweeps = starts.shape(0);
     if (sweeps != ends.shape(0))
@@ -385,7 +380,7 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> sweep_test_
     using contact_test_each::SweepEngine;
     SweepEngine engine(self, (std::min)(workers, (std::max)(sweeps, std::size_t{ 1 })),
                        contact_test_each::RETAINED_ROWS_PER_WORKER, SweepEngine::Pool::SHARED);
-    return run_batch(engine, ids, { starts.data(), ends.data() }, sweeps, request, true);
+    return run_batch(engine, ids, { starts.data(), ends.data() }, sweeps, request, true, workers);
 }
 
 }  // namespace
@@ -403,7 +398,7 @@ NB_MODULE(collision, m) {
     register_python_error_translator();  // ContactResultValidator trampoline
 
     // LinkId / JointId / LinkIdPair are registered in tesseract_common
-    nb::module_::import_("tesseract_robotics.common._common");
+    batch::import_executor(nb::module_::import_("tesseract_robotics.common._common"));
 
     // ========== Enums ==========
     nb::enum_<tc::ContinuousCollisionType>(m, "ContinuousCollisionType")
@@ -539,8 +534,7 @@ NB_MODULE(collision, m) {
                            "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
                            "transforms have per configuration, or the start and end batches differ in size.";
     nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
-        .attr("__doc__") = "contactTest_each or ContactTestEach got threads outside 1 to 1024, or "
-                           "ContactTestEach found no usable CPU count to default to.";
+        .attr("__doc__") = "A batch got threads outside 1 to 1024 or could not determine the usable CPU count.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
@@ -826,7 +820,7 @@ NB_MODULE(collision, m) {
         // the Python UI thread — mirrors the motion planners' solve() guards.
         .def("contactTest", &contact_test<tc::DiscreteContactManager>, "collisions"_a, "request"_a)
         .def("contactTest_each", &contact_test_each_binding, "ids"_a, "transforms"_a, "request"_a,
-             nb::kw_only(), "threads"_a = 1, "full"_a = false, contact_test_each::CONTACT_TEST_EACH_DOC)
+             nb::kw_only(), "threads"_a = nb::none(), "full"_a = false, contact_test_each::CONTACT_TEST_EACH_DOC)
         .def("clone", [](const tc::DiscreteContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.
@@ -848,15 +842,8 @@ NB_MODULE(collision, m) {
         .def("__init__",
              [](contact_test_each::Engine* self, const tc::DiscreteContactManager& manager,
                 std::optional<long> threads, std::size_t retained_rows) {
-                 // usable_cpus() is 0 where it is unknown: refused, not guessed; above THREADS_MAX
-                 // (a machine with more CPUs than the cap) the default is the cap
-                 const long usable = (std::min)(static_cast<long>(contact_test_each::usable_cpus()),
-                                                contact_test_each::THREADS_MAX);
-                 if (!threads && usable < 1)
-                     throw contact_test_each::ThreadCountError(
-                         "ContactTestEach: the usable CPU count is unknown; pass threads");
                  new (self) contact_test_each::Engine(
-                     manager, checked_threads(threads.value_or(usable), "ContactTestEach"), retained_rows);
+                     manager, checked_threads(threads, "ContactTestEach"), retained_rows);
              },
              "manager"_a, nb::kw_only(), "threads"_a = nb::none(),
              "retained_rows"_a = contact_test_each::RETAINED_ROWS_PER_WORKER, nb::keep_alive<1, 2>())
@@ -865,11 +852,13 @@ NB_MODULE(collision, m) {
                      "Rows a worker may hold in one call and keep reserved for the next.")
         .def("run",
              [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
-                const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+                const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request,
+                std::optional<long> threads, bool full) {
+                 const auto limit = threads ? checked_threads(*threads, "ContactTestEach.run") : self.threads();
                  check_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
-                 return run_batch(self, ids, { transforms.data() }, transforms.shape(0), request, full);
+                 return run_batch(self, ids, { transforms.data() }, transforms.shape(0), request, full, limit);
              },
-             "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "full"_a = false,
+             "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "threads"_a = nb::none(), "full"_a = false,
              contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
         .def("_stats",
              [](const contact_test_each::Engine& self) {
@@ -1011,7 +1000,7 @@ NB_MODULE(collision, m) {
         .def("applyContactManagerConfig", &tc::ContinuousContactManager::applyContactManagerConfig, "config"_a)
         .def("contactTest", &contact_test<tc::ContinuousContactManager>, "collisions"_a, "request"_a)  // GIL released (see discrete contactTest above)
         .def("contactTest_each", &sweep_test_each_binding, "ids"_a, "starts"_a, "ends"_a, "request"_a,
-             nb::kw_only(), "threads"_a = 1, contact_test_each::SWEEP_TEST_EACH_DOC)
+             nb::kw_only(), "threads"_a = nb::none(), contact_test_each::SWEEP_TEST_EACH_DOC)
         .def("clone", [](const tc::ContinuousContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.

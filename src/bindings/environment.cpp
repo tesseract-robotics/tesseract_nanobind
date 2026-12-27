@@ -4,6 +4,7 @@
  */
 
 #include "tesseract_nb.h"
+#include "batch_threads.h"
 #include "environment_bindings.h"
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/pair.h>
@@ -436,7 +437,7 @@ NB_MODULE(environment, m) {
     nb::module_::import_("tesseract_robotics.collision");
     // Import common module for ContactManagersPluginInfo (AddContactManagersPluginInfoCommand)
     // and the ContactAllowedValidator base of EnvironmentContactAllowedValidator
-    nb::module_::import_("tesseract_robotics.common._common");
+    batch::import_executor(nb::module_::import_("tesseract_robotics.common._common"));
     // Import scene_graph module for JointLimits (getJointLimits) and SceneGraph
     // (EnvironmentContactAllowedValidator constructor)
     nb::module_::import_("tesseract_robotics.scene_graph._scene_graph");
@@ -675,7 +676,8 @@ NB_MODULE(environment, m) {
         .def("link_transforms_batch", [](const te::Environment& self,
                                          const std::vector<tc::JointId>& joint_ids,
                                          const Eigen::Ref<const RowMajorXd>& joint_values,
-                                         const std::vector<tc::LinkId>& link_ids) {
+                                         const std::vector<tc::LinkId>& link_ids, std::optional<long> threads) {
+            const auto workers = batch::checked_threads(threads, "link_transforms_batch");
             const std::size_t m = static_cast<std::size_t>(joint_values.rows());
             const std::size_t l = link_ids.size();
             auto data = std::make_unique<double[]>(16 * m * l);
@@ -695,21 +697,41 @@ NB_MODULE(environment, m) {
                 }
                 if (!unknown.empty())
                     throw std::invalid_argument("link_transforms_batch: unknown link ids: " + unknown);
-                for (std::size_t row = 0; row < m; ++row) {
-                    const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
-                    const auto state = self.getState(joint_ids, values);
+                const auto write = [&](std::size_t row, const tc::LinkIdTransformMap& transforms) {
                     for (std::size_t link = 0; link < l; ++link) {
                         Eigen::Map<Eigen::Matrix<double, 4, 4, Eigen::RowMajor>>(data.get() + 16 * (row * l + link)) =
-                            state.link_transforms.at(link_ids[link]).matrix();
+                            transforms.at(link_ids[link]).matrix();
                     }
-                }
+                };
+                batch::ranges(m, workers, batch::KINEMATICS_PARALLEL_ROWS, [&](std::size_t begin, std::size_t end) {
+                    // A small request cannot amortize a solver clone. For longer ranges
+                    // reuse the same scratch even with a single worker.
+                    constexpr std::size_t SOLVER_REUSE_ROWS = 256;
+                    if (m < SOLVER_REUSE_ROWS) {
+                        for (std::size_t row = begin; row < end; ++row) {
+                            const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
+                            write(row, self.getState(joint_ids, values).link_transforms);
+                        }
+                        return;
+                    }
+                    // Take the environment lock once per range. The private state solver
+                    // starts with the current joints and overwrites every link on each row.
+                    const auto solver = self.getStateSolver();
+                    tc::LinkIdTransformMap transforms;
+                    for (std::size_t row = begin; row < end; ++row) {
+                        solver->getLinkTransforms(transforms, joint_ids,
+                                                  joint_values.row(static_cast<Eigen::Index>(row)).transpose());
+                        write(row, transforms);
+                    }
+                });
             }
             double* raw = data.release();
             nb::capsule owner(raw, [](void* p) noexcept { delete[] static_cast<double*>(p); });
             return nb::ndarray<nb::numpy, double, nb::shape<-1, -1, 4, 4>, nb::c_contig>(raw, {m, l, 4, 4}, owner);
-        }, "joint_ids"_a, "joint_values"_a, "link_ids"_a,
+        }, "joint_ids"_a, "joint_values"_a, "link_ids"_a, nb::kw_only(), "threads"_a = nb::none(),
            "World transforms of `link_ids` at each row of `joint_values` ((M, N) for the N `joint_ids`), "
-           "as an (M, L, 4, 4) array; the environment's state is not changed.")
+           "as an (M, L, 4, 4) array. The environment stays unchanged. "
+           "threads limits workers to 1 through 1024. None (default) uses all usable CPUs.")
         // (ids, values) first, as in getState.
         .def("setState", [](te::Environment& self,
                             const std::vector<tc::JointId>& joint_ids,

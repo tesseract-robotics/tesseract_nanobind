@@ -108,6 +108,9 @@ output) or to read intermediate data. `PlanningResult` is described under
 | `executor` | none | a pre-built executor; excludes `num_threads` |
 | `warmup` | `False` | `True` builds the [common pipelines](#plugin-warmup) now; a list builds those |
 
+See [Taskflow in Tesseract](taskflow.md) for a runnable example, the worker
+limits and the [nested planning caveat](taskflow.md#when-a-call-waits).
+
 ## Plugin warmup
 
 The task composer loads its tasks as plugins (`boost_plugin_loader`, `dlopen`). Building a

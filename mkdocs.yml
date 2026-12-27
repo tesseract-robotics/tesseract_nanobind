@@ -148,6 +148,7 @@ nav:
     - Collision checking: user-guide/collision.md
     - Motion planning: user-guide/planning.md
     - Task composer: user-guide/task-composer.md
+    - Taskflow: user-guide/taskflow.md
     - Low-level SQP: user-guide/low-level-sqp.md
     - Viewer: user-guide/viewer.md
     - Serialization: user-guide/serialization.md

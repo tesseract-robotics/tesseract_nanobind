@@ -1,16 +1,24 @@
 # Batched API
 
 Pass a stack of configurations, poses or transforms to C++ in one call. Forward kinematics and
-Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics) and
-[discrete contact queries](#contact-queries) can return zero or many results per input. They
-pack the results together and return `M + 1` offsets for `M` inputs. For example, counts of
+Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics),
+[discrete contact queries](#contact-queries) and [independent sweeps](#independent-sweeps)
+can return zero or many results per input. They pack the results together and return
+`M + 1` offsets for `M` inputs. For example, counts of
 `[2, 0, 3]` give offsets `[0, 2, 2, 5]`. The middle input keeps its place.
 
 In the [six-joint IRB2400 benchmark](#performance), batched forward kinematics ran **6× faster**
 than a Python loop over `calcFwdKin` and inverse kinematics ran **5.1× faster**. The kinematics
-calls also release the GIL. With 8 threads on one group, forward kinematics cost **85 ns a row against
+calls also release the GIL. Splitting rows across 8 Python threads on one group gave
+forward kinematics **85 ns a row against
 2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
 2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
+
+Every call in the table takes the same keyword-only [`threads=` limit](#split-rows-across-threads).
+Every call blocks until its results are ready or an error is raised. **By default, a batch
+can use all available CPUs.** Pass `threads=1` to run on the calling thread or a positive
+limit to share the machine with other work. A reusable checker respects its configured limit.
+The inputs, row order and output shapes stay the same.
 
 | Call | In | Out | Single-sample equivalent |
 |---|---|---|---|
@@ -23,11 +31,14 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 | `Isometry3d.apply_points(p)` / `apply_directions(v)` | `(M, 3)` | `(M, 3)` | `self * p[m]` / the rotation applied to `v[m]` |
 | `apply_directions_each(T, v)` | `(M, 4, 4)`, `(M, 3)` | `(M, 3)` | `T[m]`'s rotation applied to `v[m]` |
 | `orthonormality_residual_each(T)`, `rotation_determinant_each(T)`, `norm_each(v)` | `(M, 4, 4)` / `(M, 3)` | `(M,)` | the single readout of row `m` |
-| `manager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | sets one pose per object | the `(ids, list[Isometry3d])` overload on a discrete or continuous manager |
-| `ContactResultMap.to_arrays()` / `ContactResultVector.to_arrays()` | stored contacts | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
 | `ContinuousContactManager.contactTest_each(ids, starts, ends, request, threads=t)` | `K` ids, two `(M, K, 4, 4)` arrays | full `ContactArrays` and `(M + 1,)` offsets | one [independent sweep](#independent-sweeps) from `starts[m]` to `ends[m]` |
-| `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+| `ContactTestEach.run(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+
+Two related calls operate on **one scene or result**. Neither takes `threads=`.
+`manager.setCollisionObjectsTransform(ids, T)` sets K objects in one scene from a
+`(K, 4, 4)` stack. [`results.to_arrays()`](collision.md#reading-every-result-as-arrays)
+converts one contact map or vector to `ContactArrays`.
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
 in the group calls. FK and Jacobians raise `KeyError` for links outside the group. IK and
@@ -164,8 +175,8 @@ assert 0 < hits.cc_time[0, probe] < 1
 
 Supply world transforms in metres, with column `k` for `ids[k]` in both arrays. Each sweep
 calls `setCollisionObjectsTransform(ids, start_poses, end_poses)` and `contactTest` on a clone.
-The source manager stays unchanged. Use `threads=` to let workers claim chunks of independent
-sweeps from the same pool as the discrete batch call. The default is one thread.
+The source manager stays unchanged. Independent sweeps use the same pool and
+[worker limits](#split-rows-across-threads) as discrete contact queries.
 For a scalar comparison, start the loop on `cast.clone()` too. Bullet BVH can select a
 different witness point on the original tree, even when both queries report the same distance.
 
@@ -194,7 +205,7 @@ manager.setDefaultCollisionMargin(0.05)                       # m: report pairs 
 link_ids = list(manager.getActiveCollisionObjects())          # K moving objects
 T = env.link_transforms_batch(manip.getJointIds(), qs, link_ids)  # (M, K, 4, 4), world frame, m
 request = ContactRequest(ContactTestType.ALL)
-arrays, offsets = manager.contactTest_each(link_ids, T, request, threads=8)
+arrays, offsets = manager.contactTest_each(link_ids, T, request)
 assert offsets.shape == (len(qs) + 1,)
 assert offsets[0] == 0 and offsets[-1] == len(arrays.distance)
 contact_counts = np.diff(offsets)
@@ -285,13 +296,14 @@ How it works, and the rules it keeps:
   Since distance is a sort key, two rows of one pair and shapes whose distances lie within that
   spread can also come back in either order on FCL; the tests match such a group's rows as a
   set.
-- **ThreadSanitizer.** `.github/workflows/tsan.yml` builds the bindings with
-  `-fsanitize=thread` and runs both test files on Linux, serially, with `halt_on_error=1`; a
+- **ThreadSanitizer.** The [on-demand workflow](../developer/threading.md#threadsanitizer-on-demand)
+  builds the bindings with
+  `-fsanitize=thread` and runs the batch tests on Linux, serially, with `halt_on_error=1`. A
   report goes to a log file the job prints and uploads. Only the bindings are instrumented:
   tesseract, Coal, Bullet, FCL and CPython are not, so a race wholly inside them is not seen.
   libomp is in the process (the native libraries link it) though no OpenMP region runs; the job
   loads LLVM's Archer as its tool so that any OpenMP synchronisation is visible to TSAN. The
-  suppression list is empty. Locally the same two files run under Apple clang's TSAN, serially
+  suppression list is empty. Local discrete query and handle tests ran under Apple clang's TSAN, serially
   (xdist's workers would import the uninstrumented build), in 8 processes over a split of the
   tests. The first serial run, in CI, found a race on a Python validator: see below.
 - **FIRST** stops at the first contact the broad phase meets, and which one that is depends on
@@ -302,10 +314,13 @@ How it works, and the rules it keeps:
 - **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
   that is not rigid raises `NotRotationError` naming `[m, k]`, `threads` outside 1 to 1024 raises
   `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
-  `setCollisionObjectsTransform`.
+  `setCollisionObjectsTransform`. If multiple queries raise, the exception for the earliest
+  input row reaches the caller. Workers may invoke validators out of order. The batch never
+  retries a row to choose its error.
 
-A Python `ContactResultValidator` on the request still works, but it takes the GIL for every
-pair it judges, so the threads take turns again. Keep validators in C++ (the ACM's) for a
+A Python `ContactResultValidator` can run on a worker and see rows out of input order.
+Pass `threads=1` if it needs the calling thread or depends on row order. It takes the GIL
+for every pair it judges, so the threads take turns again. Keep validators in C++ (the ACM's) for a
 threaded batch. (A contact-allowed validator cannot be written in Python:
 `ContactAllowedValidator` has no Python constructor.)
 
@@ -336,9 +351,12 @@ for batch in batches:
 np.testing.assert_array_equal(np.concatenate(batch_counts), contact_counts)
 ```
 
-`run()` accepts the same inputs and `full` option as `contactTest_each`. Choose `threads`
-when constructing the handle. The handle keeps its manager alive. Each call checks for changes
-to the scene before workers start.
+`run()` accepts the same inputs and `full` option as `DiscreteContactManager.contactTest_each`.
+`checker.run(..., threads=t)` lets at most `min(t, checker.threads)` workers compute queries
+or copy results at once. The pool keeps its configured size. Passing 1 runs on the caller.
+Omitting `threads` or passing `None` uses the configured limit again.
+
+The handle keeps its manager alive and checks for scene changes before workers start.
 
 - If only world poses changed, the handle updates the existing clones. When `ids` changes,
   objects omitted from the new call return to their poses in the manager.
@@ -352,12 +370,10 @@ Keep the manager unchanged during a call. Calls on one handle run one at a time.
 different handles can run concurrently. A Python validator must never call `run()` on the
 handle that invoked it, because each call would wait for the other.
 
-`threads=None` is the CPUs the process may run on: its affinity mask on Linux (`taskset`, a
-container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
-`docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
-defaults to `threads=1` and parallelises only when asked.
+At construction, `threads=None` uses the same [CPU count](#split-rows-across-threads)
+as a one-shot call. A handle keeps that limit for its lifetime.
 
-When a handle runs a parallel batch with at least two chunks, two different workers take the
+When a handle uses at least two workers for two or more chunks, different workers take the
 first two chunks. The first worker starts immediately. If it finishes its chunk before a peer
 has claimed the second, it waits for that claim. All remaining chunks are scheduled dynamically.
 The one-shot call shares its pool with other calls, including nested calls, so its workers
@@ -511,14 +527,57 @@ one-shot call, 1.5× over the threaded loop and 2.5× over one thread, scaled do
 
 ## Split rows across threads
 
-The kinematics calls run their rows with the GIL released, so a thread pool that splits the rows
-into chunks runs them in parallel on the same group:
+Omit `threads` or pass `threads=None` to use all CPUs available to the process, up to 1024.
+Linux uses the affinity mask, including `taskset` and container cpusets. Other platforms
+use hardware concurrency. A CPU time quota such as cgroup `cpu.max` or `docker --cpus`
+does not change affinity. Set an explicit limit under a quota.
+
+Every overload accepts a keyword-only limit from 1 through 1024. An invalid limit raises
+`tesseract_robotics.collision.ThreadCountError` even for empty input. If the system cannot
+report a CPU count, pass an explicit limit. Here each stage can use up to four workers.
+
+```python
+threads = 4
+jacobians = manip.calcJacobian_each(qs, "tool0", threads=threads)
+scores = calcManipulabilityVolume_each(jacobians, threads=threads)
+assert np.array_equal(scores, volumes)
+
+world = env.link_transforms_batch(manip.getJointIds(), qs, link_ids, threads=threads)
+_, direct = manager.contactTest_each(link_ids, world, request, threads=threads)
+_, reused = checker.run(link_ids, world, request, threads=threads)
+assert np.array_equal(direct, reused)
+```
+
+With `threads=1` the caller computes every row. Small inputs also run inline. The first
+parallel sizes are 64 contact queries, 128 IK poses, 512 FK, Jacobian or manipulability
+rows, 16,384 transforms and 131,072 vectors. Once a batch reaches its threshold, every
+available worker can participate up to the number of rows or independent chunks.
+
+One Taskflow pool serves kinematics, environment, transforms,
+vectors and one-shot contact queries. The pool starts on demand with one worker per
+usable CPU. `threads` limits how many can work on **this call**. Concurrent calls can use
+different workers. [`ContactTestEach`](#keeping-the-workers-contacttesteach) retains its
+own pool and clones. [Task Composer](task-composer.md#run-a-pipeline) has its own executor.
+See [which workers run each call](taskflow.md#which-workers-run-my-code) when combining
+planning and batch computations.
+
+Forward kinematics, Jacobians and vector operations split the input into contiguous
+ranges. Inverse kinematics and [contact queries](#contact-queries) use dynamic
+scheduling because some configurations take longer than others. IK still returns
+solutions and offsets in pose order. Both IK and contact queries wait for earlier
+rows to finish and raise the first error in input order.
+Keep input arrays and the scene unchanged until the call returns. Other Python threads
+can run while the caller waits. More workers can cost more time on a busy machine.
+
+If you already split the input in a Python thread pool, pass `threads=1` to each inner
+call to avoid nested parallelism. Kinematics releases the GIL, so the
+chunks can run in parallel on the same group.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
 
 with ThreadPoolExecutor(4) as pool:
-    parts = list(pool.map(lambda chunk: manip.calcFwdKin_each(chunk, ["tool0"]), np.array_split(qs, 4)))
+    parts = list(pool.map(lambda chunk: manip.calcFwdKin_each(chunk, ["tool0"], threads=1), np.array_split(qs, 4)))
 assert np.array_equal(np.concatenate(parts), manip.calcFwdKin_each(qs, ["tool0"]))
 ```
 
@@ -545,7 +604,7 @@ result is bitwise the serial one for FK, Jacobians and IK
     groups = [JointGroup("manipulator", manip.getJointIds(), env.getSceneGraph(), env.getState())
               for _ in range(4)]
     with ThreadPoolExecutor(4) as pool:
-        parts = list(pool.map(lambda g, c: g.calcJacobian_each(c, "tool0"), groups, np.array_split(qs, 4)))
+        parts = list(pool.map(lambda g, c: g.calcJacobian_each(c, "tool0", threads=1), groups, np.array_split(qs, 4)))
     assert np.array_equal(np.concatenate(parts), manip.calcJacobian_each(qs, "tool0"))
     ```
 
@@ -553,7 +612,7 @@ result is bitwise the serial one for FK, Jacobians and IK
 
 Measured on 2026-12-05 on an Apple M1 Max (10 cores) with Python 3.14, against the ABB IRB2400
 (6 joints, OPW IK), with tesseract at `7473cee5` (tesseract#1430 included). Each case times 1000
-rows, and the table gives the median over at least 166 pytest-benchmark rounds. The machine had
+rows on one thread (`threads=1` today), and the table gives the median over at least 166 pytest-benchmark rounds. The machine had
 other work running (load average about 77 on 10 cores), which can only add time, so read the ratios rather
 than the absolute times.
 
@@ -567,7 +626,7 @@ than the absolute times.
 | Compose (`compose_each`) | 2380 ns | 13 ns | 189× |
 | Manipulability (`calcManipulabilityVolume_each`) | 4434 ns | 3831 ns | 1.2× |
 
-Rows split across threads with `np.array_split` (100 000 rows per call, ns per row), in the same
+Rows split across **Python threads** with `np.array_split` (100 000 rows per call, ns per row), in the same
 run:
 
 | Threads | FK | IK | Jacobian, one shared group | Jacobian, one group per thread |
@@ -601,9 +660,10 @@ What the numbers show:
   Python loop.
 - **A shared group no longer caps Jacobians.** Since tesseract#1430 a Jacobian finds its
   thread's solver without a lock, and one shared group scales almost as one group per thread
-  does (164 against 143 ns a row at 8 threads). FK and IK
-  never took such a lock: the state solver's FK path keeps its joint cache in a `thread_local`,
-  and OPW holds no per-call state.
+  does (164 against 143 ns a row at 8 threads). FK uses a thread-local joint cache.
+  The IK figures here are for OPW. Iterative KDL solvers lock the solver during
+  each solve. A single parallel `calcInvKin_each` call gives each range its own
+  solver, even when the caller uses one group.
 
 !!! note "Kinematics results"
     The FK, Jacobian and OPW IK tests compare batch results with scalar calls and threaded
@@ -613,7 +673,12 @@ What the numbers show:
     tests passed and ThreadSanitizer reported no race in that run. The change in throughput
     on Linux remains unmeasured.
 
-Reproduce the tables with:
+For the native `threads=` path, `test_native_batch_threads` times one blocking call with
+the default and limits of 1, 2, 4 and 8 workers. Its timings include dispatch and result
+packing. The separate `test_native_kdl_threads` measures iterative IK on an iiwa,
+including the solver copies. The Python-pool comparison above uses `test_batched_threads`.
+
+Run both benchmarks with the following commands.
 
 ```bash
 pixi run pytest tests/benchmarks/test_batched_api.py --benchmark-only

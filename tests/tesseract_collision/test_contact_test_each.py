@@ -509,7 +509,7 @@ def test_thread_count_outside_1_to_1024_is_refused(scene, threads):
         scene.contactTest_each(list(MOVING), _configurations(2), ContactRequest(), threads=threads)
 
 
-def test_threads_defaults_to_one(scene):
+def test_small_default_batch_matches_one_worker(scene):
     poses = _configurations(6)
     request = ContactRequest(ContactTestType.CLOSEST)
     default, default_offsets = scene.contactTest_each(list(MOVING), poses, request)

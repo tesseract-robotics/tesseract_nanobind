@@ -118,7 +118,8 @@ and returns null, so the warning on stderr carries the build failure's cause.
 
 ### TaskflowTaskComposerExecutor
 
-Executes tasks with parallel support.
+Runs Tesseract nodes on a native Taskflow executor. See [Taskflow in Tesseract](../user-guide/taskflow.md)
+for worker limits, graph dependencies and [nested waits](../user-guide/taskflow.md#when-a-call-waits).
 
 ```python
 from tesseract_robotics.task_composer import TaskflowTaskComposerExecutor

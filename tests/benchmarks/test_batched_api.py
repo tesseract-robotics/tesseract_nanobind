@@ -148,12 +148,16 @@ def _threaded(
 
 
 def _thread_calls(group, qs):
+    """Measure the Python pool alone. Each chunk runs on its calling thread."""
     poses = group.calcFwdKin_each(qs, [TIP])[:, 0]
     seed = np.zeros(group.numJoints())
     return {
-        "fwd_kin": (lambda chunk: group.calcFwdKin_each(chunk, [TIP]), qs),
-        "jacobian": (lambda chunk: group.calcJacobian_each(chunk, TIP), qs),
-        "inv_kin": (lambda chunk: group.calcInvKin_each(chunk, WORKING_FRAME, TIP, seed), poses),
+        "fwd_kin": (lambda chunk: group.calcFwdKin_each(chunk, [TIP], threads=1), qs),
+        "jacobian": (lambda chunk: group.calcJacobian_each(chunk, TIP, threads=1), qs),
+        "inv_kin": (
+            lambda chunk: group.calcInvKin_each(chunk, WORKING_FRAME, TIP, seed, threads=1),
+            poses,
+        ),
     }
 
 
@@ -180,6 +184,52 @@ def test_batched_threads(benchmark, group, qs, name, threads):
         benchmark(_threaded, call, rows, pool, threads)
 
 
+@pytest.mark.parametrize("threads", [None, 1, 2, 4, 8])
+@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin", "link_transforms"])
+def test_native_batch_threads(benchmark, env, group, qs, name, threads):
+    """Time one blocking call including dispatch, joining and packing its result."""
+    rows = np.repeat(qs, 100, axis=0)  # same 100,000 inputs as test_batched_threads
+    benchmark.group = f"{name} native threads ({len(rows)} rows)"
+    benchmark.extra_info.update(rows=len(rows), threads=threads)
+    if name == "inv_kin":
+        poses = np.ascontiguousarray(group.calcFwdKin_each(rows, [TIP])[:, 0])
+        seed = np.zeros(group.numJoints())
+        benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seed, threads=threads)
+    elif name == "jacobian":
+        benchmark(group.calcJacobian_each, rows, TIP, threads=threads)
+    elif name == "link_transforms":
+        benchmark(env.link_transforms_batch, group.getJointIds(), rows, [TIP], threads=threads)
+    else:
+        benchmark(group.calcFwdKin_each, rows, [TIP], threads=threads)
+
+
+@pytest.mark.parametrize("threads", [None, 1, 2, 4])
+@pytest.mark.parametrize("layout", ["uniform", "clustered"])
+def test_native_kdl_threads(benchmark, threads, layout):
+    """Include cloning in the timed call. One shared KDL solver serializes its iterations."""
+    env = Environment()
+    root = get_tesseract_support_path() / "urdf"
+    assert env.init(
+        root / "lbr_iiwa_14_r820.urdf",
+        root / "lbr_iiwa_14_r820.srdf",
+        TesseractSupportResourceLocator(),
+    )
+    group = env.getKinematicGroup("manipulator", "KDLInvKinChainLMA")
+    # Enough poses to exercise the parallel path even with clustered work.
+    count = 1024
+    limits = group.getLimits().joint_limits
+    joints = np.random.default_rng(563).uniform(*limits.T, size=(count, group.numJoints()))
+    poses = group.calcFwdKin_each(joints, [TIP])[:, 0]
+    seeds = joints * 0.9  # Close to the target, but still requires numerical iteration.
+    if layout == "clustered":
+        # With a static four-way split only the first worker would need to iterate.
+        first_converged = count // 4
+        seeds[first_converged:] = joints[first_converged:]
+    benchmark.group = f"IK with KDL LMA ({layout}, {count} rows)"
+    benchmark.extra_info.update(rows=count, threads=threads)
+    benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seeds, threads=threads)
+
+
 def _groups_per_thread(env, group, threads):
     """`threads` independent JointGroups: Environment.getJointGroup returns one cached object."""
     return [
@@ -197,7 +247,11 @@ def test_jacobian_threads_group_per_thread(benchmark, env, group, qs, threads):
     groups = _groups_per_thread(env, group, threads)
     chunks = np.array_split(rows, threads)
     with ThreadPoolExecutor(threads) as pool:
-        benchmark(lambda: list(pool.map(lambda g, c: g.calcJacobian_each(c, TIP), groups, chunks)))
+        benchmark(
+            lambda: list(
+                pool.map(lambda g, c: g.calcJacobian_each(c, TIP, threads=1), groups, chunks)
+            )
+        )
 
 
 # ---------- The documented claims, as ratios ----------
@@ -234,8 +288,13 @@ def test_ratio_jacobian_threads_scale_with_group_per_thread(env, group, qs):
     groups = _groups_per_thread(env, group, THREADS)
     chunks = np.array_split(rows, THREADS)
     with ThreadPoolExecutor(THREADS) as pool:
-        threaded = lambda: list(pool.map(lambda g, c: g.calcJacobian_each(c, TIP), groups, chunks))  # noqa: E731
-        speedup = _best_s(lambda: group.calcJacobian_each(rows, TIP)) / _best_s(threaded)
+
+        def threaded():
+            return list(
+                pool.map(lambda g, c: g.calcJacobian_each(c, TIP, threads=1), groups, chunks)
+            )
+
+        speedup = _best_s(lambda: group.calcJacobian_each(rows, TIP, threads=1)) / _best_s(threaded)
     assert speedup >= MIN_THREAD_SPEEDUP, (
         f"jacobian, group per thread: {THREADS} threads gave only {speedup:.2f}x"
     )

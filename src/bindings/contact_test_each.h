@@ -29,6 +29,7 @@
 // (makeCastCollisionObject) and each Coal clone builds its own cast objects. The mutable relative
 // motion belongs to these wrappers, not the underlying geometry.
 
+#include "batch_threads.h"
 #include "contact_arrays.h"
 #include "tesseract_nb.h"
 #include "transform_stack.h"
@@ -67,13 +68,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-#if defined(__linux__)
-#include <sched.h>
-#endif
-#if !defined(_WIN32)
-#include <unistd.h>
-#endif
 
 namespace contact_test_each {
 
@@ -114,25 +108,7 @@ constexpr std::size_t WORKER_STRIDE_BYTES = 128;
 // measurable.
 constexpr std::size_t RETAINED_ROWS_PER_WORKER = std::size_t{ 1 } << 16;
 
-// The largest thread count accepted. Above every machine's hardware threads today (the largest
-// two-socket servers have 512), and below where std::thread creation runs into default per-process
-// thread limits; a typo such as threads=100000 is refused instead of reaching tf::Executor, whose
-// constructor can terminate the process when a thread fails to start with others already running.
-constexpr long THREADS_MAX = 1024;
-
-// The CPUs this process may run on: the affinity mask on Linux (taskset, cpusets, a container's
-// cpuset), else the hardware concurrency; 0 where neither is known. CPU quotas (cgroup cpu.max,
-// docker --cpus) are not seen: under a quota pass threads explicitly.
-inline std::size_t usable_cpus() {
-#if defined(__linux__)
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    if (sched_getaffinity(0, sizeof(set), &set) == 0) return static_cast<std::size_t>(CPU_COUNT(&set));
-#endif
-    return std::thread::hardware_concurrency();
-}
-
-// contactTest_each or ContactTestEach got threads < 1.
+// One Python exception for invalid limits and unknown automatic capacity.
 struct ThreadCountError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
@@ -328,28 +304,6 @@ struct Stats {
     std::vector<std::int64_t> lane_busy_ns;    // in the last call: per used lane, time inside its chunks
 };
 
-// The process-wide executor of both contactTest_each methods, built at the first call
-// that runs on more than one thread, with one worker per usable CPU; a call's `threads` bounds its
-// lanes, not this pool. Never destroyed: a child of os.fork() inherits the object but not its
-// threads, so destroying it there would wait on threads that do not exist; the child builds its
-// own (the pid check) and the parent's copy stays unreferenced. Windows has no fork.
-inline tf::Executor& shared_executor() {
-    static std::mutex mutex;
-    static tf::Executor* executor = nullptr;
-#if !defined(_WIN32)
-    static pid_t owner = 0;
-    const std::scoped_lock lock(mutex);
-    if (executor == nullptr || owner != getpid()) {
-        executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
-        owner = getpid();
-    }
-#else
-    const std::scoped_lock lock(mutex);
-    if (executor == nullptr) executor = new tf::Executor((std::max)(usable_cpus(), std::size_t{ 1 }));
-#endif
-    return *executor;
-}
-
 // The batch engine: `lanes` lanes, each with its own clone of one manager and its own scratch,
 // run as tasks of a Taskflow executor (the engine's own, or the process-wide one).
 //
@@ -396,9 +350,9 @@ inline tf::Executor& shared_executor() {
 //     order, objects, first_seen) begin_call, finish_call)         order, objects), after phase 1
 //   next_test_, next_copy_        lanes: compare-exchange (atomic) lanes
 //   spans_[m]                     the one lane that claimed m      numbering, copy tasks
-//   failed_                       any task (atomic: a hint; the    every task, to stop early
-//                                 error itself is error_)
-//   error_                        any task, under error_mutex_     calling thread, after the graph
+//   first_failed_chunk_           test lanes, under error_mutex_   test lanes, to stop later rows
+//   error_                        test lanes under error_mutex_,   numbering after the tests,
+//                                 then numbering alone             calling thread after the graph
 //   first_, seen_, link_of_,      numbering                        copy tasks; calling thread
 //     collected_, tested_
 //   stats_, clones_built_,        calling thread, under mutex_     stats(), under mutex_
@@ -462,7 +416,7 @@ public:
     // Every configuration, then every row into new buffers. ids and request are the caller's and
     // outlive the call. Each endpoint has configurations * ids.size() row-major 4x4 matrices.
     Collected run(const std::vector<tcommon::LinkId>& ids, Transforms transforms, std::size_t configurations,
-                  const tc::ContactRequest& request, contact_arrays::RowFields fields) {
+                  const tc::ContactRequest& request, contact_arrays::RowFields fields, std::size_t max_threads) {
         const std::scoped_lock lock(mutex_);
         synchronize(ids);
         ids_ = &ids;
@@ -474,15 +428,16 @@ public:
         for (const auto& lane : lane_state_) lane->begin_call();
         next_test_ = 0;
         next_copy_ = 0;
-        failed_ = false;
+        first_failed_chunk_ = configurations_;
         collected_.reset();
         tested_ = Clock::time_point{};
-        const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || lanes_ == 1;
+        const std::size_t call_lanes = (std::min)(lanes_, max_threads);
+        const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || call_lanes == 1;
         // Lanes that can get work: one per chunk at most (a guided claim is a chunk or more).
         // For a nonempty batch, count the first chunk separately so even SIZE_MAX cannot wrap the sum.
         active_lanes_ = configurations == 0 ? 0
                         : inline_call       ? 1
-                                            : (std::min)(lanes_, 1 + (configurations - 1) / chunk_);
+                                            : (std::min)(call_lanes, 1 + (configurations - 1) / chunk_);
         build_clones();
         started_ = Clock::now();
         if (inline_call) {
@@ -490,14 +445,13 @@ public:
             number();
             run_copies();
         } else {
-            tf::Executor& executor = executor_for_call();
             build_flow();
-            // From a worker of the same executor (a Python validator calling contactTest_each),
-            // corun keeps that worker working instead of blocking it.
-            if (executor.this_worker_id() >= 0)
-                executor.corun(*flow_);
-            else
-                executor.run(*flow_).wait();
+            if (pool_ == Pool::SHARED) {
+                batch::shared_executor().run(*flow_);
+            } else {
+                if (!own_) own_.emplace(lanes_);
+                own_->executor.run(*flow_).get();
+            }
         }
         finish_call();
         // A lane's exception (a Python validator's error) is rethrown here, every lane idle; its
@@ -587,12 +541,6 @@ private:
         tf::Executor executor;
     };
 
-    tf::Executor& executor_for_call() {
-        if (pool_ == Pool::SHARED) return shared_executor();
-        if (!own_) own_.emplace(lanes_);
-        return own_->executor;
-    }
-
     // lanes test tasks -> one numbering task -> lanes copy tasks; built once, run at every call.
     void build_flow() {
         if (flow_) return;
@@ -600,7 +548,9 @@ private:
         tf::Task numbering = flow_->emplace([this] { number(); });
         for (std::size_t l = 0; l < lanes_; ++l) {
             tf::Task tests = flow_->emplace([this, l] { run_tests(l); });
-            tf::Task copies = flow_->emplace([this] { run_copies(); });
+            tf::Task copies = flow_->emplace([this, l] {
+                if (l < active_lanes_) run_copies();
+            });
             tests.precede(numbering);
             numbering.precede(copies);
         }
@@ -689,7 +639,8 @@ private:
         std::size_t begin = 0;
         std::size_t end = 0;
         try {
-            while (!failed_ && claim(next_test_, begin, end)) {
+            while (first_failed_chunk_.load(std::memory_order_relaxed) == configurations_ &&
+                   claim(next_test_, begin, end)) {
                 const auto chunk_start = Clock::now();
                 if (!lane.used) {
                     // The second claim starts at the end of the first, even for guided claims.
@@ -697,7 +648,10 @@ private:
                     if (need_peer && begin == claim_size(configurations_)) own_->notify_first();
                     prepare(lane);
                 }
-                for (std::size_t m = begin; m < end && !failed_; ++m) test(lane, l, m);
+                for (std::size_t m = begin; m < end; ++m) {
+                    if (m >= first_failed_chunk_.load(std::memory_order_relaxed)) break;
+                    test(lane, l, m);
+                }
                 lane.finished = Clock::now();
                 lane.busy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(lane.finished - chunk_start).count();
                 if (begin == 0 && need_peer) own_->wait_for_peer(next_test_, end);
@@ -707,7 +661,7 @@ private:
             // clone's state is the backend's guess. Both go; the next call clones afresh.
             lane.results.clear();
             lane.clone.reset();
-            fail(std::current_exception());
+            fail(begin, std::current_exception());
         }
     }
 
@@ -771,7 +725,7 @@ private:
 
     // Phase 2, one task: offsets, link numbering, output buffers.
     void number() {
-        if (failed_) return;
+        if (error_) return;
         try {
             const auto numbering_start = Clock::now();
             tested_ = numbering_start;
@@ -805,13 +759,13 @@ private:
             collected_.emplace(Collected{ contact_arrays::ContactBuffers(total, fields_), std::move(offsets),
                                           std::move(links) });
         } catch (...) {
-            fail(std::current_exception());
+            error_ = std::current_exception();
         }
     }
 
     // Phase 3 on one lane: claims configurations and copies their rows to the output.
     void run_copies() {
-        if (failed_ || !collected_) return;
+        if (!collected_) return;
         contact_arrays::ContactBuffers& buffers = collected_->buffers;
         const std::int64_t* offsets = collected_->offsets.get();
         std::size_t begin = 0;
@@ -829,10 +783,15 @@ private:
             }
     }
 
-    void fail(std::exception_ptr error) {
+    // Chunks are claimed in order and each lane visits its chunk in order. Earlier
+    // chunks are already in flight or done. Let them finish without replaying a
+    // validator. Release any displaced Python exception after dropping the lock.
+    void fail(std::size_t begin, std::exception_ptr error) {
         const std::scoped_lock lock(error_mutex_);
-        if (!error_) error_ = std::move(error);
-        failed_ = true;
+        if (begin < first_failed_chunk_.load(std::memory_order_relaxed)) {
+            std::swap(error_, error);
+            first_failed_chunk_.store(begin, std::memory_order_relaxed);
+        }
     }
 
     // After the graph, every lane idle: the stats, then the release policy.
@@ -897,7 +856,7 @@ private:
     std::vector<std::int32_t> seen_;  // number(): the objects met, in order of first appearance
     std::vector<std::int32_t> link_of_;  // number(): link_of_[o], object o's index in links
     std::optional<Collected> collected_;  // number(): the output, filled by phase 3
-    std::atomic<bool> failed_{ false };
+    std::atomic<std::size_t> first_failed_chunk_{ 0 };
     std::mutex error_mutex_;
     std::exception_ptr error_;
 };
@@ -920,15 +879,16 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "Workers claim chunks of `ContactTestEach.chunk` configurations on a shared pool.\n"
     "With one thread or fewer than `ContactTestEach.inline_below` configurations, the\n"
     "caller runs the batch inline. The GIL is released from cloning through the final\n"
-    "copy. A Python validator reacquires it for each callback. To reuse clones and\n"
+    "copy. A Python validator reacquires it for each callback. Callbacks can run out\n"
+    "of order. The earliest failing input row supplies the exception. To reuse clones and\n"
     "buffers between calls, keep a `ContactTestEach` handle.\n\n"
     "Args:\n"
     "    ids: K object ids (LinkId or str); an id this manager does not hold is skipped.\n"
     "    transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose\n"
     "        in configuration m.\n"
     "    request: The ContactRequest of every query.\n"
-    "    threads: Maximum parallelism, 1 to 1024 (default 1). The pool size and number of\n"
-    "        chunks also bound how many workers can run concurrently.\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Pool size and\n"
+    "        the number of chunks also limit concurrency.\n"
     "    full: Include all fields. By default `transform`, `cc_time`, `cc_type` and\n"
     "        `cc_transform` have zero rows.\n\n"
     "Returns:\n"
@@ -946,13 +906,14 @@ constexpr const char* SWEEP_TEST_EACH_DOC =
     "setCollisionObjectsTransform and calls contactTest once. No sweep joins adjacent rows.\n"
     "The manager stays unchanged. Workers use private clones and the same dynamic scheduling\n"
     "as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until\n"
-    "the call returns. The GIL is released for the batch, except for Python callbacks.\n\n"
+    "the call returns. The GIL is released for the batch, except for Python callbacks.\n"
+    "If multiple sweeps raise, the exception comes from the earliest failing input row.\n\n"
     "Args:\n"
     "    ids: K moving object IDs (LinkId or str), in column order.\n"
     "    starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.\n"
     "    ends: (M, K, 4, 4) float64 end poses in the same frame and order.\n"
     "    request: ContactRequest used for every sweep.\n"
-    "    threads: Maximum workers, 1 to 1024. Defaults to 1. Small batches run inline.\n\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Small batches run inline.\n\n"
     "Returns:\n"
     "    (arrays, offsets) with all ContactArrays fields and (M + 1,) int64 offsets. Sweep m\n"
     "    occupies rows offsets[m]:offsets[m + 1]. Each pair is ordered by link name, including\n"
@@ -1000,7 +961,9 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
 
 constexpr const char* CONTACT_TEST_EACH_RUN_DOC =
     "Contact test at each of M configurations, on the kept workers and clones.\n\n"
-    "Same arguments, result and errors as DiscreteContactManager.contactTest_each, without\n"
-    "`threads` (the handle's).";
+    "Same arguments, result and errors as DiscreteContactManager.contactTest_each.\n"
+    "Omit `threads` or pass None to use the configured workers. A value from 1 to 1024\n"
+    "limits this call to at most that many workers. It cannot enlarge the pool or change\n"
+    "the default for later calls.";
 
 }  // namespace contact_test_each

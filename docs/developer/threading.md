@@ -198,6 +198,44 @@ re-ranks a recording, for instance after the list changed.
   Python composite profile and a Python cost run on the task composer's worker threads while the
   main thread waits on the future. Without the release in `TaskComposerFuture.wait` this deadlocks.
 
+## Batch workers
+
+See [Taskflow in Tesseract](../user-guide/taskflow.md) for the Python entry points
+and how the planner and batch calls divide work.
+
+The [batch API](../user-guide/batched.md#split-rows-across-threads) is synchronous.
+`threads=None` is the default. It uses the process's available CPUs, up to 1024.
+The size threshold decides when to dispatch. It does not divide the available work
+into a fixed number of workers. An explicit `threads=1` keeps work on the caller.
+`common._common` owns the process-wide Taskflow executor. The other extension modules
+resolve two native operations from a named capsule at import with the GIL held.
+Dispatch needs no Python lookup. Keep the pointer local to each extension with
+`NB_HIDDEN`. On Linux, GCC can share the initialization guard for a function-local
+static across extensions while keeping the pointer separate. A second extension
+then skips the lookup and sees a null pointer.
+
+- FK, Jacobians, manipulability and Eigen computations give each task a contiguous range.
+  The caller waits for every task before reading the error slots in input order.
+  Keeping workers alive bounds the worker IDs seen by KDL, which retains a Jacobian
+  solver and a tree per distinct thread ID for the lifetime of the state solver.
+  Large environment FK calls use a state solver and a reusable link transform map per range.
+- Parallel IK copies the kinematic group once per lane. The copy clones the IK
+  plugin, so KDL workers never queue on one solver's iteration lock. As in collision
+  queries, a bounded number of tasks claim chunks dynamically. A run of difficult
+  poses can then use multiple workers. Taskflow's `for_each_index` uses the full
+  executor width, which can exceed this call's `threads` limit. Each pose writes
+  only its own solutions. On failure, stop new claims and join the earlier chunks
+  before choosing the first error in pose order.
+- One-shot collision queries submit their existing graph of tests, numbering and copies.
+  A `ContactTestEach` handle keeps its private executor, clones and scratch.
+- A worker entering another one-shot batch uses [Taskflow's cooperative execution](https://taskflow.github.io/taskflow/classtf_1_1Executor.html)
+  (`corun`). Blocking that worker on a child future can exhaust the pool. Release
+  the GIL before waiting, even for pure vector arithmetic, because a contact validator
+  on the same executor may need to enter Python.
+
+`tests/test_batch_executor.py` forces overlapping work, compares native thread IDs
+across extensions, nests batches on a busy pool and forces errors out of order.
+
 ## ThreadSanitizer on demand
 
 We keep [ThreadSanitizer (TSAN)](https://github.com/tesseract-robotics/tesseract_nanobind/actions/workflows/tsan.yml)

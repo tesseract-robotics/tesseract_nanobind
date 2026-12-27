@@ -149,6 +149,8 @@ kinematics:
       calcInvKin per pose of an (M, 4, 4) stack; the poses are checked and converted before the
       release, the output arrays built after it.
   module:
+    _visit_batch_ranges: A test rendezvous takes the GIL inside each range while the caller waits.
+    _visit_ik_chunks: A test visitor takes the GIL on a solver lane while the caller waits.
     checkKinematics: FK then IK for every working frame and tip link.
     calcManipulabilityVolume_each: One JacobiSVD per jacobian of an (M, 6, n) stack.
 
@@ -312,7 +314,18 @@ environment:
       Private test oracle (gh-183): joins a native thread that must take the GIL itself.
 
 common:
+  Isometry3d:
+    apply_points: >-
+      With multiple workers, wait without the GIL. The shared executor can be running
+      Python contact validators. The transform is copied before releasing the GIL.
+    apply_directions: See apply_points.
+    compose_each: See apply_points.
+    precompose_each: See apply_points.
   module:
+    apply_directions_each: A Python contact validator on the same batch pool may need the GIL.
+    orthonormality_residual_each: See apply_directions_each.
+    rotation_determinant_each: See apply_directions_each.
+    norm_each: See apply_directions_each.
     removeLogRecordHandler: >-
       Mandatory, not a speed-up: upstream waits for the handler's in-flight calls on other threads,
       which need the GIL to run a Python handler, so holding it here deadlocks.

@@ -4,6 +4,8 @@
 
 ### Breaking changes
 
+- **Batch calls use all available CPUs by default** ([#565](https://github.com/tesseract-robotics/tesseract_nanobind/pull/565)). Numeric batches and one-shot discrete and continuous `contactTest_each` now default to `threads=None`. Small inputs still run inline. Pass `threads=1` for serial execution, especially inside a Python worker pool. Contact validators may now run on worker threads and out of input order. Calls remain blocking and results stay in input order. `ContactTestEach.run` keeps the checker's configured limit.
+
 - **`JointWaypoint()` is constrained by default** — `JointWaypoint()` and `MoveInstruction.createJointWaypoint()` return a waypoint with `isConstrained() == True`, where it was `False`. The constructors that take joint values already defaulted to constrained. Call `setIsConstrained(False)` for a waypoint the planner may move.
 - **The raster tasks refuse a segment count they cannot lay out** — `RasterMotionTask` takes an odd number of segments, at least 3 (`from_start`, raster, (transition, raster)…, `to_end`), and `RasterOnlyMotionTask` an odd number (raster, (transition, raster)…). Any other count read out of bounds or dropped a segment; the task now fails with a message that states the layout and the count it got.
 - **`Node.addVar` raises `RuntimeError` on a node that is in a `NodesVariables`** — the variable set lays its nodes out when it is built, so a variable added later was never part of the problem.
