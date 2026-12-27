@@ -60,25 +60,17 @@ from tesseract_robotics.geometry import (
     Sphere,
     createMeshFromPath,
 )
-from tesseract_robotics.planning import Robot, TaskComposer
+from tesseract_robotics.planning import TaskComposer
 
 from ..contact_manager_backends import (
     CONTINUOUS_MANAGERS,
     ContactManager,
-    activate_manager,
     create_manager,
     evaluator_cases,
 )
-from ..planning_validity import JointGoal, assert_trajectory_valid
-from ..tesseract_motion_planners.test_trajopt_backends import (
-    GROUP,
-    OBSTACLE,
-    PIPELINE,
-    _profiles,
-    _program,
-    _robot,
-)
-from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
+from ..tesseract_motion_planners.test_trajopt_backends import GROUP, OBSTACLE, _robot
+from .planning_cases import benchmark_glass_upright
+from .planning_measurements import PlanningBenchmark, solve_timer
 
 # [m] Contact margin of every query but the mesh scene's: wide enough that the robot's link_5,
 # which stays 2.6 mm clear of the sphere halfway through the motion, is a reported pair and not
@@ -91,11 +83,6 @@ CONTACT_MARGIN_M = 0.05
 MESH_MARGIN_M = 0.0
 # Untimed queries before each benchmark: the first ones build bounding-volume trees and caches.
 WARMUP_QUERIES = 20
-# Timed plans per manager, after one untimed warm-up plan. The report takes the minimum, which a
-# loaded machine reaches only if some rounds run undisturbed; a plan takes 10-50 ms, so 50 rounds
-# cost at most 2.5 s per manager.
-PLAN_ROUNDS = 50
-
 # [m] Centre-to-centre spacing of the primitives along x: more than the largest pair of extents
 # (0.28 m half-diagonal of the 0.4 m box, twice) plus the margin, so only stacked pairs touch.
 PRIMITIVE_SPACING_M = 1.0
@@ -403,21 +390,4 @@ def test_glass_upright_plan(
     evaluator: CollisionEvaluatorType,
     manager_name: str,
 ) -> None:
-    robot = _robot()
-    activate_manager(robot.env, manager_name)
-    program = _program(robot)
-    profiles = _profiles(evaluator)
-    start = dict(zip(robot.get_joint_names(GROUP), START_JOINTS_RAD, strict=True))
-    goal = JointGoal.build(END_JOINTS_RAD)
-
-    benchmark.group = "glass-upright TrajOpt"
-    benchmark.extra_info.update(kind="plan", evaluator=evaluator.name, manager=manager_name)
-
-    def run(round_: PlanningRound) -> None:
-        scene = Robot.build(robot.env.clone())
-        round_.solve(
-            lambda: composer.plan(robot, program, pipeline=PIPELINE, profiles=profiles),
-            lambda result: assert_trajectory_valid(scene, result, goal, group=GROUP, start=start),
-        )
-
-    benchmark_plans(benchmark, run, rounds=PLAN_ROUNDS)
+    benchmark_glass_upright(benchmark, composer, evaluator, manager_name)

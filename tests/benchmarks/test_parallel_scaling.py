@@ -25,44 +25,12 @@ Or use:   ./scripts/run_scaling_benchmarks.sh
 
 import pytest
 
-from tesseract_robotics.planning import Robot, TaskComposer
+from tesseract_robotics.planning import TaskComposer
 
-from ..planning_validity import assert_trajectory_valid
-from .freespace_problems import GOAL, JOINT_START, freespace_problem, freespace_profiles
-from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
-
-# OMPL's budget with optimize=True: it runs to this limit, so it bounds the timed call (s).
-OPTIMIZE_PLANNING_TIME_S = 2.0
-# OMPL's budget with optimize=False: a ceiling only, the first solution ends the call (s).
-FIRST_SOLUTION_TIMEOUT_S = 30.0
+from .planning_cases import benchmark_freespace
+from .planning_measurements import PlanningBenchmark, solve_timer
 
 pytestmark = pytest.mark.benchmark(timer=solve_timer)
-
-
-def _benchmark_freespace(
-    benchmark: PlanningBenchmark,
-    composer: TaskComposer,
-    num_planners: int,
-    num_obstacles: int,
-    *,
-    optimize: bool,
-) -> None:
-    robot, program = freespace_problem(num_obstacles)
-    start = dict(zip(robot.get_joint_names("manipulator"), JOINT_START, strict=True))
-    budget = OPTIMIZE_PLANNING_TIME_S if optimize else FIRST_SOLUTION_TIMEOUT_S
-    profiles = freespace_profiles(num_planners, optimize, budget)
-    benchmark.extra_info.update(
-        num_planners=num_planners, num_obstacles=num_obstacles, planning_time_s=budget
-    )
-
-    def run(round_: PlanningRound) -> None:
-        scene = Robot.build(robot.env.clone())
-        round_.solve(
-            lambda: composer.plan(robot, program, pipeline="FreespacePipeline", profiles=profiles),
-            lambda result: assert_trajectory_valid(scene, result, GOAL, start=start),
-        )
-
-    benchmark_plans(benchmark, run)
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +48,7 @@ class TestOptimizeModeScaling:
     ) -> None:
         """optimize=True with `num_planners` parallel planners."""
         benchmark.extra_info["mode"] = "optimize=True"
-        _benchmark_freespace(benchmark, composer, num_planners, 1, optimize=True)
+        benchmark_freespace(benchmark, composer, num_planners, 1, optimize=True)
 
 
 class TestFirstSolutionScaling:
@@ -92,7 +60,7 @@ class TestFirstSolutionScaling:
     ) -> None:
         """optimize=False with `num_planners` parallel planners."""
         benchmark.extra_info["mode"] = "optimize=False"
-        _benchmark_freespace(benchmark, composer, num_planners, 1, optimize=False)
+        benchmark_freespace(benchmark, composer, num_planners, 1, optimize=False)
 
 
 class TestHarderProblemScaling:
@@ -113,7 +81,7 @@ class TestHarderProblemScaling:
     ) -> None:
         """Test how problem difficulty affects parallel scaling."""
         benchmark.extra_info["mode"] = "optimize=False"
-        _benchmark_freespace(benchmark, composer, num_planners, num_obstacles, optimize=False)
+        benchmark_freespace(benchmark, composer, num_planners, num_obstacles, optimize=False)
 
 
 class TestScalingSummary:
@@ -130,4 +98,4 @@ class TestScalingSummary:
     ) -> None:
         """Side-by-side comparison of modes."""
         benchmark.extra_info["mode"] = mode
-        _benchmark_freespace(benchmark, composer, num_planners, 3, optimize=mode == "optimize")
+        benchmark_freespace(benchmark, composer, num_planners, 3, optimize=mode == "optimize")

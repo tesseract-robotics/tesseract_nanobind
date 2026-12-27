@@ -18,10 +18,9 @@ from tesseract_robotics.planning import (
 from tesseract_robotics.planning.composer import PlanningResult, TrajectoryPoint
 
 from .benchmarks import planning_measurements, planning_requests
-from .benchmarks import test_collision_backend_benchmarks as glass
-from .benchmarks import test_parallel_scaling as scaling
 from .benchmarks.conftest import BenchmarkRow, pytest_benchmark_group_stats
 from .benchmarks.freespace_problems import GOAL, JOINT_END, JOINT_START, freespace_problem
+from .benchmarks.planning_cases import GLASS_ROUNDS, benchmark_freespace, benchmark_glass_upright
 from .benchmarks.planning_measurements import (
     PlanningBenchmarkError,
     PlanningRound,
@@ -285,12 +284,12 @@ def test_direct_benchmark_checks_every_measured_plan(
     benchmark = _Benchmark()
     with pytest.raises(PlanningBenchmarkError, match=r"round 2.*first state"):
         if case == "glass":
-            glass.test_glass_upright_plan(
+            benchmark_glass_upright(
                 benchmark, composer, CollisionEvaluatorType.DISCRETE, DISCRETE_MANAGERS[0]
             )
         else:
-            scaling.TestFirstSolutionScaling().test_optimize_false(benchmark, composer, 1)
-    rounds = glass.PLAN_ROUNDS if case == "glass" else planning_measurements.DEFAULT_ROUNDS
+            benchmark_freespace(benchmark, composer, 1, 1, optimize=False)
+    rounds = GLASS_ROUNDS if case == "glass" else planning_measurements.DEFAULT_ROUNDS
     assert calls == rounds + 1
     assert benchmark.extra_info["attempts"] == rounds
     assert benchmark.extra_info["valid_plans"] == rounds - 1
