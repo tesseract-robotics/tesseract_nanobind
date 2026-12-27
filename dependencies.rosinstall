@@ -17,9 +17,10 @@
     # octrees and leaf names in every octree contact (#492, tesseract#1356), Bullet's one-element
     # pools, its active list applied to links added after it, its error naming a link that cannot
     # be swept, FCL checking a pair in the order of its links, and #1459's tolerance for octree
-    # leaves, + regression tests. Branch nanobind-pin/3b03871a on the fork.
+    # leaves, + regression tests. Also carries #1467 for empty Bullet Simple queries.
+    # Branch fix/nanobind-bullet-simple-empty on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: 3b03871a1271c70eb4b29d9fd2239119bc4b4a16
+    version: cc7b3f1318441431da8f7cfe74383bd68b91a0d7
 - git:
     local-name: tesseract_planning
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
