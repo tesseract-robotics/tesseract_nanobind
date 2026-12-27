@@ -11,13 +11,10 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: prefix-dev/setup-pixi@v0.8.0
+  - uses: ./tesseract_nanobind/.github/actions/setup-pixi
     with:
-      pixi-version: v0.70.1
       manifest-path: tesseract_nanobind/pyproject.toml
       environments: wheel-openmp
-      locked: true
-      cache: true
   - name: install wheel in conda OpenMP consumer
     shell: bash
     working-directory: tesseract_nanobind

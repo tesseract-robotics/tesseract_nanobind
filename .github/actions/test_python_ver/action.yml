@@ -14,7 +14,7 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: actions/setup-python@v6
+  - uses: actions/setup-python@v7
     id: python
     with:
       python-version: ${{ inputs.python_version }}

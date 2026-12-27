@@ -6,7 +6,7 @@
 - an exact [build-system] pin (nanobind): rewritten in [build-system].requires and in its pixi
   entry together, since ``pixi upgrade`` would loosen the pixi one to a range and the committed
   stubs are the output of exactly one version (gh-159);
-- release tags in dependencies.rosinstall, the vcpkg baseline and GitHub Action refs: rewritten
+- release tags in dependencies.rosinstall, the vcpkg baseline, the Pixi CLI and GitHub Action refs: rewritten
   on the line deps-outdated reports;
 - commit pins (the fork integration branches) are listed, not moved: rebase the branch, then pin
   its new head.
@@ -54,7 +54,7 @@ def _newest(pin: Pin) -> str | None:
         return (
             stable if pin.specifier.startswith("==") and stable and stable != pin.current else None
         )
-    if pin.kind in (Kind.SOURCE_TAG, Kind.VCPKG, Kind.ACTION):
+    if pin.kind in (Kind.SOURCE_TAG, Kind.VCPKG, Kind.ACTION, Kind.CI_TOOL):
         parsed = deps_latest.split_version(pin.current)
         if parsed is None:
             return None
@@ -105,19 +105,21 @@ def _lock_command() -> list[str]:
 
 def upgrade(names: list[str]) -> int:
     wanted = {pins.normalize(n) for n in names}
-    selected = lambda name: not wanted or pins.normalize(name) in wanted  # noqa: E731
     exact = _exact_build_pins()
     pixi_names = {pins.normalize(p.name): p.name for p in pins.pixi_pins(pins.load())}
 
-    pixi_targets = [pixi_names[n] for n in sorted(wanted & pixi_names.keys() - exact.keys())]
-    if not wanted or pixi_targets:
+    # Pixi rejects explicit package names together with --exclude.
+    pixi_targets = [pixi_names[n] for n in sorted((wanted & pixi_names.keys()) - exact.keys())]
+    if pixi_targets:
+        _run(["pixi", "upgrade", *pixi_targets])
+    elif not wanted:
         excludes = [arg for name in exact for arg in ("--exclude", pixi_names.get(name, name))]
-        _run(["pixi", "upgrade", *pixi_targets, *excludes])
+        _run(["pixi", "upgrade", *excludes])
 
     moved: set[Kind] = set()
     nanobind_moved = False
     for pin in deps_sources.collect():
-        if not selected(pin.name):
+        if wanted and pins.normalize(pin.name) not in wanted:
             continue
         if pin.kind is Kind.SOURCE_COMMIT:
             print(
@@ -168,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         return upgrade(args.names)
     except (
         RewriteError,
+        StepError,
         deps_latest.UpstreamError,
         deps_sources.SourceError,
         pins.PinError,
