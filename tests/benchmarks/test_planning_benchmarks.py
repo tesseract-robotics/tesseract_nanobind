@@ -1,8 +1,8 @@
 """
 Planning performance benchmarks using pytest-benchmark.
 
-Each benchmark validates the result it times: a run that returns an unusable trajectory fails
-instead of recording a fast time.
+Each round runs the example and measures only its planning calls. Each returned trajectory
+is checked against the scene and request of its call before the example continues.
 
 Run with: pytest tests/benchmarks/ --benchmark-only -v
 Compare runs: pytest tests/benchmarks/ --benchmark-compare
@@ -10,97 +10,72 @@ Save JSON: pytest tests/benchmarks/ --benchmark-only --benchmark-json=results.js
 """
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import pytest
 
-from tesseract_robotics.examples import (
-    basic_cartesian_example,
-    car_seat_example,
-    chain_example,
-    freespace_hybrid_example,
-    freespace_ompl_example,
-    glass_upright_example,
-    online_planning_example,
-    pick_and_place_example,
-    raster_example,
-)
-from tesseract_robotics.planning import Robot, TaskComposer
+from tesseract_robotics.examples.basic_cartesian_example import run as basic_cartesian_example
+from tesseract_robotics.examples.car_seat_example import run as car_seat_example
+from tesseract_robotics.examples.chain_example import run as chain_example
+from tesseract_robotics.examples.freespace_hybrid_example import run as freespace_hybrid_example
+from tesseract_robotics.examples.freespace_ompl_example import run as freespace_ompl_example
+from tesseract_robotics.examples.glass_upright_example import run as glass_upright_example
+from tesseract_robotics.examples.online_planning_example import run as online_planning_example
+from tesseract_robotics.examples.pick_and_place_example import run as pick_and_place_example
+from tesseract_robotics.examples.raster_example import run as raster_example
+from tesseract_robotics.planning import TaskComposer
 
-from ..planning_validity import assert_trajectory_valid
 from .plan_each_cases import CLEAR, WORKERS, make_scene, planning_call, validate_path
+from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
+from .planning_requests import check_plans
 
 
 @dataclass(frozen=True)
 class Case:
-    """A planning example and how to validate what it returns.
+    """A planning example and whether its pick phase deliberately makes contact."""
 
-    Attributes:
-        run: The example's `run` function.
-        group: Kinematic group its trajectory moves.
-        check_collision: False where the environment changes during the run, so no single
-            final environment is the one the trajectory was planned in.
-    """
-
-    run: object
-    group: str = "manipulator"
-    check_collision: bool = True
+    run: Callable[..., object]
+    pick_contact: bool = False
 
     def __str__(self) -> str:
         return self.run.__module__.rsplit(".", 1)[-1]
 
 
-def assert_outcome_valid(case: Case, outcome: dict) -> None:
-    """Validate every trajectory an example's `run()` returned."""
-    kwargs = {"group": case.group, "check_collision": case.check_collision}
-    if "result" in outcome:
-        assert_trajectory_valid(outcome["robot"], outcome["result"], **kwargs)
-    elif "trajectories" in outcome:
-        for result in outcome["trajectories"]:
-            assert_trajectory_valid(outcome["robot"], result, **kwargs)
-    else:
-        # Two phases: the pick was planned before the part was attached to the tool.
-        # The pick ends with the tool at the part by design: its contact is not a fault.
-        pick_kwargs = {**kwargs, "check_collision": False}
-        assert_trajectory_valid(
-            Robot.build(outcome["pick_env"]), outcome["pick_result"], **pick_kwargs
-        )
-        assert_trajectory_valid(outcome["robot"], outcome["place_result"], **kwargs)
-
-
-# Every planning example. `scene_graph_example` plans nothing; the 9-DOF puzzle piece moves a
-# joint group without a kinematic group, which `assert_trajectory_valid` cannot check, so
-# `test_examples.py` times and validates it instead.
 EXAMPLES = [
     Case(freespace_ompl_example),
-    Case(pick_and_place_example),
-    Case(car_seat_example),
+    Case(pick_and_place_example, pick_contact=True),
+    Case(car_seat_example, pick_contact=True),
     Case(glass_upright_example),
     Case(basic_cartesian_example),
     Case(raster_example),
-    # The human moves between plans, so the final environment is not the planned one.
-    Case(online_planning_example, check_collision=False),
+    Case(online_planning_example),
     Case(chain_example),
     Case(freespace_hybrid_example),
 ]
 
 
 @pytest.fixture(scope="module")
-def composer():
+def composer() -> TaskComposer:
     """One composer for the module, so rounds time planning, not plugin loading."""
     return TaskComposer.from_config()
 
 
+@pytest.mark.benchmark(timer=solve_timer)
 class TestExampleBenchmarks:
     """Benchmark planning examples with default settings."""
 
     @pytest.mark.parametrize("case", EXAMPLES, ids=str)
-    def test_default(self, benchmark, case, composer):
-        """Time each example's run() function with default pipeline."""
-        outcome = benchmark(case.run, composer=composer)
-        assert_outcome_valid(case, outcome)
-        benchmark.extra_info["example"] = str(case)
-        benchmark.extra_info["cpus"] = os.cpu_count()
+    def test_default(
+        self, benchmark: PlanningBenchmark, case: Case, composer: TaskComposer
+    ) -> None:
+        benchmark.extra_info.update(example=str(case), cpus=os.cpu_count())
+
+        def run(round_: PlanningRound) -> None:
+            with check_plans(composer, round_, pick_contact=case.pick_contact):
+                case.run(composer=composer)
+
+        benchmark_plans(benchmark, run)
 
 
 @pytest.mark.parametrize("pipeline", ["TrajOptPipeline", "OMPLPipeline"])
@@ -121,6 +96,7 @@ def test_independent_plans(benchmark, pipeline, count, batched):
 FREESPACE_EXAMPLES = [Case(freespace_ompl_example), Case(freespace_hybrid_example)]
 
 
+@pytest.mark.benchmark(timer=solve_timer)
 class TestOMPLScaling:
     """Benchmark the freespace examples with OMPL parallel planners at different CPU counts.
 
@@ -130,12 +106,15 @@ class TestOMPLScaling:
 
     @pytest.mark.parametrize("case", FREESPACE_EXAMPLES, ids=str)
     @pytest.mark.parametrize("num_planners", [1, 2, 4, 8])
-    def test_scaling(self, benchmark, case, num_planners, composer):
-        """Time examples with FreespacePipeline and varying planner counts."""
-        outcome = benchmark(
-            case.run, pipeline="FreespacePipeline", num_planners=num_planners, composer=composer
+    def test_scaling(
+        self, benchmark: PlanningBenchmark, case: Case, num_planners: int, composer: TaskComposer
+    ) -> None:
+        benchmark.extra_info.update(
+            example=str(case), num_planners=num_planners, cpus=os.cpu_count()
         )
-        assert_outcome_valid(case, outcome)
-        benchmark.extra_info["example"] = str(case)
-        benchmark.extra_info["num_planners"] = num_planners
-        benchmark.extra_info["cpus"] = os.cpu_count()
+
+        def run(round_: PlanningRound) -> None:
+            with check_plans(composer, round_):
+                case.run(pipeline="FreespacePipeline", num_planners=num_planners, composer=composer)
+
+        benchmark_plans(benchmark, run)

@@ -1,13 +1,31 @@
 # Benchmarks
 
-Run serially with `pixi run test-benchmark` (pytest-benchmark disables itself under xdist).
-Every planning benchmark validates the result it times with `assert_trajectory_valid`; a fast
-but unusable trajectory fails. The batched-API benchmark times calls whose results the normal
-suite checks bitwise against the loop.
+Run `pixi run test-benchmark` for timings. Under xdist the benchmark plugin makes one
+untimed call. The same motion checks run in either mode.
+
+Planning cases use one warm-up and fixed rounds without calibration. A round sums the
+wall time of its `TaskComposer.plan` calls. Before each call the test captures the named
+start, target and a copy of the scene. After each call it checks that exact result before
+the next phase can use it. These checks stay outside the solve timer. Each online request
+plans from the original pose with the person at that iteration's location.
+
+The JSON `extra_info` records attempts, valid plans, failures, timeouts and elapsed solve
+seconds. Valid plans per second uses the time of **all** measured attempts, including
+failures. Only an explicit timeout counts as a timeout. The `unchecked` field records
+the omitted collision check for intentional contact during a pick. A missing named start
+or an uncheckable target fails the benchmark. A failed case reports the offending round,
+solve, request and counts in the test failure and publishes no timing row.
+
+The trajectory check rejects reported cast contacts at the configured joint-space step.
+It cannot establish continuous geometric clearance. See [the validator](../planning_validity.py)
+and [the CI mutations](../test_planning_measurements.py).
+
+The batched-API benchmark times calls whose results the normal suite checks bitwise against
+the loop.
 
 | File | What it times |
 |---|---|
-| `test_planning_benchmarks.py` | Each planning example's `run()`, and the freespace examples at 1, 2, 4 and 8 OMPL planners |
+| `test_planning_benchmarks.py` | Sum of solve times per example run, and the freespace examples at 1, 2, 4 and 8 OMPL planners |
 | `test_parallel_scaling.py` | OMPL planner count against solve time on a sphere-obstacle freespace problem, with `optimize=True` and `optimize=False` |
 | `test_qp_solver_scaling.py` | Independent QP solves (OSQP, PIQP) from a pool of 4 and 8 threads against a loop; asserts 3x on 4 threads for QPs of 1 ms and more, and bit-identical solutions |
 | `test_pose_accessors.py` | `Pose` scalar accessors; asserts the ratios the `transforms.py` perf note claims |

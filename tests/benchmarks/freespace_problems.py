@@ -13,10 +13,12 @@ from tesseract_robotics.collision import (
     ContactResultVector,
     ContactTestType,
 )
+from tesseract_robotics.command_language import ProfileDictionary
 from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.planning import (
     JointTarget,
     MotionProgram,
+    PlanningResult,
     Pose,
     Robot,
     TaskComposer,
@@ -58,12 +60,16 @@ def assert_state_collision_free(robot: Robot, joint_names: list[str], joints: np
     manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
     results = ContactResultVector()
     contacts.flattenMoveResults(results)
-    hits = [(list(r.link_ids), r.distance) for r in results if r.distance < COLLISION_DISTANCE_M]
+    hits = [
+        (list(results[i].link_ids), results[i].distance)
+        for i in range(len(results))
+        if results[i].distance < COLLISION_DISTANCE_M
+    ]
     if hits:
         raise FixtureStateInCollisionError(f"{joints} collides: {hits}")
 
 
-def setup_robot_with_obstacles(num_obstacles: int = 1):
+def setup_robot_with_obstacles(num_obstacles: int = 1) -> Robot:
     """Create robot with configurable obstacle count for difficulty scaling."""
     robot = Robot.from_tesseract_support(
         "lbr_iiwa_14_r820", GeneralResourceLocator(paths=[get_tesseract_resource_path()])
@@ -90,7 +96,7 @@ def setup_robot_with_obstacles(num_obstacles: int = 1):
     return robot
 
 
-def freespace_problem(num_obstacles: int = 1):
+def freespace_problem(num_obstacles: int = 1) -> tuple[Robot, MotionProgram]:
     """Robot with obstacles and its start-to-end freespace program, built outside the timer."""
     robot = setup_robot_with_obstacles(num_obstacles)
     joint_names = robot.get_joint_names("manipulator")
@@ -108,6 +114,18 @@ def freespace_problem(num_obstacles: int = 1):
     return robot, program
 
 
+def freespace_profiles(
+    num_planners: int, optimize: bool, planning_time: float
+) -> ProfileDictionary:
+    """Build profiles before entering a timed planning call."""
+    return create_freespace_pipeline_profiles(
+        num_planners=num_planners,
+        planning_time=planning_time,
+        optimize=optimize,
+        max_solutions=MAX_SOLUTIONS_OPTIMIZE if optimize else MAX_SOLUTIONS_FIRST,
+    )
+
+
 def plan_freespace(
     composer: TaskComposer,
     robot: Robot,
@@ -115,13 +133,7 @@ def plan_freespace(
     num_planners: int = 1,
     optimize: bool = True,
     planning_time: float = 5.0,
-):
+) -> PlanningResult:
     """Plan freespace motion with configurable settings; the caller validates the result."""
-    profiles = create_freespace_pipeline_profiles(
-        num_planners=num_planners,
-        planning_time=planning_time,
-        optimize=optimize,
-        max_solutions=MAX_SOLUTIONS_OPTIMIZE if optimize else MAX_SOLUTIONS_FIRST,
-    )
-
+    profiles = freespace_profiles(num_planners, optimize, planning_time)
     return composer.plan(robot, program, pipeline="FreespacePipeline", profiles=profiles)

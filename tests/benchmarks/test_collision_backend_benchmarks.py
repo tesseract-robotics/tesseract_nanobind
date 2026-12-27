@@ -34,6 +34,7 @@ the results are in docs/developer/collision-backend-benchmarks.md.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 import pytest
@@ -54,12 +55,12 @@ from tesseract_robotics.geometry import (
     Capsule,
     Cone,
     Cylinder,
-    GeometriesConst,
     Geometry,
+    Mesh,
     Sphere,
     createMeshFromPath,
 )
-from tesseract_robotics.planning import TaskComposer
+from tesseract_robotics.planning import Robot, TaskComposer
 
 from ..contact_manager_backends import (
     CONTINUOUS_MANAGERS,
@@ -77,6 +78,7 @@ from ..tesseract_motion_planners.test_trajopt_backends import (
     _program,
     _robot,
 )
+from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
 
 # [m] Contact margin of every query but the mesh scene's: wide enough that the robot's link_5,
 # which stays 2.6 mm clear of the sphere halfway through the motion, is a reported pair and not
@@ -129,15 +131,13 @@ def _primitives() -> list[Geometry]:
     ]
 
 
-def _sphere_mesh() -> Geometry:
+def _sphere_mesh() -> Mesh:
     (mesh,) = createMeshFromPath(str(get_tesseract_support_path() / "meshes" / "sphere_p25m.ply"))
     return mesh
 
 
 def _add(manager: ContactManager, name: str, shape: Geometry) -> None:
-    shapes = GeometriesConst()
-    shapes.append(shape)
-    assert manager.addCollisionObject(name, 0, shapes, [_pose()])
+    assert manager.addCollisionObject(name, 0, [shape], [_pose()])
 
 
 @dataclass(frozen=True)
@@ -156,7 +156,7 @@ class Scene:
 
 
 def _pairs(*pairs: tuple[str, str]) -> frozenset[tuple[str, str]]:
-    return frozenset(tuple(sorted(pair)) for pair in pairs)
+    return frozenset((min(a, b), max(a, b)) for a, b in pairs)
 
 
 ROBOT_PAIRS = _pairs(*((f"link_{i}", OBSTACLE) for i in (5, 6, 7)))
@@ -172,11 +172,12 @@ def _robot_scene(manager_name: str, cast: bool) -> Scene:
     halfway = env.getLinkTransforms(
         names, 0.5 * (np.array(START_JOINTS_RAD) + np.array(END_JOINTS_RAD))
     )
+    manager: ContactManager
     if cast:
-        manager = env.getContinuousContactManager(manager_name)
+        manager = continuous = env.getContinuousContactManager(manager_name)
 
         def move() -> None:
-            manager.setCollisionObjectsTransform(active, start, end)
+            continuous.setCollisionObjectsTransform(active, start, end)
     else:
         manager = env.getDiscreteContactManager(manager_name)
 
@@ -262,12 +263,26 @@ def _query(scene: Scene, results: ContactResultMap, request: ContactRequest) -> 
 
 
 def _reported(results: ContactResultMap) -> frozenset[tuple[str, str]]:
+    contacts = results.flattenCopyResults()
     return _pairs(
-        *((a.name(), b.name()) for a, b in (c.link_ids for c in results.flattenCopyResults()))
+        *((a.name(), b.name()) for a, b in (contacts[i].link_ids for i in range(len(contacts))))
     )
 
 
-def _bench_query(benchmark, factory, scene_name, manager_name, test_type) -> None:
+class QueryBenchmark(Protocol):
+    group: str | None
+    extra_info: dict[str, object]
+
+    def __call__(self, target: Callable[..., None], *args: object) -> object: ...
+
+
+def _bench_query(
+    benchmark: QueryBenchmark,
+    factory: ContactManagersPluginFactory,
+    scene_name: str,
+    manager_name: str,
+    test_type: ContactTestType,
+) -> None:
     scene = _scene(factory, scene_name, manager_name)
     request = ContactRequest(test_type)
     results = ContactResultMap()
@@ -280,7 +295,8 @@ def _bench_query(benchmark, factory, scene_name, manager_name, test_type) -> Non
     else:
         assert reported == scene.pairs, (manager_name, sorted(reported))
         # Every scene puts a pair into penetration: a backend that reports none did less work.
-        deepest = min(c.distance for c in results.flattenCopyResults())
+        contacts = results.flattenCopyResults()
+        deepest = min(contacts[i].distance for i in range(len(contacts)))
         assert deepest < 0.0, (manager_name, deepest)
 
     benchmark.group = f"{scene_name} {test_type.name}"
@@ -301,7 +317,12 @@ def _move(scene: Scene, results: ContactResultMap) -> None:
     scene.move()
 
 
-def _bench_move(benchmark, factory, scene_name, manager_name) -> None:
+def _bench_move(
+    benchmark: QueryBenchmark,
+    factory: ContactManagersPluginFactory,
+    scene_name: str,
+    manager_name: str,
+) -> None:
     """The timed query without `contactTest`: the share of each query that is not the test."""
     scene = _scene(factory, scene_name, manager_name)
     results = ContactResultMap()
@@ -322,28 +343,46 @@ def _bench_move(benchmark, factory, scene_name, manager_name) -> None:
 
 
 @pytest.mark.parametrize("scene_name", DISCRETE_SCENES)
-def test_discrete_move(benchmark, contact_manager_factory, scene_name, discrete_manager_name):
+def test_discrete_move(
+    benchmark: QueryBenchmark,
+    contact_manager_factory: ContactManagersPluginFactory,
+    scene_name: str,
+    discrete_manager_name: str,
+) -> None:
     _bench_move(benchmark, contact_manager_factory, scene_name, discrete_manager_name)
 
 
 @pytest.mark.parametrize("scene_name", CONTINUOUS_SCENES)
-def test_cast_move(benchmark, contact_manager_factory, scene_name, continuous_manager_name):
+def test_cast_move(
+    benchmark: QueryBenchmark,
+    contact_manager_factory: ContactManagersPluginFactory,
+    scene_name: str,
+    continuous_manager_name: str,
+) -> None:
     _bench_move(benchmark, contact_manager_factory, scene_name, continuous_manager_name)
 
 
 @pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
 @pytest.mark.parametrize("scene_name", DISCRETE_SCENES)
 def test_discrete_query(
-    benchmark, contact_manager_factory, scene_name, test_type, discrete_manager_name
-):
+    benchmark: QueryBenchmark,
+    contact_manager_factory: ContactManagersPluginFactory,
+    scene_name: str,
+    test_type: ContactTestType,
+    discrete_manager_name: str,
+) -> None:
     _bench_query(benchmark, contact_manager_factory, scene_name, discrete_manager_name, test_type)
 
 
 @pytest.mark.parametrize("test_type", TEST_TYPES, ids=lambda t: t.name)
 @pytest.mark.parametrize("scene_name", CONTINUOUS_SCENES)
 def test_cast_query(
-    benchmark, contact_manager_factory, scene_name, test_type, continuous_manager_name
-):
+    benchmark: QueryBenchmark,
+    contact_manager_factory: ContactManagersPluginFactory,
+    scene_name: str,
+    test_type: ContactTestType,
+    continuous_manager_name: str,
+) -> None:
     _bench_query(benchmark, contact_manager_factory, scene_name, continuous_manager_name, test_type)
 
 
@@ -357,19 +396,28 @@ def composer() -> TaskComposer:
     ("evaluator", "manager_name"),
     evaluator_cases(CollisionEvaluatorType.DISCRETE, CollisionEvaluatorType.CONTINUOUS),
 )
-def test_glass_upright_plan(benchmark, composer, evaluator, manager_name):
+@pytest.mark.benchmark(timer=solve_timer)
+def test_glass_upright_plan(
+    benchmark: PlanningBenchmark,
+    composer: TaskComposer,
+    evaluator: CollisionEvaluatorType,
+    manager_name: str,
+) -> None:
     robot = _robot()
     activate_manager(robot.env, manager_name)
     program = _program(robot)
     profiles = _profiles(evaluator)
+    start = dict(zip(robot.get_joint_names(GROUP), START_JOINTS_RAD, strict=True))
+    goal = JointGoal.build(END_JOINTS_RAD)
 
     benchmark.group = "glass-upright TrajOpt"
     benchmark.extra_info.update(kind="plan", evaluator=evaluator.name, manager=manager_name)
-    result = benchmark.pedantic(
-        composer.plan,
-        args=(robot, program),
-        kwargs={"pipeline": PIPELINE, "profiles": profiles},
-        rounds=PLAN_ROUNDS,
-        warmup_rounds=1,
-    )
-    assert_trajectory_valid(robot, result, JointGoal(np.array(END_JOINTS_RAD)), group=GROUP)
+
+    def run(round_: PlanningRound) -> None:
+        scene = Robot.build(robot.env.clone())
+        round_.solve(
+            lambda: composer.plan(robot, program, pipeline=PIPELINE, profiles=profiles),
+            lambda result: assert_trajectory_valid(scene, result, goal, group=GROUP, start=start),
+        )
+
+    benchmark_plans(benchmark, run, rounds=PLAN_ROUNDS)

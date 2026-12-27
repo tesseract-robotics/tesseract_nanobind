@@ -25,19 +25,48 @@ Or use:   ./scripts/run_scaling_benchmarks.sh
 
 import pytest
 
-from tesseract_robotics.planning import TaskComposer
+from tesseract_robotics.planning import Robot, TaskComposer
 
 from ..planning_validity import assert_trajectory_valid
-from .freespace_problems import GOAL, freespace_problem, plan_freespace
+from .freespace_problems import GOAL, JOINT_START, freespace_problem, freespace_profiles
+from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
 
 # OMPL's budget with optimize=True: it runs to this limit, so it bounds the timed call (s).
 OPTIMIZE_PLANNING_TIME_S = 2.0
 # OMPL's budget with optimize=False: a ceiling only, the first solution ends the call (s).
 FIRST_SOLUTION_TIMEOUT_S = 30.0
 
+pytestmark = pytest.mark.benchmark(timer=solve_timer)
+
+
+def _benchmark_freespace(
+    benchmark: PlanningBenchmark,
+    composer: TaskComposer,
+    num_planners: int,
+    num_obstacles: int,
+    *,
+    optimize: bool,
+) -> None:
+    robot, program = freespace_problem(num_obstacles)
+    start = dict(zip(robot.get_joint_names("manipulator"), JOINT_START, strict=True))
+    budget = OPTIMIZE_PLANNING_TIME_S if optimize else FIRST_SOLUTION_TIMEOUT_S
+    profiles = freespace_profiles(num_planners, optimize, budget)
+    benchmark.extra_info.update(
+        num_planners=num_planners, num_obstacles=num_obstacles, planning_time_s=budget
+    )
+
+    def run(round_: PlanningRound) -> None:
+        scene = Robot.build(robot.env.clone())
+        round_.solve(
+            lambda: composer.plan(robot, program, pipeline="FreespacePipeline", profiles=profiles),
+            lambda result: assert_trajectory_valid(scene, result, GOAL, start=start),
+        )
+
+    benchmark_plans(benchmark, run)
+
 
 @pytest.fixture(scope="module")
-def composer():
+def composer() -> TaskComposer:
     """One composer for the module, so the plugin load (#137) stays out of the timed call."""
     return TaskComposer.from_config()
 
@@ -46,42 +75,24 @@ class TestOptimizeModeScaling:
     """Planner count vs solve time with optimize=True (planning_time 2 s)."""
 
     @pytest.mark.parametrize("num_planners", [1, 2, 4, 8])
-    def test_optimize_true(self, benchmark, composer, num_planners):
+    def test_optimize_true(
+        self, benchmark: PlanningBenchmark, composer: TaskComposer, num_planners: int
+    ) -> None:
         """optimize=True with `num_planners` parallel planners."""
-        robot, program = freespace_problem(1)
-        result = benchmark(
-            plan_freespace,
-            composer,
-            robot,
-            program,
-            num_planners=num_planners,
-            optimize=True,
-            planning_time=OPTIMIZE_PLANNING_TIME_S,
-        )
-        assert_trajectory_valid(robot, result, GOAL)
         benchmark.extra_info["mode"] = "optimize=True"
-        benchmark.extra_info["num_planners"] = num_planners
+        _benchmark_freespace(benchmark, composer, num_planners, 1, optimize=True)
 
 
 class TestFirstSolutionScaling:
     """Planner count vs solve time with optimize=False (first solution wins)."""
 
     @pytest.mark.parametrize("num_planners", [1, 2, 4, 8])
-    def test_optimize_false(self, benchmark, composer, num_planners):
+    def test_optimize_false(
+        self, benchmark: PlanningBenchmark, composer: TaskComposer, num_planners: int
+    ) -> None:
         """optimize=False with `num_planners` parallel planners."""
-        robot, program = freespace_problem(1)
-        result = benchmark(
-            plan_freespace,
-            composer,
-            robot,
-            program,
-            num_planners=num_planners,
-            optimize=False,
-            planning_time=FIRST_SOLUTION_TIMEOUT_S,
-        )
-        assert_trajectory_valid(robot, result, GOAL)
         benchmark.extra_info["mode"] = "optimize=False"
-        benchmark.extra_info["num_planners"] = num_planners
+        _benchmark_freespace(benchmark, composer, num_planners, 1, optimize=False)
 
 
 class TestHarderProblemScaling:
@@ -93,22 +104,16 @@ class TestHarderProblemScaling:
 
     @pytest.mark.parametrize("num_planners", [1, 2, 4, 8])
     @pytest.mark.parametrize("num_obstacles", [1, 3, 5])
-    def test_difficulty_scaling(self, benchmark, composer, num_planners, num_obstacles):
+    def test_difficulty_scaling(
+        self,
+        benchmark: PlanningBenchmark,
+        composer: TaskComposer,
+        num_planners: int,
+        num_obstacles: int,
+    ) -> None:
         """Test how problem difficulty affects parallel scaling."""
-        robot, program = freespace_problem(num_obstacles)
-        result = benchmark(
-            plan_freespace,
-            composer,
-            robot,
-            program,
-            num_planners=num_planners,
-            optimize=False,
-            planning_time=FIRST_SOLUTION_TIMEOUT_S,
-        )
-        assert_trajectory_valid(robot, result, GOAL)
         benchmark.extra_info["mode"] = "optimize=False"
-        benchmark.extra_info["num_planners"] = num_planners
-        benchmark.extra_info["num_obstacles"] = num_obstacles
+        _benchmark_freespace(benchmark, composer, num_planners, num_obstacles, optimize=False)
 
 
 class TestScalingSummary:
@@ -120,19 +125,9 @@ class TestScalingSummary:
 
     @pytest.mark.parametrize("num_planners", [1, 4])
     @pytest.mark.parametrize("mode", ["optimize", "first_solution"])
-    def test_comparison(self, benchmark, composer, num_planners, mode):
+    def test_comparison(
+        self, benchmark: PlanningBenchmark, composer: TaskComposer, num_planners: int, mode: str
+    ) -> None:
         """Side-by-side comparison of modes."""
-        optimize = mode == "optimize"
-        robot, program = freespace_problem(3)  # medium difficulty
-        result = benchmark(
-            plan_freespace,
-            composer,
-            robot,
-            program,
-            num_planners=num_planners,
-            optimize=optimize,
-            planning_time=OPTIMIZE_PLANNING_TIME_S if optimize else FIRST_SOLUTION_TIMEOUT_S,
-        )
-        assert_trajectory_valid(robot, result, GOAL)
         benchmark.extra_info["mode"] = mode
-        benchmark.extra_info["num_planners"] = num_planners
+        _benchmark_freespace(benchmark, composer, num_planners, 3, optimize=mode == "optimize")
