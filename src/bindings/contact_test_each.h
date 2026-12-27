@@ -38,6 +38,7 @@
 #include <taskflow/algorithm/for_each.hpp>
 #include <taskflow/taskflow.hpp>
 
+#include <tesseract/collision/coal/coal_discrete_managers.h>
 #include <tesseract/collision/continuous_contact_manager.h>
 #include <tesseract/collision/discrete_contact_manager.h>
 #include <tesseract/collision/types.h>
@@ -532,6 +533,18 @@ private:
         Clock::time_point finished{};
         std::int64_t busy_ns = 0;
 
+        void query(const tc::ContactRequest& request) {
+            if constexpr (!SWEEP) {
+                // A repeated pose can land on any lane. Seed the narrow phase from the
+                // current geometry even when this row updates no transforms (#567).
+                if (auto* coal = dynamic_cast<tc::tesseract_collision_coal::CoalDiscreteBVHManager*>(clone.get())) {
+                    coal->contactTestIndependent(results, request);
+                    return;
+                }
+            }
+            clone->contactTest(results, request);
+        }
+
         void begin_call() {
             rows.clear();
             order.clear();
@@ -727,7 +740,7 @@ private:
             lane.clone->setCollisionObjectsTransform(*ids_, lane.poses[0], lane.poses[1]);
         else
             lane.clone->setCollisionObjectsTransform(*ids_, lane.poses[0]);
-        lane.clone->contactTest(lane.results, *request_);
+        lane.query(*request_);
         const auto count = static_cast<std::size_t>(lane.results.count());
         reserve_counted(lane.staging, count, lane.growths);
         lane.results.flattenMoveResults(lane.staging);

@@ -23,4 +23,4 @@
 [submodule "upstream/tesseract_collision_coal"]
 	path = upstream/tesseract_collision_coal
 	url = https://github.com/jf---/tesseract_collision_coal.git
-	branch = nanobind-pin/512b0ca0
+	branch = feat/coal-independent-queries-nb-567
