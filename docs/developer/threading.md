@@ -203,13 +203,18 @@ re-ranks a recording, for instance after the list changed.
 The [batch API](../user-guide/batched.md#split-rows-across-threads) is synchronous.
 `common._common` owns the process-wide Taskflow executor. The other extension modules
 resolve two native operations from a named capsule at import with the GIL held.
-Dispatch needs no Python lookup. Defining a pool in each extension
-would multiply the worker count on platforms with separate DLLs.
+Dispatch needs no Python lookup. Keep the pointer local to each extension with
+`NB_HIDDEN`. On Linux, GCC can share the initialization guard for a function-local
+static across extensions while keeping the pointer separate. A second extension
+then skips the lookup and sees a null pointer.
 
 - Kinematics, environment and Eigen computations give each task a contiguous range.
   The caller waits for every task before reading the error slots in input order.
   Keeping workers alive bounds the worker IDs seen by KDL, which retains a Jacobian
   solver and a tree per distinct thread ID for the lifetime of the state solver.
+  Parallel IK copies the kinematic group once per range. The copy clones the IK
+  plugin, so KDL workers never queue on one solver's iteration lock. Large environment
+  FK calls use a state solver and a reusable link transform map per range.
 - One-shot collision queries submit their existing graph of tests, numbering and copies.
   A `ContactTestEach` handle keeps its private executor, clones and scratch.
 - A worker entering another one-shot batch uses [Taskflow's cooperative execution](https://taskflow.github.io/taskflow/classtf_1_1Executor.html)

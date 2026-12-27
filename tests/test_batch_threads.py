@@ -33,6 +33,7 @@ from .tesseract_collision.test_contact_test_each import (
     _loop,
     _scene,
 )
+from .tesseract_environment.test_tesseract_environment import _fresh_env
 from .tesseract_support_resource_locator import TesseractSupportResourceLocator
 
 # Uneven splits large enough to exercise workers on both kinematics and cheap vector rows.
@@ -149,6 +150,43 @@ def test_kinematics_pipeline_and_all_overloads(env, rows):
     poses[1::THREADS, 0, 3] = 50.0  # m, unreachable targets interleaved with reachable ones
     _check(group.calcInvKin_each, poses, BASE, TIP, np.zeros(group.numJoints()))
     _check(group.calcInvKin_each, poses, BASE, TIP, qs)
+
+
+@pytest.mark.parametrize("solver", ["KDLInvKinChainLMA", "KDLInvKinChainNR"])
+def test_parallel_ik_preserves_iterative_solver_results(solver):
+    """Splitting a numerical solve must preserve the seed, solutions and offsets of each row."""
+    scene = _fresh_env()
+    group = scene.getKinematicGroup("manipulator", solver)
+    limits = group.getLimits().joint_limits
+    qs = np.random.default_rng(563).uniform(*limits.T, size=(ROWS, group.numJoints()))
+    poses = group.calcFwdKin_each(qs, [TIP])[:, 0]
+    # Start near each target but require the solver to iterate. Leave one target unreachable.
+    seeds = qs * 0.9
+    poses[ROWS // 2, 0, 3] = 50.0
+    solutions, offsets = group.calcInvKin_each(poses, BASE, TIP, seeds)
+    assert len(solutions) > 0
+    assert offsets[ROWS // 2] == offsets[ROWS // 2 + 1]
+    threaded, indices = group.calcInvKin_each(poses, BASE, TIP, seeds, threads=THREADS)
+    np.testing.assert_array_equal(indices, offsets)
+    np.testing.assert_array_equal(threaded, solutions)
+
+
+def test_parallel_link_transforms_keep_unspecified_joints_and_link_order():
+    scene = _fresh_env()
+    joints = scene.getActiveJointIds()
+    current = np.linspace(-0.5, 0.5, len(joints))
+    scene.setState(joints, current)
+    moved = joints[::-2]
+    values = np.random.default_rng(563).uniform(-1, 1, (ROWS, len(moved)))
+    links = [TIP, BASE, "link_3", TIP]
+    expected = []
+    for row in values:
+        transforms = scene.getState(moved, row).link_transforms
+        expected.append([transforms[link].matrix for link in links])
+    for threads in (1, THREADS):
+        actual = scene.link_transforms_batch(moved, values, links, threads=threads)
+        np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(scene.getCurrentJointValues(), current)
 
 
 @pytest.mark.parametrize("first", [3, ROWS // 2])

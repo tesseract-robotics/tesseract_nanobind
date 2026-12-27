@@ -697,12 +697,30 @@ NB_MODULE(environment, m) {
                 }
                 if (!unknown.empty())
                     throw std::invalid_argument("link_transforms_batch: unknown link ids: " + unknown);
-                batch::rows(m, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t row) {
-                    const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
-                    const auto state = self.getState(joint_ids, values);
+                const auto write = [&](std::size_t row, const tc::LinkIdTransformMap& transforms) {
                     for (std::size_t link = 0; link < l; ++link) {
                         Eigen::Map<Eigen::Matrix<double, 4, 4, Eigen::RowMajor>>(data.get() + 16 * (row * l + link)) =
-                            state.link_transforms.at(link_ids[link]).matrix();
+                            transforms.at(link_ids[link]).matrix();
+                    }
+                };
+                batch::ranges(m, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+                    // A small request cannot amortize a solver clone. For longer ranges
+                    // reuse the same scratch even with a single worker.
+                    if (m < batch::KINEMATICS_ROWS_PER_WORKER) {
+                        for (std::size_t row = begin; row < end; ++row) {
+                            const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
+                            write(row, self.getState(joint_ids, values).link_transforms);
+                        }
+                        return;
+                    }
+                    // Take the environment lock once per range. The private state solver
+                    // starts with the current joints and overwrites every link on each row.
+                    const auto solver = self.getStateSolver();
+                    tc::LinkIdTransformMap transforms;
+                    for (std::size_t row = begin; row < end; ++row) {
+                        solver->getLinkTransforms(transforms, joint_ids,
+                                                  joint_values.row(static_cast<Eigen::Index>(row)).transpose());
+                        write(row, transforms);
                     }
                 });
             }

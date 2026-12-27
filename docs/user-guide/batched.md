@@ -642,9 +642,10 @@ What the numbers show:
   Python loop.
 - **A shared group no longer caps Jacobians.** Since tesseract#1430 a Jacobian finds its
   thread's solver without a lock, and one shared group scales almost as one group per thread
-  does (164 against 143 ns a row at 8 threads). FK and IK
-  never took such a lock: the state solver's FK path keeps its joint cache in a `thread_local`,
-  and OPW holds no per-call state.
+  does (164 against 143 ns a row at 8 threads). FK uses a thread-local joint cache.
+  The IK figures here are for OPW. Iterative KDL solvers lock the solver during
+  each solve. A single parallel `calcInvKin_each` call gives each range its own
+  solver, even when the caller uses one group.
 
 !!! note "Kinematics results"
     The FK, Jacobian and OPW IK tests compare batch results with scalar calls and threaded
@@ -656,7 +657,8 @@ What the numbers show:
 
 For the native `threads=` path, `test_native_batch_threads` times one blocking call at
 1, 2, 4 and 8 workers on the same inputs. Its timings include dispatch and result
-packing. The Python-pool comparison above uses `test_batched_threads`.
+packing. The separate `test_native_kdl_threads` measures iterative IK on an iiwa,
+including the solver copies. The Python-pool comparison above uses `test_batched_threads`.
 
 Run both benchmarks with the following commands.
 

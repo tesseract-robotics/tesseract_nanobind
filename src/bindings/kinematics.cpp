@@ -227,8 +227,17 @@ std::pair<SolutionRows, SolutionOffsets> inv_kin_each(const tk::KinematicGroup& 
         nb::gil_scoped_release nogil;
         // A pose owns all its solutions. Compute offsets only after every pose has finished.
         std::vector<tk::IKSolutions> solutions(count);
-        batch::rows(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t i) {
-            solutions[i] = group.calcInvKin(inputs[i], seed_of(i));
+        batch::ranges(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+            const auto solve = [&](const tk::KinematicGroup& local) {
+                for (std::size_t i = begin; i < end; ++i)
+                    solutions[i] = local.calcInvKin(inputs[i], seed_of(i));
+            };
+            // KDL locks its solver for the whole iteration. The group's copy constructor
+            // clones the IK plugin, preserving its joint remapping and working frames.
+            if (end - begin == count)
+                solve(group);
+            else
+                solve(tk::KinematicGroup(group));
         });
         for (std::size_t i = 0; i < count; ++i) {
             total += solutions[i].size();

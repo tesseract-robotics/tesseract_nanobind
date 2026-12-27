@@ -181,8 +181,8 @@ def test_batched_threads(benchmark, group, qs, name, threads):
 
 
 @pytest.mark.parametrize("threads", [1, 2, 4, 8])
-@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin"])
-def test_native_batch_threads(benchmark, group, qs, name, threads):
+@pytest.mark.parametrize("name", ["fwd_kin", "jacobian", "inv_kin", "link_transforms"])
+def test_native_batch_threads(benchmark, env, group, qs, name, threads):
     """Time one blocking call including dispatch, joining and packing its result."""
     rows = np.repeat(qs, 100, axis=0)  # same 100,000 inputs as test_batched_threads
     benchmark.group = f"{name} native threads ({len(rows)} rows)"
@@ -193,8 +193,32 @@ def test_native_batch_threads(benchmark, group, qs, name, threads):
         benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seed, threads=threads)
     elif name == "jacobian":
         benchmark(group.calcJacobian_each, rows, TIP, threads=threads)
+    elif name == "link_transforms":
+        benchmark(env.link_transforms_batch, group.getJointIds(), rows, [TIP], threads=threads)
     else:
         benchmark(group.calcFwdKin_each, rows, [TIP], threads=threads)
+
+
+@pytest.mark.parametrize("threads", [1, 2, 4])
+def test_native_kdl_threads(benchmark, threads):
+    """Include cloning in the timed call. One shared KDL solver serializes its iterations."""
+    env = Environment()
+    root = get_tesseract_support_path() / "urdf"
+    assert env.init(
+        root / "lbr_iiwa_14_r820.urdf",
+        root / "lbr_iiwa_14_r820.srdf",
+        TesseractSupportResourceLocator(),
+    )
+    group = env.getKinematicGroup("manipulator", "KDLInvKinChainLMA")
+    # At least 256 poses per worker so four workers get independent ranges.
+    count = 1024
+    limits = group.getLimits().joint_limits
+    joints = np.random.default_rng(563).uniform(*limits.T, size=(count, group.numJoints()))
+    poses = group.calcFwdKin_each(joints, [TIP])[:, 0]
+    seeds = joints * 0.9  # Close to the target, but still requires numerical iteration.
+    benchmark.group = f"IK with KDL LMA ({count} rows)"
+    benchmark.extra_info.update(rows=count, threads=threads)
+    benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seeds, threads=threads)
 
 
 def _groups_per_thread(env, group, threads):
