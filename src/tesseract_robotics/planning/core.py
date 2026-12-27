@@ -29,7 +29,7 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, overload
@@ -73,6 +73,7 @@ from tesseract_robotics.planning.errors import (
 from tesseract_robotics.planning.path_contacts import PathContactReport, Radians, contacts_along
 from tesseract_robotics.planning.program import MotionProgram
 from tesseract_robotics.planning.tcp_path import TCPPath, evaluate_tcp_path
+from tesseract_robotics.planning.timing import JointRateLimits, TCPLimits, check_timing
 from tesseract_robotics.planning.transforms import Pose
 from tesseract_robotics.scene_graph import (
     Joint,
@@ -644,6 +645,34 @@ class Robot:
             world-frame witnesses as `contacts`.
         """
         return _contacts_each(self._contact_query, self.env, joint_values, joint_names, threads)
+
+    def check_timing(
+        self,
+        trajectory: Sequence[TrajectoryPoint],
+        limits: Mapping[str, JointRateLimits],
+        *,
+        tcp: TCPLimits | None = None,
+        continuous: bool = False,
+    ) -> None:
+        """Check samples and necessary bounds without retiming or moving the scene.
+
+        Supply strictly increasing times in seconds and one pair of positive
+        limits per named axis (m or rad). This checks supplied derivatives,
+        interval speeds, three-point acceleration bounds and the time needed
+        to ramp between known velocities. Equal adjacent configurations mean
+        a stationary dwell. Other missing velocities do not imply rest.
+
+        TCP limits apply to the offset tool in the supplied working frame
+        with omitted axes parked. Angular and feed acceleration caps require
+        both derivatives at every sample. Passing these necessary checks
+        cannot establish feasibility between samples.
+
+        Raises:
+            InvalidTimingError: Invalid times, limits or TCP context.
+            TimingViolation: A sample or necessary bound violates a limit.
+            UnsupportedTimingError: Missing required derivatives or continuous=True.
+        """
+        check_timing(self.env, trajectory, limits, tcp=tcp, continuous=continuous)
 
     def get_manipulator_info(
         self,
