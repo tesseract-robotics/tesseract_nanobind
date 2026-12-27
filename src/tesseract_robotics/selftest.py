@@ -1,9 +1,10 @@
 """Smoke check of an installed tesseract_robotics: `tesseract_nanobind_selftest`.
 
-Needs neither the test suite nor pytest. It imports every module of the installed package, loads
-a robot from the bundled support data, solves forward and inverse kinematics, checks collisions
-and runs a short plan, then writes `tesseract_selftest_report.txt` (environment, per-check
-result, and a GitHub issue template when a check failed).
+Runs headlessly from the installed wheel. It imports discovered modules and the public names
+in the README Quick Start, loads a robot from the bundled support data, solves forward and
+inverse kinematics, checks collisions and runs a short plan, then writes
+`tesseract_selftest_report.txt` (environment, per-check result, and a GitHub issue template
+when a check failed).
 
 Usage:
     tesseract_nanobind_selftest
@@ -28,7 +29,7 @@ import numpy as np
 
 import tesseract_robotics
 
-# Subpackages that need optional dependencies or only hold runnable examples.
+# Discovery skips runnable examples, the viewer checked by the Quick Start, and this module.
 SKIPPED_PACKAGES: Final = frozenset({"examples", "viewer", "selftest"})
 
 # Joint configuration of the ABB IRB 2400 the kinematics check starts from (rad): away from the
@@ -75,24 +76,46 @@ def _require(condition: bool, message: str) -> None:
 
 
 def check_imports() -> str:
-    """Import every module of the installed package."""
+    """Import the installed modules covered by discovery."""
     imported = 0
-    for info in pkgutil.walk_packages(tesseract_robotics.__path__, "tesseract_robotics."):
-        top = info.name.split(".")[1]
-        if top in SKIPPED_PACKAGES:
+    prefix = "tesseract_robotics."
+    # walk_packages imports packages during recursion, so filter the top level first.
+    for info in pkgutil.iter_modules(tesseract_robotics.__path__, prefix):
+        if info.name.removeprefix(prefix) in SKIPPED_PACKAGES:
             continue
-        importlib.import_module(info.name)
+        module = importlib.import_module(info.name)
         imported += 1
+        if info.ispkg:
+            for child in pkgutil.walk_packages(module.__path__, f"{info.name}."):
+                importlib.import_module(child.name)
+                imported += 1
     _require(imported > 0, "no module of tesseract_robotics was found")
-    return f"{imported} modules"
+    return f"{imported} modules (examples and viewer excluded from discovery)"
 
 
-def _load_robot():
+def check_quick_start_imports() -> str:
+    """Import the public names used in the README Quick Start."""
+    from tesseract_robotics import get_tesseract_resource_path  # noqa: F401
+    from tesseract_robotics.common import GeneralResourceLocator  # noqa: F401
+    from tesseract_robotics.planning import (  # noqa: F401
+        CartesianTarget,
+        JointTarget,
+        MotionProgram,
+        Pose,
+        Robot,
+        plan_freespace,
+    )
+    from tesseract_robotics.viewer import TesseractViewer  # noqa: F401
+
+    return "README Quick Start imports, including tesseract_robotics.viewer.TesseractViewer"
+
+
+def _load_robot() -> tesseract_robotics.planning.Robot:
+    import tesseract_robotics.planning
     from tesseract_robotics.common import GeneralResourceLocator
-    from tesseract_robotics.planning import Robot
 
     locator = GeneralResourceLocator(paths=[tesseract_robotics.get_tesseract_resource_path()])
-    return Robot.from_tesseract_support("abb_irb2400", locator)
+    return tesseract_robotics.planning.Robot.from_tesseract_support("abb_irb2400", locator)
 
 
 def check_robot_loads() -> str:
@@ -176,7 +199,8 @@ def check_plan() -> str:
 
 
 CHECKS: Final[tuple[tuple[str, Callable[[], str]], ...]] = (
-    ("import every module", check_imports),
+    ("discovered imports", check_imports),
+    ("Quick Start imports", check_quick_start_imports),
     ("load a robot", check_robot_loads),
     ("forward and inverse kinematics", check_kinematics),
     ("collision check", check_collision),

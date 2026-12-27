@@ -14,6 +14,17 @@ depends on a second wheel at the same version, `tesseract-robotics-nanobind-supp
 tesseract's example robots and meshes, which the examples and these pages load. It is separate so
 the bindings and the data split the download.
 
+Run the installed self-test from a writable directory.
+
+```bash
+tesseract_nanobind_selftest
+```
+
+The command writes `tesseract_selftest_report.txt` in the current directory. A pass means the
+README Quick Start imports (including `TesseractViewer`), discovered module imports, robot
+loading, kinematics, collision checking and a short plan all succeeded. The check runs
+headlessly without a source checkout, browser or pytest.
+
 ```python
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.common import GeneralResourceLocator
