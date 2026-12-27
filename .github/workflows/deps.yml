@@ -21,13 +21,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v6
-    - uses: prefix-dev/setup-pixi@v0.8.0
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/setup-pixi
       with:
         manifest-path: pyproject.toml
         environments: deps
-        locked: true
-        cache: true
     - name: deps-outdated
       shell: bash
       env:

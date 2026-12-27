@@ -7,6 +7,8 @@ moved by another:
 pixi run deps-outdated            # one table; exit 1 if anything is behind
 pixi run deps-upgrade             # move every pin, rebuild, regenerate stubs, run the full suite
 pixi run deps-upgrade nanobind    # move only the pins named
+pixi run deps-upgrade ty ruff     # upgrade selected Pixi packages
+pixi run deps-upgrade pixi        # update the Pixi CLI that CI installs
 ```
 
 `deps-upgrade` never commits: review `git status`, then commit. The weekly `deps` workflow
@@ -24,6 +26,7 @@ Pixi loosens constraints during a dry run, so a concurrent build must read the o
 | build requirements (nanobind, scikit-build-core, setuptools-scm) | `[build-system].requires` | PyPI; a lower bound is behind only when it excludes the newest release |
 | the native stack's sources | `dependencies.rosinstall` | the newest release tag spelled like the pin; a commit pin must contain its upstream's newest release (GitHub compare), and the table shows how far it is behind the upstream default branch |
 | the vcpkg baseline | `scripts/native_stack.toml` `[vcpkg].revision` | the newest vcpkg release tag; taskflow, OMPL, FCL and Bullet are shown beside their own upstream releases (an overlay port replaces the baseline's version) |
+| Pixi CLI used by CI | `pixi-version` in `.github/actions/setup-pixi/action.yml` | the newest `prefix-dev/pixi` release |
 | GitHub Actions | `uses:` lines of `.github/` | the newest release; a major-only ref (`@v6`) is compared by major |
 
 Status `behind` fails the command; `pre` (only a newer pre-release exists) and `info` (a commit
@@ -52,7 +55,12 @@ nanobind is pinned twice in `pyproject.toml`, in `[build-system]` and in the pix
 generates the stubs. Both are exact, since the committed `.pyi` stubs are the stubgen output of
 one version (gh-159); `pins.py check` and the test above fail if they differ, and
 `deps-upgrade` moves them together (`pixi upgrade` alone would loosen the pixi one to a range).
-ty is pinned per feature on purpose (the type checker of record and the binding audit's).
+The default and audit environments both use the `typecheck` feature. The wheel jobs read
+the same ty requirement with `pins.py`.
+
+The wheel, packaging, audit and weekly dependency jobs call the same local setup action.
+It installs the requested environment from `pixi.lock`. The report lists the Pixi CLI and
+`prefix-dev/setup-pixi` separately because they have independent releases.
 
 ## Commit pins
 

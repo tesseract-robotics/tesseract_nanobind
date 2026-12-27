@@ -3,7 +3,8 @@
 - [build-system].requires in pyproject.toml (PyPI);
 - the native stack's git sources, dependencies.rosinstall (a release tag or a commit each);
 - the vcpkg baseline, scripts/native_stack.toml [vcpkg].revision (a vcpkg release tag);
-- the GitHub Actions the workflows and composite actions use (``owner/repo@ref``).
+- the GitHub Actions the workflows and composite actions use (``owner/repo@ref``) and the
+  Pixi CLI they install.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ class Kind(Enum):
     SOURCE_COMMIT = "source commit"
     VCPKG = "vcpkg baseline"
     ACTION = "action"
+    CI_TOOL = "CI tool"
 
 
 @dataclass(frozen=True)
@@ -146,7 +148,7 @@ VERSION_KEYS = ("version", "version-semver", "version-date", "version-string")
 
 def vcpkg_overlays() -> dict[str, tuple[str, str]]:
     """Port -> (``version#port-version``, path) of the overlay ports that replace the baseline's."""
-    result = {}
+    result: dict[str, tuple[str, str]] = {}
     for directory in OVERLAY_DIRS:
         for manifest in sorted(directory.glob("*/vcpkg.json")):
             data = json.loads(manifest.read_text())
@@ -172,6 +174,18 @@ def actions() -> list[Pin]:
     return result
 
 
+def pixi_cli() -> Pin:
+    """The Pixi release installed by setup-pixi, independent of the action's own version."""
+    path = WORKFLOW_DIR / "actions" / "setup-pixi" / "action.yml"
+    for step in yaml.safe_load(path.read_text())["runs"]["steps"]:
+        if step.get("uses", "").startswith("prefix-dev/setup-pixi@"):
+            version = step.get("with", {}).get("pixi-version", "")
+            if isinstance(version, str) and re.fullmatch(r"v\d+\.\d+\.\d+", version):
+                where = _where(path, f"pixi-version: {version}")
+                return Pin(Kind.CI_TOOL, "pixi", version, where, "prefix-dev/pixi")
+    raise SourceError(f"{path}: expected a Pixi release in pixi-version")
+
+
 def collect() -> list[Pin]:
     """Every pin pixi does not manage."""
-    return [*build_requires(), *rosinstall(), vcpkg(), *actions()]
+    return [*build_requires(), *rosinstall(), vcpkg(), pixi_cli(), *actions()]

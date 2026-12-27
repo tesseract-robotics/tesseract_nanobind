@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,38 @@ REPO = SCRIPTS.parent
 
 def test_the_two_nanobind_pins_of_pyproject_agree() -> None:
     assert pins.check(pins.load()) == []
+
+
+@pytest.mark.parametrize(
+    ("names", "arguments"),
+    [
+        (["ty"], ["ty"]),
+        (["pytest_testmon", "nanobind"], ["pytest-testmon"]),
+        ([], ["--exclude", "nanobind"]),
+    ],
+)
+def test_pixi_upgrade_takes_names_or_exclusions(
+    names: list[str], arguments: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fail the first command so the real CLI stops before rewriting pins or rebuilding.
+    def fail_upgrade(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert args == ["pixi", "upgrade", *arguments]
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(subprocess, "run", fail_upgrade)
+    assert deps_upgrade.main(names) == 2
+
+
+def test_ci_pixi_version_is_reported_and_upgradable(monkeypatch: pytest.MonkeyPatch) -> None:
+    collected = deps_sources.collect()
+    (setup,) = [p for p in collected if p.name == "prefix-dev/setup-pixi"]
+    (cli,) = [p for p in collected if p.name == "pixi"]
+    assert cli.where.rsplit(":", 1)[0] == setup.where.rsplit(":", 1)[0]
+    assert cli.repository == "prefix-dev/pixi"
+    previous = replace(cli, current="v0.70.1")
+    monkeypatch.setattr(deps_latest, "tags", lambda repository: (cli.current,))
+    assert deps_outdated.tag_row(previous).status == deps_outdated.BEHIND
+    assert deps_upgrade._newest(previous) == cli.current
 
 
 def test_build_requirements_survive_bash_command_substitution() -> None:
@@ -76,12 +109,13 @@ def test_no_build_requirement_is_interpolated_into_a_run_script() -> None:
 
 
 def test_pixi_requirement_spells_pep_508() -> None:
+    feature_a = {"ty": ">=0.0.101,<0.0.102"}
     pyproject = {
         "tool": {
             "pixi": {
                 "dependencies": {"nanobind": "==3.1.0", "pip": "*"},
                 "feature": {
-                    "a": {"dependencies": {"ty": ">=0.0.101,<0.0.102"}},
+                    "a": {"dependencies": feature_a},
                     "b": {"dependencies": {"ty": ">=0.0.89,<0.0.90"}},
                     "c": {"target": {"osx-arm64": {"dependencies": {"python": "3.12.*"}}}},
                 },
@@ -93,7 +127,7 @@ def test_pixi_requirement_spells_pep_508() -> None:
     assert pins.pixi_requirement(pyproject, "ty", feature="a") == "ty>=0.0.101,<0.0.102"
     with pytest.raises(pins.ConflictingPinError):
         pins.pixi_requirement(pyproject, "ty")
-    pyproject["tool"]["pixi"]["feature"]["a"]["dependencies"]["pip"] = ">=26"
+    feature_a["pip"] = ">=26"
     assert pins.pixi_requirement(pyproject, "pip", feature="default") == "pip"
     with pytest.raises(pins.MissingPinError):
         pins.pixi_requirement(pyproject, "numpy")

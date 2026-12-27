@@ -65,15 +65,11 @@ jobs:
     # A cold pixi env install takes under a minute; a hung job otherwise holds a runner for 6 h.
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v6
-    - uses: prefix-dev/setup-pixi@v0.8.0
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/setup-pixi
       with:
-        pixi-version: v0.70.1
-        # Explicit, as in the build jobs: setup-pixi's manifest auto-detection fails on this pyproject.toml.
         manifest-path: pyproject.toml
         environments: packaging-test
-        locked: true
-        cache: true
     - name: packaging/tests
       run: pixi run --frozen -e packaging-test test-packaging
 
@@ -98,7 +94,7 @@ jobs:
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
@@ -147,7 +143,7 @@ jobs:
       run: ccache --show-stats --verbose | tee -a "$GITHUB_STEP_SUMMARY"
     - name: save compiler results before tests
       if: ${{ !cancelled() && steps.native.outputs.compiler-cache-key != '' }}
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.native.outputs.compiler-cache-key }}
@@ -245,11 +241,11 @@ jobs:
             vcpkg_triplet: x64-windows-release
             python_version: "3.12"
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       id: setup-python
       with:
         python-version: '${{ matrix.config.python_version }}'
@@ -284,7 +280,7 @@ jobs:
     - name: restore vcpkg binary packages
       id: vcpkg_cache
       if: steps.native_cache.outputs.native-run == '' && steps.native_cache.outputs.vcpkg-run == ''
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/vcpkg_cache
         key: vcpkg-${{ runner.os }}-${{ matrix.config.vcpkg_triplet }}-${{ hashFiles('tesseract_nanobind/dependencies.rosinstall', 'tesseract_nanobind/scripts/native_stack.*', 'tesseract_nanobind/.github/workflows/vcpkg_*/**') }}
@@ -298,7 +294,7 @@ jobs:
         if %ERRORLEVEL% GEQ 1 exit 1
     - name: save vcpkg binary packages
       if: steps.vcpkg.outcome == 'success' && steps.vcpkg_cache.outcome == 'success' && steps.vcpkg_cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/vcpkg_cache
         key: vcpkg-${{ runner.os }}-${{ matrix.config.vcpkg_triplet }}-${{ hashFiles('tesseract_nanobind/dependencies.rosinstall', 'tesseract_nanobind/scripts/native_stack.*', 'tesseract_nanobind/.github/workflows/vcpkg_*/**') }}
@@ -331,7 +327,7 @@ jobs:
         if %ERRORLEVEL% GEQ 1 exit 1
     - name: restore compiler cache
       id: compiler_cache
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -403,7 +399,7 @@ jobs:
       run: ccache --show-stats --verbose | tee -a "$GITHUB_STEP_SUMMARY"
     - name: save compiler results before tests
       if: ${{ !cancelled() && steps.compiler_cache.outcome == 'success' }}
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.compiler_cache.outputs.cache-primary-key }}
@@ -479,11 +475,11 @@ jobs:
         - arch: arm64
           runner: macos-15
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
         fetch-depth: 0  # setuptools-scm derives the version from the tag history
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       id: setup-python
       with:
         python-version: '3.12'
@@ -495,13 +491,10 @@ jobs:
     # 11.0, below OSX_DEPLOYMENT_TARGET (12.0). Homebrew's is built for the runner's macOS (15.0),
     # and the repair refuses a wheel that bundles it. Only the prefix is used: the env stays
     # unactivated, so the build tools are still Homebrew's and setup-python's.
-    - uses: prefix-dev/setup-pixi@v0.8.0
+    - uses: ./tesseract_nanobind/.github/actions/setup-pixi
       with:
-        pixi-version: v0.70.1
         manifest-path: tesseract_nanobind/pyproject.toml
         environments: default
-        locked: true
-        cache: true
     - name: libomp from the locked pixi env
       working-directory: tesseract_nanobind
       shell: bash
@@ -539,7 +532,7 @@ jobs:
     - name: restore vcpkg binary packages
       id: vcpkg_cache
       if: steps.native_cache.outputs.native-run == '' && steps.native_cache.outputs.vcpkg-run == ''
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/vcpkg_cache
         key: vcpkg-${{ runner.os }}-${{ matrix.config.arch }}-osx-dynamic-release-${{ hashFiles('tesseract_nanobind/dependencies.rosinstall', 'tesseract_nanobind/scripts/native_stack.*', 'tesseract_nanobind/.github/workflows/vcpkg_*/**') }}
@@ -551,7 +544,7 @@ jobs:
         python3 tesseract_nanobind/scripts/native_stack.py vcpkg --triplet ${{ matrix.config.arch }}-osx-dynamic-release --root "$GITHUB_WORKSPACE" --libomp-prefix "$LIBOMP_PREFIX" --binary-cache "$RUNNER_TEMP/vcpkg_cache"
     - name: save vcpkg binary packages
       if: steps.vcpkg.outcome == 'success' && steps.vcpkg_cache.outcome == 'success' && steps.vcpkg_cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/vcpkg_cache
         key: vcpkg-${{ runner.os }}-${{ matrix.config.arch }}-osx-dynamic-release-${{ hashFiles('tesseract_nanobind/dependencies.rosinstall', 'tesseract_nanobind/scripts/native_stack.*', 'tesseract_nanobind/.github/workflows/vcpkg_*/**') }}
@@ -573,7 +566,7 @@ jobs:
         if-no-files-found: error
     - name: restore compiler cache
       id: compiler_cache
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -648,7 +641,7 @@ jobs:
       run: ccache --show-stats --verbose | tee -a "$GITHUB_STEP_SUMMARY"
     - name: save compiler results before tests
       if: ${{ !cancelled() && steps.compiler_cache.outcome == 'success' }}
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ env.CCACHE_DIR }}
         key: ${{ steps.compiler_cache.outputs.cache-primary-key }}
@@ -756,7 +749,7 @@ jobs:
           - {runner: windows-2022, artifact: win-x64}
           - {runner: macos-15, artifact: macos-arm64}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
     - uses: actions/download-artifact@v8

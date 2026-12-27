@@ -9,7 +9,7 @@
   compared with its upstream's newest release tag through GitHub, and must contain it);
 - the vcpkg baseline (newest vcpkg release tag), with the version each vcpkg port of the stack
   has at the pinned baseline and at that release (information: they move with the baseline);
-- the GitHub Actions of the workflows (newest release; a major-only ref is compared by major).
+- the Pixi CLI and GitHub Actions used in CI (a major-only ref is compared by major).
 
 Status: ``behind`` fails (exit 1); ``pre`` (only a newer pre-release exists), ``info`` and ``ok``
 do not. A query that fails is an error (exit 2), never a silently skipped row.
@@ -242,7 +242,7 @@ def collect(include_pixi: bool = True) -> list[Row]:
     for pin in deps_sources.collect():
         if pin.kind is Kind.BUILD_REQUIRE:
             rows.append(build_row(pin))
-        elif pin.kind is Kind.SOURCE_TAG:
+        elif pin.kind in (Kind.SOURCE_TAG, Kind.CI_TOOL):
             rows.append(tag_row(pin))
         elif pin.kind is Kind.SOURCE_COMMIT:
             rows.append(commit_row(pin))
