@@ -35,6 +35,7 @@ from tesseract_robotics.examples.pipe_cut_geometry import (
     TUBE_RADIUS,
     Metres,
 )
+from tesseract_robotics.examples.pipe_cut_interpolation import RadiansPerSecond, interpolate_cycle
 from tesseract_robotics.examples.pipe_cut_viewer import Cut, CutViewer, View
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.planning import Robot
@@ -51,18 +52,22 @@ from tesseract_robotics.viewer import Trajectory
 Seconds = NewType("Seconds", float)
 MetresPerSecond = NewType("MetresPerSecond", float)
 MetresPerSecondSquared = NewType("MetresPerSecondSquared", float)
+RadiansPerSecondSquared = NewType("RadiansPerSecondSquared", float)
 FEED = MetresPerSecond(0.080)
 RAMP = MetresPerSecondSquared(0.40)
-# 2.5 degree steps keep chord sag below 10 micrometres on the 38 mm circle.
-SEGMENTS = 144
+# Halving the step from 2.5° to 1.25° brings the last rim midpoint's measured
+# radial error from 2.81 µm to 0.71 µm, within the 1 µm FK test budget.
+SEGMENTS = 288
 LEAD_RADIUS = Metres(0.012)
-# A half-turn on a 12 mm radius starts 24 mm inside the rim.
+# A third harmonic of 1% reduces transverse curvature at reversal by 9%
+# while retaining the reference semicircle's endpoints and tangent directions.
+LEAD_THIRD_HARMONIC = 0.01
 INSET = Metres(2 * LEAD_RADIUS)
 # Slow enough to see the two ignitions. These are illustrative playback times.
 PULSE = Seconds(0.30)
 DARK = Seconds(0.30)
-CHUCK_SPEED = 1.0
-CHUCK_ACCELERATION = 5.0
+CHUCK_SPEED = RadiansPerSecond(1.0)
+CHUCK_ACCELERATION = RadiansPerSecondSquared(5.0)
 TRANSFER = Seconds(1.25)
 RETURN = Seconds(2.50)
 LIFT = Metres(0.06)
@@ -115,7 +120,7 @@ def cut_times(env: Environment, positions: NDArray[np.float64]) -> NDArray[np.fl
         program.push_back(MoveInstructionPoly(move))
 
     timer = ConstantTCPSpeedParameterization()
-    # Angular limits exceed the rates needed for this feed at the tube radius.
+    # These limit TCP motion. Check joint motion separately after interpolation.
     limits = ConstantTCPSpeedParameterizationCompositeProfile(
         FEED, CHUCK_SPEED, RAMP, CHUCK_ACCELERATION
     )
@@ -133,7 +138,8 @@ def plan(env: Environment) -> tuple[Trajectory, tuple[Cut, ...]]:
     arm = env.getKinematicGroup("manipulator")
     tool = arm.calcFwdKin(PARK_RAD)["tool0"]
     seed = np.array(PARK_RAD)
-    ids = [joint.name() for joint in env.getJointGroup("cut").getJointIds()]
+    group = env.getJointGroup("cut")
+    ids = [joint.name() for joint in group.getJointIds()]
     columns = [joint.name() for joint in arm.getJointIds()] + ["chuck"]
     order = [columns.index(name) for name in ids]
 
@@ -150,11 +156,13 @@ def plan(env: Environment) -> tuple[Trajectory, tuple[Cut, ...]]:
     times: list[float] = []
     cuts = []
     # --8<-- [start:circle]
-    # Coordinates projected along the hole axis. Both arcs meet at (0, -r)
+    # Coordinates projected along the hole axis. Both curves meet at (0, -r)
     # with a +X tangent. Store that point once so the timer never stops there.
     lead = np.linspace(-math.pi, 0, SEGMENTS // 2, endpoint=False)
     rim = np.linspace(0, math.tau, SEGMENTS + 1)
-    x = np.concatenate((LEAD_RADIUS * np.sin(lead), HOLE_RADIUS * np.sin(rim)))
+    circular_x = LEAD_RADIUS * np.sin(lead)
+    correction = LEAD_RADIUS * LEAD_THIRD_HARMONIC * np.sin(3 * lead)
+    x = np.concatenate((circular_x + correction, HOLE_RADIUS * np.sin(rim)))
     y_offset = np.concatenate(
         (-HOLE_RADIUS + LEAD_RADIUS * (1 - np.cos(lead)), -HOLE_RADIUS * np.cos(rim))
     )
@@ -192,6 +200,7 @@ def plan(env: Environment) -> tuple[Trajectory, tuple[Cut, ...]]:
         rise = LIFT * (1 - math.cos(math.pi * u))
         positions.append(solve(CENTRES[-1] - HOLE_RADIUS, rise, 0.0))
         times.append(start + TRANSFER * u)
+    return_start = len(times) - 1
     start = times[-1]
     for u in np.linspace(0, 1, 2 * TRANSFER_STEPS + 1)[1:]:
         y = (
@@ -201,7 +210,10 @@ def plan(env: Environment) -> tuple[Trajectory, tuple[Cut, ...]]:
         )
         positions.append(solve(y, 2 * LIFT, 0.0))
         times.append(start + RETURN * u)
-    return Trajectory.build(ids, np.stack(positions), times), tuple(cuts)
+    path = Trajectory.build(ids, np.stack(positions), times)
+    # At (0, -r) the arm is still and x = -R sin(chuck) gives dx/dt = -R * chuck_rate.
+    rim_rate = RadiansPerSecond(-FEED / TUBE_RADIUS)
+    return interpolate_cycle(path, cuts, return_start, rim_rate, group), tuple(cuts)
 
 
 def main(argv: list[str] | None = None) -> int:

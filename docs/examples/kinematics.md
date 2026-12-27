@@ -189,7 +189,7 @@ clamped difference 0.15 (upstream's `calcJacobianTransformErrorDiff_Toleranced`)
 
 An ABB IRB 2400 feeds along the tube. A rotary chuck supplies the transverse
 motion. Halfway around each hole the arm reverses direction. For an instant
-the focus is stationary in the cell, yet it moves at **80 mm/s** on the steel.
+the focus is stationary in the cell, yet it moves at about **80 mm/s** on the steel.
 
 ![The ABB and the cutting head at the same instant, at rest in the cell and moving at 80 mm/s on the steel](../assets/tube-cutting.png)
 
@@ -198,8 +198,8 @@ tesseract_pipe_cut_example
 ```
 
 The beam pulses 24 mm inside the rim. It goes dark for 0.30 s with all seven
-axes stationary, then reignites at the pierce mark. A 12 mm radius lead-in
-meets the 76 mm diameter hole tangentially. The laser stays on through the
+axes stationary, then reignites at the pierce mark. A modified semicircular
+lead-in meets the 76 mm diameter hole tangentially. The laser stays on through the
 join. When the loop closes, the slug disappears and the head lifts before
 moving to the next hole.
 
@@ -218,12 +218,55 @@ about 241 mm along the steel. The arm travels just 152 mm along the axis.
 --8<-- "src/tesseract_robotics/examples/pipe_cut_example.py:circle"
 ```
 
+### Why modify the lead-in?
+
+At 80 mm/s a semicircle of radius $a = 12$ mm would require **5.372 rad/s²**
+when the chuck reverses, above its 5 rad/s² limit. Keep the axial coordinate
+and add a third harmonic to the transverse coordinate,
+$x = a(\sin\theta + e\sin 3\theta)$ for $-\pi \leq \theta \leq 0$.
+With $e = 0.01$ the projected lead moves by at most 0.12 mm and keeps both
+endpoints and tangent directions. The projected area enclosed with the
+diameter also stays the same because $dy = a\sin\theta\,d\theta$ and
+$\sin 3\theta$ is orthogonal to $\sin\theta$ on this interval.
+
+At the midpoint, $dx/d\theta = 0$, $d^2x/d\theta^2 = a(1-9e)$ and the
+distance along the steel changes by $a$ per radian. Differentiating the
+chuck angle $q = -\arcsin(x/R)$ twice at feed $v$ gives
+
+$$
+|\ddot q| = \frac{v^2(1-9e)}{a R\sqrt{1-((1-e)a/R)^2}}.
+$$
+
+This brings the midpoint to 4.888 rad/s². The peak moves away from the midpoint,
+so the example checks the full curve.
+
+### Timing and playback
+
 Time the lead-in and rim as one path in the pipe frame. The pierce pulse
 and dark interval are separate events outside this motion.
 
 ```python title="pipe_cut_example.py"
 --8<-- "src/tesseract_robotics/examples/pipe_cut_example.py:timer"
 ```
+
+The timer retains the nominal 80 mm/s feed and 0.40 m/s² ramps. For contour
+chord length $L$, feed $v$ and ramp $b$, the duration is $L/v + v/b$,
+about 3.685 s per contour and 31.425 s for the full cycle. The feed applies
+to the timer's chords. Instantaneous TCP speed between waypoints can exceed
+it slightly.
+
+Playback fits cubic joint splines with continuous velocity through each
+waypoint. At the tangential join the chuck alone moves at $-v/R$. Each
+transfer, dwell and complete contour starts and ends at rest. The example
+bounds position, velocity and acceleration on every interval for all seven
+joints using the convex hull of each polynomial's Bernstein coefficients.
+Acceleration is linear on each interval, so checking both ends includes
+both sides of every phase change. The peak chuck acceleration is about
+4.936 rad/s². Acceleration can jump at phase changes.
+
+The 1.25° angular grid keeps the measured radial error at rim midpoints
+below 1 µm in the example's forward-kinematics test. This is a sampled
+geometry check.
 
 Build two [TCP chains](../api/time_parameterization.md#motion-relative-to-the-workpiece)
 with the same seven joints and focus. Only the working frame changes.
