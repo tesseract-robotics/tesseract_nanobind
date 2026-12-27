@@ -209,6 +209,40 @@ def _profile(profiles: ProfileDictionary, name: str) -> TrajOptDefaultMoveProfil
     return profile
 
 
+@pytest.mark.parametrize("change", ["lower", "upper", "coefficient", "cartesian"])
+def test_recheck_uses_the_submitted_hard_profile(
+    robot: Robot, composer: TaskComposer, change: str
+) -> None:
+    request = _program(robot, 0, TURN_RAD, 0).to_composite_instruction()
+    move = request[1].asMoveInstruction()
+    move.setProfileOverrides({NS: "CUSTOM"})
+    joint = move.getWaypoint().asJointWaypoint()
+    joint.setLowerTolerance([-0.02] * 6)
+    joint.setUpperTolerance([0.03] * 6)
+    profiles = create_trajopt_default_profiles(["DEFAULT", "CUSTOM"])
+    profile = _profile(profiles, "CUSTOM")
+    config = profile.joint_constraint_config
+    config.use_tolerance_override = True
+    config.lower_tolerance = [-0.01] * 6
+    config.upper_tolerance = [0.04] * 6
+    result = composer.plan(robot, request, profiles=profiles)
+    assert result, result.message
+    robot.check_goals(request, result, profiles=profiles)
+    if change == "lower":
+        config.lower_tolerance = [-0.01 + REQUEST_CHANGE_RAD] * 6
+    elif change == "upper":
+        config.upper_tolerance = [0.04 - REQUEST_CHANGE_RAD] * 6
+    elif change == "coefficient":
+        config.coeff = np.nextafter(config.coeff, np.inf)
+    else:
+        cartesian = profile.cartesian_constraint_config
+        cartesian.coeff = np.nextafter(cartesian.coeff, np.inf)
+    with pytest.raises(errors.GoalConfigurationError, match="CUSTOM.*differs"):
+        robot.check_goals(request, result, profiles=profiles)
+    # The recorded intent must survive later edits to the caller's dictionary.
+    robot.check_goals(request, result)
+
+
 @pytest.mark.parametrize("soft", [True, False])
 def test_toleranced_joint(robot: Robot, composer: TaskComposer, soft: bool) -> None:
     request = _program(robot, 0, TURN_RAD, 0).to_composite_instruction()
