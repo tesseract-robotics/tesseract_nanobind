@@ -12,6 +12,8 @@ pixi run demo
 
 The first invocation installs the environment and builds one ROS interface. The demo starts a separate server, simulates a 20 Hz encoder and compares the action result and the visualization copy with native Tesseract output. The encoder and goal use different column orders. A private namespace and localhost discovery isolate the experiment. No ROS system installation, GUI or physical arm is required. The initial Pixi install needs network access.
 
+Follow the [independent C++ client exercise](client/README.md) to build a Jazzy consumer without Tesseract or the Python server in its environment. It uses a separate workspace, remaps all three endpoints and leaves the display disconnected. A separate verifier reads the captured results and checks every joint and timestamp against native plans.
+
 ```bash
 pixi run demo --trials 100
 pixi run test --testmon-noselect
