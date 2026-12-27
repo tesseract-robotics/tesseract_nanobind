@@ -108,6 +108,69 @@ output) or to read intermediate data. `PlanningResult` is described under
 | `executor` | none | a pre-built executor; excludes `num_threads` |
 | `warmup` | `False` | `True` builds the [common pipelines](#plugin-warmup) now; a list builds those |
 
+## Plan independent candidates
+
+`plan_each()` accepts a sequence of complete programs for one scene. The call blocks
+until the runs finish. Result `i` belongs to program `i`, even when a later program
+finishes first. Each result keeps its own trajectory, raw output, task diagnostics
+and data storage.
+
+An ABB arm can approach a part from three stations. Put a fixture at the middle
+candidate's tool pose. Inspect the failed plan and select the shortest feasible
+move in joint space.
+
+```python
+import numpy as np
+
+from tesseract_robotics import get_tesseract_resource_path
+from tesseract_robotics.common import GeneralResourceLocator
+from tesseract_robotics.planning import (
+    JointTarget, MotionProgram, Robot, StateTarget, TaskComposer, box, create_obstacle,
+)
+
+locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
+arm = Robot.from_tesseract_support("abb_irb2400", locator)
+stations = ["left", "centre", "right"]
+goals = [[angle, 0, 0, 0, 0, 0] for angle in (-0.4, 1.1, 0.55)]
+fixture_pose = arm.fk("manipulator", goals[1], "tool0")
+create_obstacle(arm, "fixture", box(0.18, 0.18, 0.18), fixture_pose)
+candidates = [
+    MotionProgram("manipulator", "tool0", "base_link")
+    .move_to(StateTarget(np.zeros(6)))
+    .move_to(JointTarget(goal))
+    for goal in goals
+]
+
+planner = TaskComposer.from_config(num_threads=2)
+plans = planner.plan_each(arm, candidates, pipeline="TrajOptPipeline")
+assert [plan.successful for plan in plans] == [True, False, True]
+travel_rad = {}
+for station, plan in zip(stations, plans, strict=True):
+    if not plan.successful:
+        print(station, plan.message)
+        continue
+    steps = np.diff(plan.to_numpy(), axis=0)
+    travel_rad[station] = np.linalg.norm(steps, axis=1).sum()
+print("Selected", min(travel_rad, key=travel_rad.get))
+```
+
+Waypoints inside one program describe a single path. Each candidate above starts
+from the same state and can follow a different path. With OMPL, `num_planners`
+controls how many searches compete **inside one request**. Set it separately from
+`max_in_flight`, which limits outstanding programs and defaults to the executor's
+worker count. A larger limit cannot expand that executor. For example, four
+outstanding OMPL requests with two planners each can run eight searches.
+
+Keep the scene, programs and profiles unchanged until the call returns. Each run
+owns its task and input copy. Automatic seeding uses the robot's current state.
+Custom callbacks may run concurrently. Use `max_in_flight=1` for serial callbacks.
+Call from outside the executor's workers so they remain available to the plans.
+
+An empty sequence returns `[]`. An infeasible plan keeps its slot with
+`successful=False`. A malformed program or configuration raises the same exception
+as `plan()`, with a note such as `programs[1]`. Submission stops and started runs
+finish before the exception reaches the caller.
+
 ## Plugin warmup
 
 The task composer loads its tasks as plugins (`boost_plugin_loader`, `dlopen`). Building a
