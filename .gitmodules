@@ -15,7 +15,7 @@
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git
-	branch = fix/nanobind-angular-timing-580
+	branch = feat/plan-each-and-tcp-timing
 [submodule "upstream/coal"]
 	path = upstream/coal
 	url = https://github.com/jf---/coal.git
