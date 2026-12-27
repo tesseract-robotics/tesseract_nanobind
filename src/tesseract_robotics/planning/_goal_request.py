@@ -6,11 +6,38 @@ from dataclasses import dataclass
 
 from tesseract_robotics.command_language import CompositeInstruction, ProfileDictionary, moveFilter
 from tesseract_robotics.environment import Environment
-from tesseract_robotics.motion_planners_trajopt import TrajOptDefaultMoveProfile, TrajOptMoveProfile
+from tesseract_robotics.motion_planners_trajopt import (
+    TrajOptCompositeProfile,
+    TrajOptDefaultMoveProfile,
+    TrajOptMoveProfile,
+)
+from tesseract_robotics.planning._goal_profiles import GoalProfile, capture_profile, goal_planner
 from tesseract_robotics.planning.errors import GoalConfigurationError
-from tesseract_robotics.planning.profiles.names import TRAJOPT_DEFAULT_NAMESPACE
+from tesseract_robotics.planning.profiles.names import STANDARD_PROFILE_NAMES
 from tesseract_robotics.scene_graph import SceneGraph
 from tesseract_robotics.task_composer import TaskComposerNodeInfo
+
+
+def _settings(
+    profiles: ProfileDictionary, ns: str, key: int, name: str, descartes: tuple[int, str] | None
+) -> GoalProfile:
+    if profiles.hasProfile(key, ns, name):
+        return capture_profile(profiles.getProfile(key, ns, name))
+    # A composite-only dictionary or a Descartes-only CartesianPipeline leaves
+    # the whole SCO move family at its native TrajOptMotionPlanner::createProblem
+    # settings. A missing name within a configured family is ambiguous.
+    entries = profiles.getAllProfileEntries()
+    if (
+        key == TrajOptMoveProfile.createKey()
+        and name in STANDARD_PROFILE_NAMES
+        and (
+            profiles.hasProfileEntry(TrajOptCompositeProfile.createKey(), ns)
+            or (descartes is not None and profiles.hasProfile(*descartes, name))
+        )
+        and not any(key in family for family in entries.values())
+    ):
+        return TrajOptDefaultMoveProfile()
+    raise GoalConfigurationError(f"Unknown move profile {ns}/{name}")
 
 
 @dataclass(frozen=True)
@@ -19,7 +46,8 @@ class GoalRequest:
     scene: SceneGraph
     revision: int
     namespace: str
-    profiles: dict[str, TrajOptDefaultMoveProfile]
+    profiles: dict[str, GoalProfile]
+    descartes: tuple[int, str] | None
 
     @classmethod
     def capture(
@@ -28,39 +56,26 @@ class GoalRequest:
         env: Environment,
         profiles: ProfileDictionary,
         infos: list[TaskComposerNodeInfo],
-    ) -> GoalRequest | None:
-        # The shipped graphs name the task TrajOptMotionPlannerTask. The actual
-        # namespace (including a configured override) is on the executed node.
-        planners = [info for info in infos if info.name == TRAJOPT_DEFAULT_NAMESPACE]
-        if len(planners) != 1 or planners[0].status_code != 1:
-            return None
-        ns = planners[0].ns
-        entries = (
-            profiles.getAllProfileEntries().get(ns, {}).get(TrajOptMoveProfile.createKey(), {})
-        )
-        names = {i.asMoveInstruction().getProfile(ns) for i in original.flatten(moveFilter)}
+        planners: list[tuple[str, str, str]],
+    ) -> GoalRequest:
+        ns, key, descartes = goal_planner(planners, infos)
         saved = {}
-        for name in names:
-            profile = entries.get(name)
-            if isinstance(profile, TrajOptDefaultMoveProfile):
-                # Dictionary entries are shared. Native config assignment copies by value.
-                snapshot = TrajOptDefaultMoveProfile()
-                snapshot.joint_constraint_config = profile.joint_constraint_config
-                snapshot.cartesian_constraint_config = profile.cartesian_constraint_config
-                snapshot.joint_cost_config = profile.joint_cost_config
-                snapshot.cartesian_cost_config = profile.cartesian_cost_config
-                saved[name] = snapshot
-        return cls(original, env.getSceneGraph(), env.getRevision(), ns, saved)
+        for index, item in enumerate(original.flatten(moveFilter), 1):
+            name = item.asMoveInstruction().getProfile(ns)
+            if name not in saved:
+                try:
+                    saved[name] = _settings(profiles, ns, key, name, descartes)
+                except GoalConfigurationError as error:
+                    raise GoalConfigurationError(f"move {index}: {error}") from error
+        return cls(original, env.getSceneGraph(), env.getRevision(), ns, saved, descartes)
 
-    def profile(self, name: str, explicit: ProfileDictionary | None) -> TrajOptDefaultMoveProfile:
+    def profile(self, name: str, explicit: ProfileDictionary | None) -> GoalProfile:
         profile = self.profiles.get(name)
         if profile is None:
-            raise GoalConfigurationError(f"Unknown TrajOpt move profile {self.namespace}/{name}")
+            raise GoalConfigurationError(f"Unknown move profile {self.namespace}/{name}")
         if explicit is not None:
-            key = TrajOptMoveProfile.createKey()
-            if not explicit.hasProfile(key, self.namespace, name) or (
-                explicit.getProfile(key, self.namespace, name) != profile
-            ):
+            key = profile.getKey()
+            if _settings(explicit, self.namespace, key, name, self.descartes) != profile:
                 raise GoalConfigurationError(
                     f"Profile {self.namespace}/{name} differs from the run"
                 )

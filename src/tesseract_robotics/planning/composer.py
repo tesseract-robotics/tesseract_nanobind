@@ -50,6 +50,7 @@ from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
     DuplicateJointError,
+    GoalValidationError,
     InvalidThreadCountError,
     JointCountMismatchError,
     JointNamesRequiredError,
@@ -60,7 +61,7 @@ from tesseract_robotics.planning.errors import (
     UnknownPipelineError,
     UnsupportedTrajectoryWaypointError,
 )
-from tesseract_robotics.planning.profile_types import check_descartes_profile_types
+from tesseract_robotics.planning.profile_types import check_descartes_profile_types, planner_nodes
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
 from tesseract_robotics.planning.program import MotionProgram
 from tesseract_robotics.task_composer import (
@@ -127,7 +128,7 @@ class PlanningResult:
         task_infos: The run's node infos (name, status_message, elapsed_time, ...), one per
             node that ran, in no particular order; empty if the pipeline never ran.
         data_storage: The run's data storage, including each nested pipeline's own storage
-            under its uuid; None if the pipeline never ran.
+            under its uuid. Absent for an unstarted run or a rejected goal.
     """
 
     successful: bool
@@ -497,6 +498,7 @@ class TaskComposer:
             ProfileTypeMismatchError: a Descartes node of `pipeline` reads a scalar type that
                 `profiles` holds only as the other type under some profile name.
             EmptyProgramError: `program` is a `MotionProgram` with no targets.
+            GoalConfigurationError: The executed planner's hard targets cannot be determined.
             UnsupportedTrajectoryWaypointError: A move lacks a valid planned state.
             TaskComposerPluginError: a plugin of `pipeline` fails to load.
         """
@@ -537,7 +539,8 @@ class TaskComposer:
         task = self.factory.createTaskComposerNode(pipeline)
 
         # A Descartes node never finds a profile of the other scalar type: refuse before planning.
-        check_descartes_profile_types(self.factory, pipeline, task, profiles)
+        planners = planner_nodes(self.factory, pipeline, task)
+        check_descartes_profile_types(self.factory, pipeline, task, profiles, planners=planners)
 
         output_ports = task.getOutputPortMappings()
         if not output_ports.contains("program"):
@@ -607,7 +610,17 @@ class TaskComposer:
                 task_infos=node_infos,
                 data_storage=future.context.data_storage,
             )
-            result._goals = GoalRequest.capture(original, robot.env, profiles, node_infos)
+            result._goals = GoalRequest.capture(original, robot.env, profiles, node_infos, planners)
+            try:
+                robot.check_goals(original, result)
+            except GoalValidationError as error:
+                # Output and intermediate programs can both be recovered from nested
+                # task stores. Expose diagnostics without publishing the rejected plan.
+                return PlanningResult(
+                    successful=False,
+                    message=str(error),
+                    task_infos=node_infos,
+                )
             return result
 
         finally:

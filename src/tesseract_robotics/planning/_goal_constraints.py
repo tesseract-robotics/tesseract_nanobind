@@ -1,4 +1,4 @@
-"""Hard terms of TrajOptDefaultMoveProfile, in the original target's units."""
+"""Hard terms of the executed planner, in the original target's units."""
 
 from __future__ import annotations
 
@@ -13,24 +13,40 @@ from tesseract_robotics.command_language import (
     StateWaypointPoly,
     WaypointPoly,
 )
-from tesseract_robotics.common import ManipulatorInfo
+from tesseract_robotics.common import ManipulatorInfo, calcTransformError
 from tesseract_robotics.environment import Environment
+from tesseract_robotics.motion_planners_descartes import (
+    DescartesDefaultMoveProfileD,
+    DescartesDefaultMoveProfileF,
+    sampleToolAxis,
+)
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptCartesianWaypointConfig,
     TrajOptDefaultMoveProfile,
     TrajOptJointWaypointConfig,
 )
+from tesseract_robotics.motion_planners_trajopt_ifopt import (
+    TrajOptIfoptCartesianWaypointConfig,
+    TrajOptIfoptDefaultMoveProfile,
+    TrajOptIfoptJointWaypointConfig,
+)
 from tesseract_robotics.planning._goal_frames import tcp_error
+from tesseract_robotics.planning._goal_profiles import GoalProfile
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import GoalConfigurationError, GoalValidationError
 from tesseract_robotics.planning.transforms import Pose
 from tesseract_robotics.scene_graph import JointType
 
-# Acceptance for exact TrajOpt targets, independent of the optimizer stopping criteria.
+# Acceptance for exact SCO and Ifopt targets, independent of the optimizer stopping criteria.
 EXACT_RAD: Final = 1e-4
 EXACT_M: Final = 1e-4
 # CartPoseTermInfo and DynamicCartPoseTermInfo drop coefficients at or below this magnitude.
 CARTESIAN_COEFF_CUTOFF: Final = 1e-5
+# Ifopt's CartPosConstraint excludes almostEqualRelativeAndAbs(coeff, 0) rows.
+IFOPT_COEFF_CUTOFF: Final = 1e-6
+# Fixed OMPL and Descartes samples allow for numeric IK and float conversion.
+SAMPLE_RAD: Final = 1e-5
+SAMPLE_M: Final = 1e-5
 type Vector = NDArray[np.float64]
 
 
@@ -42,11 +58,15 @@ def _expand(values: Vector, size: int) -> Vector:
 
 def _bounds(
     waypoint: JointWaypointPoly | CartesianWaypointPoly,
-    config: TrajOptJointWaypointConfig | TrajOptCartesianWaypointConfig,
+    config: TrajOptJointWaypointConfig
+    | TrajOptCartesianWaypointConfig
+    | TrajOptIfoptJointWaypointConfig
+    | TrajOptIfoptCartesianWaypointConfig
+    | None,
     size: int,
     columns: list[int] | None = None,
 ) -> tuple[Vector, Vector]:
-    if config.use_tolerance_override:
+    if config is not None and config.use_tolerance_override:
         lower, upper = config.lower_tolerance, config.upper_tolerance
     else:
         lower, upper = waypoint.getLowerTolerance(), waypoint.getUpperTolerance()
@@ -55,15 +75,16 @@ def _bounds(
     lo, hi = _expand(lower, size), _expand(upper, size)
     if (lo > 0).any() or (hi < 0).any():
         raise GoalConfigurationError(f"Invalid signed tolerances {lo}, {hi}")
-    if columns is not None and not config.use_tolerance_override:
+    if columns is not None and (config is None or not config.use_tolerance_override):
         return lo[columns], hi[columns]
     return lo, hi
 
 
-def _check(label: str, values: str, error: float, lo: float, hi: float, unit: str) -> None:
+def _check(
+    label: str, values: str, error: float, lo: float, hi: float, unit: str, exact: float
+) -> None:
     if lo == hi == 0:
-        hi = EXACT_RAD if unit == "rad" else EXACT_M
-        lo = -hi
+        lo, hi = -exact, exact
     if not lo <= error <= hi:
         raise GoalValidationError(
             f"{label} {values}, residual {error:.9g} {unit}, limit [{lo:.9g}, {hi:.9g}] {unit}"
@@ -74,14 +95,12 @@ def check_waypoint(
     env: Environment,
     info: ManipulatorInfo,
     waypoint: WaypointPoly,
-    profile: TrajOptDefaultMoveProfile,
+    profile: GoalProfile,
     names: list[str],
     q: Vector,
 ) -> None:
     if waypoint.isCartesianWaypoint():
-        _cartesian(
-            env, info, waypoint.asCartesianWaypoint(), profile.cartesian_constraint_config, names, q
-        )
+        _cartesian(env, info, waypoint.asCartesianWaypoint(), profile, names, q)
         return
     joint: StateWaypointPoly | JointWaypointPoly
     if waypoint.isStateWaypoint():
@@ -96,54 +115,116 @@ def check_waypoint(
     _, columns = joint_order(joint.getJointIds(), names)
     target = joint_vector(joint.getPosition(), "target", names, columns)
     size = len(names)
-    # The native profile fixes states and untoleranced constrained joints,
-    # including when the only enabled term is a cost.
+    optimizer = isinstance(profile, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile)
     lo, hi = np.zeros(size), np.zeros(size)
     coeff = np.ones(size)
-    if isinstance(joint, JointWaypointPoly) and joint.isToleranced():
-        config = profile.joint_constraint_config
-        if not config.enabled:
+    if isinstance(joint, JointWaypointPoly):
+        # Both optimizers fix states. Only SCO fixes an untoleranced joint
+        # even when its constraint is disabled.
+        if (
+            isinstance(profile, TrajOptIfoptDefaultMoveProfile)
+            and not profile.joint_constraint_config.enabled
+        ):
             return
-        lo, hi = _bounds(joint, config, size, columns)
-        coeff = _expand(config.coeff, size)
+        if joint.isToleranced():
+            config = (
+                profile.joint_constraint_config
+                if isinstance(profile, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile)
+                else None
+            )
+            if config is not None:
+                if not config.enabled:
+                    return
+                coeff = _expand(config.coeff, size)
+            lo, hi = _bounds(joint, config, size, columns)
+        else:
+            # Native isToleranced() classifies tiny bounds as a fixed joint. That
+            # changes the optimizer term, but must never widen a requested interval.
+            lo, hi = _bounds(joint, None, size, columns)
     for i, name in enumerate(names):
         if coeff[i] == 0:
             continue
         kind = env.getJoint(name).type
         if kind == JointType.PRISMATIC:
-            unit = "m"
+            unit, exact = "m", EXACT_M if optimizer else SAMPLE_M
         elif kind in (JointType.REVOLUTE, JointType.CONTINUOUS):
-            unit = "rad"
+            unit, exact = "rad", EXACT_RAD if optimizer else SAMPLE_RAD
         else:
             raise GoalConfigurationError(f"Unknown unit for {name} ({kind})")
         values = f"requested {target[i]:.9g} {unit}, reached {q[i]:.9g} {unit}"
-        _check(name, values, q[i] - target[i], lo[i], hi[i], unit)
+        _check(name, values, q[i] - target[i], lo[i], hi[i], unit, exact)
 
 
 def _cartesian(
     env: Environment,
     info: ManipulatorInfo,
     waypoint: CartesianWaypointPoly,
-    config: TrajOptCartesianWaypointConfig,
+    profile: GoalProfile,
     names: list[str],
     q: Vector,
 ) -> None:
-    if not config.enabled:
-        return
-    active = np.abs(_expand(config.coeff, 6)) > CARTESIAN_COEFF_CUTOFF
-    if not active.any():
-        return
+    config = (
+        profile.cartesian_constraint_config
+        if isinstance(profile, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile)
+        else None
+    )
+    if config is None:
+        active = np.ones(6, dtype=np.bool_)
+        distance, angle = SAMPLE_M, SAMPLE_RAD
+    else:
+        if not config.enabled:
+            return
+        cutoff = (
+            IFOPT_COEFF_CUTOFF
+            if isinstance(config, TrajOptIfoptCartesianWaypointConfig)
+            else CARTESIAN_COEFF_CUTOFF
+        )
+        active = np.abs(_expand(config.coeff, 6)) > cutoff
+        if not active.any():
+            return
+        distance, angle = EXACT_M, EXACT_RAD
     lo, hi = _bounds(waypoint, config, 6)
     target = waypoint.getTransform()
     reached, residual = tcp_error(env, info, names, q, target)
+    if (
+        isinstance(profile, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF)
+        and not profile.target_pose_fixed
+    ):
+        # Use the same discrete tool-axis alternatives as the native sampler.
+        samples = sampleToolAxis(
+            target,
+            profile.target_pose_sample_axis,
+            profile.target_pose_sample_resolution,
+            profile.target_pose_sample_min,
+            profile.target_pose_sample_max,
+        )
+        if not samples:
+            raise GoalConfigurationError("Empty Descartes tool-axis sample set")
+        residual = min(
+            (calcTransformError(sample, reached) for sample in samples),
+            key=lambda error: float(np.linalg.norm(error[3:])),
+        )
     frames = f"{info.working_frame.name()} to {info.tcp_frame.name()}"
     values = f"requested {Pose(target)!r}, reached {Pose(reached)!r}"
-    for start, label, unit in ((0, "translation", "m"), (3, "rotation", "rad")):
+    for start, label, unit, exact in (
+        (0, "translation", "m", distance),
+        (3, "rotation", "rad", angle),
+    ):
         axes = slice(start, start + 3)
         if active[axes].all() and not (lo[axes].any() or hi[axes].any()):
             # The norm of the relative angle-axis vector is the angular distance.
-            _check(f"{frames} {label}", values, float(np.linalg.norm(residual[axes])), 0, 0, unit)
+            _check(
+                f"{frames} {label}",
+                values,
+                float(np.linalg.norm(residual[axes])),
+                0,
+                0,
+                unit,
+                exact,
+            )
         else:
             for i, axis in enumerate("xyz", start):
                 if active[i]:
-                    _check(f"{frames} {label} {axis}", values, residual[i], lo[i], hi[i], unit)
+                    _check(
+                        f"{frames} {label} {axis}", values, residual[i], lo[i], hi[i], unit, exact
+                    )

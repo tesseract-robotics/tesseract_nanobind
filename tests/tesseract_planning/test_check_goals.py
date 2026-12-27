@@ -72,16 +72,17 @@ def test_abb_clipping(robot: Robot, composer: TaskComposer, turn: float, round_t
     if round_trip:
         program.move_to(JointTarget(_q(0)))
     result = composer.plan(robot, program)
-    assert result.successful, result.message
     # The solver reaches 3.1415 on the round trip, but stops short on the one-way move.
     if turn == 3.1 or (round_trip and turn == 3.1415):
+        assert result.successful and result, result.message
         robot.check_goals(program, result)
     else:
+        assert not result.successful and not result
+        assert not result.trajectory and result.raw_results is None
         with pytest.raises(
             errors.GoalValidationError, match=r"move 2.*joint_1.*residual.*rad.*limit"
         ):
             robot.check_goals(program, result)
-    assert result.successful and result
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -156,6 +157,52 @@ def test_stale_or_incomplete(robot: Robot, composer: TaskComposer) -> None:
         robot.check_goals(program, result)
 
 
+# A ±10 nrad request is narrower than the native optimizer's exact-target classification.
+TIGHT_RAD = 1e-8
+# A 0.1 microradian change falls below native waypoint equality at 0.2 rad.
+REQUEST_CHANGE_RAD = 1e-7
+
+
+def test_subthreshold_interval_still_binds(robot: Robot, composer: TaskComposer) -> None:
+    # The ABB optimizer stops at 3.1406 rad, within the default but outside this interval.
+    request = _program(robot, 0, 3.14065).to_composite_instruction()
+    joint = request[1].asMoveInstruction().getWaypoint().asJointWaypoint()
+    joint.setLowerTolerance([-TIGHT_RAD] * 6)
+    joint.setUpperTolerance([TIGHT_RAD] * 6)
+    result = composer.plan(robot, request)
+    assert not result and not result.successful
+    assert "move 2" in result.message and "joint_1" in result.message
+    assert "limit [-1e-08, 1e-08] rad" in result.message
+
+
+@pytest.mark.parametrize("change", ["position", "lower", "upper", "builder"])
+def test_similar_request_is_not_the_same_goal(
+    robot: Robot, composer: TaskComposer, change: str
+) -> None:
+    program = _program(robot, 0, TURN_RAD, 0)
+    if change == "builder":
+        result = composer.plan(robot, program)
+        assert result, result.message
+        with pytest.raises(errors.GoalConfigurationError, match="differs"):
+            robot.check_goals(_program(robot, 0, TURN_RAD + REQUEST_CHANGE_RAD, 0), result)
+        return
+    request = program.to_composite_instruction()
+    joint = request[1].asMoveInstruction().getWaypoint().asJointWaypoint()
+    joint.setLowerTolerance([-0.01] * 6)
+    joint.setUpperTolerance([0.03] * 6)
+    result = composer.plan(robot, request)
+    assert result, result.message
+    robot.check_goals(request, result)
+    if change == "position":
+        joint.setPosition(_q(TURN_RAD + REQUEST_CHANGE_RAD))
+    elif change == "lower":
+        joint.setLowerTolerance([-0.01 + REQUEST_CHANGE_RAD] * 6)
+    else:
+        joint.setUpperTolerance([0.03 - REQUEST_CHANGE_RAD] * 6)
+    with pytest.raises(errors.GoalConfigurationError, match="differs"):
+        robot.check_goals(request, result)
+
+
 def _profile(profiles: ProfileDictionary, name: str) -> TrajOptDefaultMoveProfile:
     profile = profiles.getProfile(TrajOptMoveProfile.createKey(), NS, name)
     assert isinstance(profile, TrajOptDefaultMoveProfile)
@@ -222,10 +269,8 @@ def test_fixed_and_seed(robot: Robot, composer: TaskComposer) -> None:
 def test_unregistered_profile(robot: Robot, composer: TaskComposer) -> None:
     request = _program(robot, 0, TURN_RAD).to_composite_instruction()
     request.getLastMoveInstruction().setProfile("UNKNOWN")
-    result = composer.plan(robot, request)
-    assert result.successful
     with pytest.raises(errors.GoalConfigurationError, match="UNKNOWN"):
-        robot.check_goals(request, result)
+        composer.plan(robot, request)
 
 
 @pytest.mark.parametrize("upright", [True, False])
@@ -318,9 +363,14 @@ def test_cartesian_band(robot: Robot, composer: TaskComposer) -> None:
         robot.check_goals(request, result)
 
 
-def test_other_planner(robot: Robot, composer: TaskComposer) -> None:
+@pytest.mark.parametrize(
+    "pipeline", ["OMPLPipeline", "DescartesDPipeline", "DescartesFPipeline", "TrajOptIfoptPipeline"]
+)
+def test_other_planner(robot: Robot, composer: TaskComposer, pipeline: str) -> None:
     program = _program(robot, 0, TURN_RAD)
-    result = composer.plan(robot, program, pipeline="TrajOptIfoptPipeline")
-    assert result.successful
-    with pytest.raises(errors.GoalConfigurationError):
-        robot.check_goals(program, result)
+    result = composer.plan(robot, program, pipeline=pipeline)
+    assert result.successful, result.message
+    robot.check_goals(program, result)
+    missed = composer.plan(robot, _program(robot, 0, 3.8, 0), pipeline=pipeline)
+    assert not missed and not missed.trajectory and missed.raw_results is None
+    assert "move 2" in missed.message and "joint_1" in missed.message

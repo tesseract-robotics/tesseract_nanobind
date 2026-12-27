@@ -111,6 +111,17 @@ def descartes_nodes(
     Raises:
         TaskComposerPluginError: `factory` cannot build one of the sub-tasks `pipeline` runs.
     """
+    return [
+        DescartesNode(path, ns, kind)
+        for path, ns, kind in planner_nodes(factory, pipeline, node)
+        if kind in _DESCARTES_FAMILIES
+    ]
+
+
+def planner_nodes(
+    factory: TaskComposerPluginFactory, pipeline: str, node: TaskComposerNode
+) -> list[tuple[str, str, str]]:
+    """Planner paths, built namespaces and factory classes, including nested graphs."""
     plugins = factory.getTaskComposerNodePlugins()
     info = plugins[pipeline]
     return list(_Walk(factory, plugins).node(node, info.class_name, _config(info), pipeline))
@@ -121,6 +132,8 @@ def check_descartes_profile_types(
     pipeline: str,
     node: TaskComposerNode,
     profiles: ProfileDictionary,
+    *,
+    planners: list[tuple[str, str, str]] | None = None,
 ) -> None:
     """Refuse `profiles` if a Descartes node of `pipeline` would miss a profile of its own type.
 
@@ -137,8 +150,13 @@ def check_descartes_profile_types(
     entries = profiles.getAllProfileEntries()
     if not any(key in by_key for by_key in entries.values() for key in _DESCARTES_KEYS):
         return
-    mismatches = []
-    for descartes in descartes_nodes(factory, pipeline, node):
+    mismatches: list[str] = []
+    if planners is None:
+        planners = planner_nodes(factory, pipeline, node)
+    for path, ns, kind in planners:
+        if kind not in _DESCARTES_FAMILIES:
+            continue
+        descartes = DescartesNode(path, ns, kind)
         by_key = entries.get(descartes.namespace, {})
         for reads, other in _DESCARTES_FAMILIES[descartes.factory]:
             names = by_key.get(other.createKey(), {}).keys() - by_key.get(reads.createKey(), {})
@@ -164,7 +182,7 @@ class _Walk:
         self._factory = factory
         self._plugins = plugins
 
-    def task(self, name: str, path: str) -> Iterator[DescartesNode]:
+    def task(self, name: str, path: str) -> Iterator[tuple[str, str, str]]:
         """Build the configured node `name` as the factory builds it, and walk it."""
         info = self._plugins[name]
         node = self._factory.createTaskComposerNode(name)
@@ -172,10 +190,10 @@ class _Walk:
 
     def node(
         self, node: TaskComposerNode, class_name: str, config: dict[str, Any], path: str
-    ) -> Iterator[DescartesNode]:
+    ) -> Iterator[tuple[str, str, str]]:
         """Walk the built `node` of factory `class_name` with its `config`."""
-        if class_name in _DESCARTES_FAMILIES:
-            yield DescartesNode(path, node.getNamespace(), class_name)
+        if class_name.endswith("MotionPlannerTaskFactory"):
+            yield path, node.getNamespace(), class_name
             return
         children = node.getNodes().values() if isinstance(node, TaskComposerGraph) else ()
         for child in children:
@@ -190,7 +208,7 @@ class _Walk:
             if key in config:
                 yield from self.runtime_subtask(config[key], f"{path}/{key}")
 
-    def runtime_subtask(self, entry: dict[str, Any], path: str) -> Iterator[DescartesNode]:
+    def runtime_subtask(self, entry: dict[str, Any], path: str) -> Iterator[tuple[str, str, str]]:
         """Walk a sub-task entry (`task:` or `class:`) that its parent builds when it runs."""
         if "task" in entry:
             return self.task(entry["task"], path)

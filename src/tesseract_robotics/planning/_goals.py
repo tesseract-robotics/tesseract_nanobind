@@ -13,9 +13,10 @@ from tesseract_robotics.command_language import (
     CompositeInstructionOrder,
     MoveInstructionPoly,
     ProfileDictionary,
+    WaypointPoly,
     moveFilter,
 )
-from tesseract_robotics.common import ManipulatorInfo
+from tesseract_robotics.common import Isometry3d, ManipulatorInfo
 from tesseract_robotics.planning._goal_constraints import check_waypoint
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import GoalConfigurationError, GoalValidationError
@@ -26,31 +27,67 @@ if TYPE_CHECKING:
     from tesseract_robotics.planning.core import Robot
 
 
+def _same_frames(a: ManipulatorInfo, b: ManipulatorInfo) -> bool:
+    if a != b:
+        return False
+    left, right = a.tcp_offset, b.tcp_offset
+    if isinstance(left, Isometry3d) and isinstance(right, Isometry3d):
+        return np.array_equal(left.matrix, right.matrix)
+    return left == right
+
+
+def _same_target(a: WaypointPoly, b: WaypointPoly) -> bool:
+    # Native equality is approximate. A smaller change can still move a requested
+    # tolerance boundary past the reached value. Compare the actual inputs as well.
+    if a != b:
+        return False
+    if a.isStateWaypoint():
+        return np.array_equal(a.asStateWaypoint().getPosition(), b.asStateWaypoint().getPosition())
+    if a.isCartesianWaypoint():
+        left, right = a.asCartesianWaypoint(), b.asCartesianWaypoint()
+        return (
+            np.array_equal(left.getTransform().matrix, right.getTransform().matrix)
+            and np.array_equal(left.getLowerTolerance(), right.getLowerTolerance())
+            and np.array_equal(left.getUpperTolerance(), right.getUpperTolerance())
+        )
+    if a.isJointWaypoint():
+        first, second = a.asJointWaypoint(), b.asJointWaypoint()
+        return (
+            np.array_equal(first.getPosition(), second.getPosition())
+            and np.array_equal(first.getLowerTolerance(), second.getLowerTolerance())
+            and np.array_equal(first.getUpperTolerance(), second.getUpperTolerance())
+        )
+    raise GoalConfigurationError("Unknown waypoint type")
+
+
 def _matches(
     program: MotionProgram | CompositeInstruction, original: CompositeInstruction, names: list[str]
 ) -> bool:
+    if program is original:
+        return True
     if isinstance(program, CompositeInstruction):
-        return program == original
+        if program != original:
+            return False
+        current = program
+    else:
+        current = program.to_composite_instruction(names)
     # A builder generates fresh UUIDs. Compare its contents only. All occurrence
     # matching below uses the original conversion saved before seeding.
-    current = program.to_composite_instruction(names)
     if (
-        current.getManipulatorInfo() != original.getManipulatorInfo()
+        not _same_frames(current.getManipulatorInfo(), original.getManipulatorInfo())
         or current.getProfile() != original.getProfile()
-        or original.getProfileOverrides()
+        or current.getProfileOverrides() != original.getProfileOverrides()
         or len(current) != len(original)
     ):
         return False
-    for old, new in zip(original, current, strict=True):
-        if not old.isMoveInstruction():
-            return False
+    for old, new in zip(original.flatten(moveFilter), current.flatten(moveFilter), strict=True):
         a, b = old.asMoveInstruction(), new.asMoveInstruction()
         if (
-            a.getWaypoint() != b.getWaypoint()
+            not _same_target(a.getWaypoint(), b.getWaypoint())
             or a.getMoveType() != b.getMoveType()
             or a.getProfile() != b.getProfile()
-            or a.getProfileOverrides()
-            or a.getManipulatorInfo() != b.getManipulatorInfo()
+            or a.getProfileOverrides() != b.getProfileOverrides()
+            or not _same_frames(a.getManipulatorInfo(), b.getManipulatorInfo())
         ):
             return False
     return True
@@ -112,7 +149,7 @@ def check_goals(
         raise GoalValidationError(f"Failed or empty plan: {result.message}")
     request = result._goals
     if request is None:
-        raise GoalConfigurationError("No unambiguous TrajOpt request recorded for this result")
+        raise GoalConfigurationError("No unambiguous planning request recorded for this result")
     env = robot.env
     if env.getSceneGraph() is not request.scene or env.getRevision() != request.revision:
         raise GoalConfigurationError("The planning scene has changed")
