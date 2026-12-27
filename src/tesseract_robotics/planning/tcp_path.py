@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NewType
@@ -10,13 +11,13 @@ import numpy as np
 
 from tesseract_robotics.common import LinkId, ManipulatorInfo
 from tesseract_robotics.environment import Environment
-from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector, real_joint_values
+from tesseract_robotics.planning._tcp_offset import resolve_tcp_offset
 from tesseract_robotics.planning.composer import TrajectoryPoint
 from tesseract_robotics.planning.errors import (
     InvalidTrajectoryPointError,
     JointValueTypeError,
     NonFiniteJointValueError,
-    TCPOffsetError,
     UninitializedEnvironmentError,
     UnknownJointGroupError,
 )
@@ -52,6 +53,20 @@ class TCPPath:
     points: Sequence[TCPPathPoint]
 
 
+def _time(time: float | None, index: int) -> Seconds | None:
+    if time is None:
+        return None
+    if isinstance(time, bool) or not isinstance(time, (float, int, np.floating, np.integer)):
+        raise InvalidTrajectoryPointError(f"Expected a real time at index {index}")
+    try:
+        seconds = float(time)
+    except OverflowError as error:
+        raise InvalidTrajectoryPointError(f"Unrepresentable time at index {index}") from error
+    if not math.isfinite(seconds) or time < 0:
+        raise InvalidTrajectoryPointError(f"Invalid time at index {index}: {time!r} s")
+    return Seconds(seconds)
+
+
 def _sample(
     kin: RelativeTCPKinematics, names: list[str], state: TrajectoryPoint, index: int
 ) -> TCPPathPoint:
@@ -59,26 +74,17 @@ def _sample(
         raise InvalidTrajectoryPointError(f"Expected a TrajectoryPoint at index {index}")
     _, columns = joint_order(state.joint_names, names)
     try:
-        values = np.asarray(state.positions)
-    except (TypeError, ValueError) as error:
-        raise JointValueTypeError(f"Invalid joint positions at index {index}") from error
-    if values.dtype.kind not in "fiu":
-        raise JointValueTypeError(f"Expected real joint positions at index {index}")
+        values = real_joint_values(state.positions)
+    except JointValueTypeError as error:
+        raise JointValueTypeError(f"Invalid joint positions at index {index}: {error}") from error
     q = joint_vector(values, f"positions at index {index}", names, columns)
-    time = state.time
-    if time is not None and (
-        isinstance(time, bool)
-        or not isinstance(time, (float, int, np.floating, np.integer))
-        or not np.isfinite(time)
-        or time < 0
-    ):
-        raise InvalidTrajectoryPointError(f"Invalid time at index {index}: {time!r} s")
+    time = _time(state.time, index)
 
     pose = Pose(kin.calcPose(q))
     # A nonfinite parked axis can invalidate a pose even with finite group coordinates.
     if not np.isfinite(pose.matrix).all():
         raise NonFiniteJointValueError(f"Nonfinite TCP pose at index {index}, check parked axes")
-    return TCPPathPoint(WorkingFramePose(pose), None if time is None else Seconds(time))
+    return TCPPathPoint(WorkingFramePose(pose), time)
 
 
 def evaluate_tcp_path(
@@ -92,16 +98,7 @@ def evaluate_tcp_path(
     except KeyError as error:
         raise UnknownJointGroupError(f"Unknown joint group {info.manipulator!r}") from error
     names = [joint.name() for joint in joints]
-    requested = info.tcp_offset
-    name = requested.name() if isinstance(requested, LinkId) else None
-    try:
-        offset = env.findTCPOffset(info)
-    except RuntimeError as error:
-        raise TCPOffsetError(
-            f"Cannot resolve TCP offset {name!r} for group {info.manipulator!r}: {error}"
-        ) from error
-    if not np.isfinite(offset.matrix).all():
-        raise TCPOffsetError(f"Nonfinite TCP offset for {info.tcp_frame.name()!r}")
+    offset, name = resolve_tcp_offset(env, info)
 
     kin = RelativeTCPKinematics.build(env, joints, info.working_frame, info.tcp_frame, offset)
     return TCPPath(

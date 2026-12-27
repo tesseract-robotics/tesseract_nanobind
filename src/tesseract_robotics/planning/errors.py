@@ -66,7 +66,7 @@ class UnknownJointGroupError(KeyError):
 
 
 class TCPOffsetError(ValueError):
-    """The requested TCP offset cannot be resolved to a finite transform."""
+    """The requested TCP offset cannot be resolved to a finite, right-handed transform."""
 
 
 class InvalidTrajectoryPointError(ValueError):
