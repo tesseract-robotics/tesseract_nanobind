@@ -167,8 +167,16 @@ The optimizer's move settings govern the shipped two-stage pipelines.
 An unknown profile or ambiguous planner raises `GoalConfigurationError`. Register the move
 profile under the executing planner's namespace and the move's profile name. The planning
 helpers register these together. A composite-only TrajOpt configuration uses the native
-hard defaults for standard names. To recheck a result, call `robot.check_goals(program, result)`.
-It returns `None` on success and raises `GoalValidationError` for a failed or missed plan.
+hard defaults for standard names. When a pipeline has one move profile family, planning
+checks the names before submitting work. Hybrid pipelines use the planners that ran.
+
+Call `robot.check_goals(program, result)` to check a result again. It returns `None` on
+success and raises `GoalValidationError` for a failed or missed plan. Hard Cartesian
+goals require matching working and tool frames and the same resolved TCP offset.
+Seeding, solving and checking use one environment snapshot per call to `plan` or
+`plan_each`. Moving a positioner afterwards leaves the original check reproducible.
+Changing the scene revision or using another scene raises `GoalConfigurationError`.
+Plan again to evaluate a different workpiece position.
 
 The time stamps come from the pipeline's time parameterization task, which moves along the
 planned path as fast as the joint limits allow. The shipped pipelines run iterative spline

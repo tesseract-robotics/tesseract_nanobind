@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tesseract_robotics.command_language import CompositeInstruction, ProfileDictionary, moveFilter
@@ -16,6 +17,7 @@ from tesseract_robotics.planning._goal_profiles import (
     capture_profile,
     goal_planner,
     same_goal_profile,
+    single_move_family,
 )
 from tesseract_robotics.planning.errors import GoalConfigurationError
 from tesseract_robotics.planning.profiles.names import STANDARD_PROFILE_NAMES
@@ -45,11 +47,61 @@ def _settings(
     raise GoalConfigurationError(f"Unknown move profile {ns}/{name}")
 
 
+def _profile_names(original: CompositeInstruction, ns: str) -> Iterator[tuple[int, str]]:
+    """Resolve each named move setting once, retaining its first move for diagnostics."""
+    seen: set[str] = set()
+    for index, item in enumerate(original.flatten(moveFilter), 1):
+        name = item.asMoveInstruction().getProfile(ns)
+        if name not in seen:
+            seen.add(name)
+            yield index, name
+
+
+def check_move_profile_names(
+    original: CompositeInstruction,
+    profiles: ProfileDictionary,
+    planners: list[tuple[str, str, str]],
+) -> None:
+    """An infeasible solve must not hide a misspelled move profile."""
+    family = single_move_family(planners)
+    if family is None:
+        # A hybrid's applicable settings depend on which planners actually ran.
+        return
+    ns, key = family
+    for index, name in _profile_names(original, ns):
+        if not profiles.hasProfile(key, ns, name):
+            try:
+                # Apply the same composite-only TrajOpt rule as a successful run.
+                _settings(profiles, ns, key, name, None)
+            except GoalConfigurationError as error:
+                raise GoalConfigurationError(f"move {index}: {error}") from error
+
+
+@dataclass(slots=True)
+class PlanningScene:
+    """Keep the live graph for identity and one independent state per plan or batch."""
+
+    source: SceneGraph
+    environment: Environment
+
+    @classmethod
+    def capture(cls, live: Environment) -> PlanningScene:
+        # setState can move an external work frame without advancing the revision.
+        return cls(live.getSceneGraph(), live.clone())
+
+    def for_check(self, live: Environment) -> Environment:
+        if (
+            live.getSceneGraph() is not self.source
+            or live.getRevision() != self.environment.getRevision()
+        ):
+            raise GoalConfigurationError("The planning scene has changed")
+        return self.environment
+
+
 @dataclass(frozen=True)
 class GoalRequest:
     original: CompositeInstruction
-    scene: SceneGraph
-    revision: int
+    scene: PlanningScene
     namespace: str
     profiles: dict[str, GoalProfile]
     descartes: tuple[int, str] | None
@@ -58,21 +110,19 @@ class GoalRequest:
     def capture(
         cls,
         original: CompositeInstruction,
-        env: Environment,
+        scene: PlanningScene,
         profiles: ProfileDictionary,
         infos: list[TaskComposerNodeInfo],
         planners: list[tuple[str, str, str]],
     ) -> GoalRequest:
         ns, key, descartes = goal_planner(planners, infos)
         saved = {}
-        for index, item in enumerate(original.flatten(moveFilter), 1):
-            name = item.asMoveInstruction().getProfile(ns)
-            if name not in saved:
-                try:
-                    saved[name] = _settings(profiles, ns, key, name, descartes)
-                except GoalConfigurationError as error:
-                    raise GoalConfigurationError(f"move {index}: {error}") from error
-        return cls(original, env.getSceneGraph(), env.getRevision(), ns, saved, descartes)
+        for index, name in _profile_names(original, ns):
+            try:
+                saved[name] = _settings(profiles, ns, key, name, descartes)
+            except GoalConfigurationError as error:
+                raise GoalConfigurationError(f"move {index}: {error}") from error
+        return cls(original, scene, ns, saved, descartes)
 
     def profile(self, name: str, explicit: ProfileDictionary | None) -> GoalProfile:
         profile = self.profiles.get(name)
