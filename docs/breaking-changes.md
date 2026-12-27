@@ -1248,7 +1248,8 @@ a frame it does not know.
 | JBI joint degrees under `///POSTYPE PULSE` | integer encoder pulses from the calibration; a Cartesian move raises |
 | `SetToolInstruction` emitted a tool command | `UnsupportedInstructionError` in every dialect |
 | names rewritten to fit the dialect | `IdentifierError` |
-| more than six joint values: extra axes dropped | `ExternalAxisError` on KRL, LS, JBI and URScript |
+| undeclared extra axis in a joint target or Cartesian seed | `UncoordinatedTargetError` during lowering. Declare coordinated RAPID axes in `ExternalAxisLayout`. |
+| already lowered external axes passed to a six-axis backend | `ExternalAxisError` on KRL, LS, JBI and URScript |
 | KRL FREESPACE Cartesian move | `MissingConfigurationError` (a PTP to a frame needs Status and Turn) |
 | `RapidEmitterError`, `Config.neutral_for`, `rapid.utils`, `core.naming.safe_identifier`, `jbi.backend.MissingSeedError`, `UnknownKinematicTopologyError`, `ExternalAxisUnitError` | removed; the errors are named per failure mode (`InvalidProfileError`, `InvalidLayoutError`, `InvalidDeclarationError`, `ProgramStructureError`, ...) |
 | `Trajectory.from_composite(program)` of an untimed program | `UntimedTrajectoryError` unless `untimed_step_s=` is given (also `TesseractViewer.update_trajectory`) |
