@@ -37,6 +37,7 @@ from typing import Literal, overload
 import numpy as np
 from numpy.typing import ArrayLike
 
+from tesseract_robotics.collision import CollisionEvaluatorType
 from tesseract_robotics.common import (
     AllowedCollisionMatrix,
     GeneralResourceLocator,
@@ -57,7 +58,8 @@ from tesseract_robotics.environment import (
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.planning._contact_batches import contacts_each as _contacts_each
 from tesseract_robotics.planning._joint_vectors import JointValueMapping, named_joint_values
-from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery
+from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery, Metres
+from tesseract_robotics.planning.composer import TrajectoryPoint
 from tesseract_robotics.planning.errors import (
     EnvironmentCommandError,
     EnvironmentInitError,
@@ -68,6 +70,7 @@ from tesseract_robotics.planning.errors import (
     ResourceNotFoundError,
     UninitializedEnvironmentError,
 )
+from tesseract_robotics.planning.path_contacts import PathContactReport, Radians, contacts_along
 from tesseract_robotics.planning.transforms import Pose
 from tesseract_robotics.scene_graph import (
     Joint,
@@ -551,6 +554,39 @@ class Robot:
             NonFiniteJointValueError: The state has a NaN or infinite joint value or floating pose.
         """
         return self._contact_query.contacts(self.env, joint_values, joint_names)
+
+    def contacts_along(
+        self,
+        trajectory: Sequence[TrajectoryPoint],
+        *,
+        max_revolute_step: Radians,
+        max_prismatic_step: Metres,
+        margin: Metres,
+        interpolation: Literal["linear"] = "linear",
+        evaluator: CollisionEvaluatorType = CollisionEvaluatorType.CONTINUOUS,
+    ) -> PathContactReport:
+        """Cast between consecutive named states without moving the robot.
+
+        Supply at least two points, each naming every active joint once. Positions
+        interpolate linearly as given, including unwrapped continuous joints.
+        Times and derivatives play no role. Each cast spans at most the specified
+        step per axis (rad or m). The uniform margin (m) replaces all scene margins
+        for this query. An empty report of contacts cannot establish clearance.
+
+        Raises:
+            TrajectoryTooShortError: The path has no segment.
+            InvalidPathSettingsError: Unsupported mode, invalid step or invalid margin.
+            NoContactManagerError: The scene has no continuous manager.
+        """
+        return contacts_along(
+            self.env,
+            trajectory,
+            max_revolute_step=max_revolute_step,
+            max_prismatic_step=max_prismatic_step,
+            margin=margin,
+            interpolation=interpolation,
+            evaluator=evaluator,
+        )
 
     def contacts_each(
         self,
