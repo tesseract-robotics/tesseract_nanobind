@@ -8,11 +8,14 @@ plan collision-free trajectories from Python, without ROS.
 { .tr-lede }
 
 `tesseract_robotics` binds the Tesseract C++ libraries module by module: the environment and
-scene graph, kinematics (KDL, OPW, UR), collision checking (Bullet, FCL), the OMPL, TrajOpt,
-TrajOpt-Ifopt and Descartes planners, time parameterization and the task composer that chains
-them into pipelines. On top sits a short Python layer: a planning API, a browser viewer that
-plays trajectories, and emitters that write controller programs (ABB RAPID, KUKA KRL, Fanuc TP,
-Yaskawa INFORM, URScript). One wheel per platform covers Python 3.12 and later.
+scene graph, kinematics (KDL, OPW, UR), collision checking (Bullet, FCL, Coal), the OMPL, TrajOpt,
+TrajOpt-Ifopt and Descartes planners, time parameterization (TOTG, ISP, constant TCP speed,
+Ruckig, TOPP-RA with joint torque limits) and the task composer that chains them into pipelines.
+The Python planning helpers use PIQP as the default QP solver for TrajOpt and TrajOpt-Ifopt.
+
+On top sits a short Python layer: a planning API, a browser viewer that plays trajectories, and
+emitters that write controller programs (ABB RAPID, KUKA KRL, Fanuc TP, Yaskawa INFORM, URScript).
+One wheel per platform covers Python 3.12 and later.
 
 ## Plan and watch a trajectory
 

@@ -66,6 +66,14 @@ def test_docs_home_shows_the_readme_quick_start_verbatim():
     assert _first_python_block(home) == _first_python_block(quick_start)
 
 
+def test_readme_and_docs_home_name_the_planning_options():
+    home = (ROOT / "docs" / "index.md").read_text("utf-8")
+    for page in (README, home):
+        overview = page.split("\n## ", 1)[0]
+        for name in ("Bullet", "FCL", "Coal", "PIQP", "TOTG", "ISP", "Ruckig", "TOPP-RA"):
+            assert name in overview
+
+
 # A markdown link or image target: `](target)`.
 LINK_TARGET = re.compile(r"\]\((?P<target>[^)\s]+)\)")
 
