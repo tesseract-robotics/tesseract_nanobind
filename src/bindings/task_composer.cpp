@@ -932,9 +932,8 @@ NB_MODULE(task_composer, m) {
     // ========== TaskComposerServer ==========
     // Upstream's top-level entry point: loads executors and tasks from one config and runs a task
     // by name. loadConfig creates every configured executor and task through the server's own
-    // plugin factory, so it pins the libraries (GH #48), and returned executors and tasks keep the
-    // server alive: their code lives in those libraries and the tasks in the server. A run holds the
-    // server (and a passed node) until it ends (run_held).
+    // plugin factory, so it pins the libraries (GH #48). getTask borrows a task and keeps the
+    // server alive. A run holds the server (and a passed node) until it ends (run_held).
     using Server = GatedServer;
     // Test probe (#370), not API: the calls blocked on this server's running reload (ServerGate
     // `waiters`), read under the gate mutex. A test waits until it reads >= 1 instead of sleeping
@@ -973,10 +972,13 @@ NB_MODULE(task_composer, m) {
             nb::gil_scoped_release release;  // see ServerGate
             self.addExecutor(executor);
         }, "executor"_a)
+        // A new wrapper for a server-loaded executor holds the returned shared_ptr. For
+        // addExecutor, the server's shared_ptr already holds the Python object returned here.
+        // Keeping the server alive from that object would close a cycle (#604).
         .def("getExecutor", [](Server& self, const std::string& name) {
             enter_server("TaskComposerServer.getExecutor", self);
             return self.getExecutor(name);
-        }, "name"_a, nb::keep_alive<0, 1>())
+        }, "name"_a)
         .def("hasExecutor", [](const Server& self, const std::string& name) {
             enter_server("TaskComposerServer.hasExecutor", self);
             return self.hasExecutor(name);
