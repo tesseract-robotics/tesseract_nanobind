@@ -30,6 +30,7 @@ from tesseract_robotics.collision import (
 from tesseract_robotics.common import Isometry3d
 from tesseract_robotics.environment import checkTrajectory
 from tesseract_robotics.planning import Pose, Robot
+from tesseract_robotics.scene_graph import JointType
 
 # Slack on a joint limit (rad). The planners enforce limits as optimizer constraints, which
 # trajopt's sco solver satisfies to its constraint tolerance, cnt_tolerance = 1e-4.
@@ -172,8 +173,9 @@ def assert_trajectory_valid(
     The planner must succeed and return a non-empty trajectory in group order, within
     joint limits and reaching the supplied goal. With `check_collision`, `LVS_CONTINUOUS`
     must report no contacts at `COLLISION_CHECK_RESOLUTION_RAD`.
-    A rotating link can pass outside an endpoint cast, so a passing check
-    leaves clearance between the interpolated states unresolved.
+    A passing check establishes that the checked casts reported no contact. A reported cast
+    contact rejects the trajectory. Intersection and clearance along the interpolated joint
+    path require independent geometric evidence.
 
     Args:
         robot: The robot the trajectory was planned on, in the state it was planned in.
@@ -209,14 +211,41 @@ def assert_trajectory_valid(
         config.type = CollisionEvaluatorType.LVS_CONTINUOUS
         config.longest_valid_segment_length = COLLISION_CHECK_RESOLUTION_RAD
         config.contact_request = ContactRequest(ContactTestType.FIRST)
+        manager = robot.env.getContinuousContactManager()
         contacts, _ = checkTrajectory(
-            robot.env.getContinuousContactManager(),
+            manager,
             robot.env.getJointGroup(group),
             positions,
             config,
         )
         if contacts:
-            raise TrajectoryInvalidError(f"trajectory collides:\n{contacts.condensedSummary()}")
+            segment = contacts.worstStep()
+            substep = segment.worstSubstep()
+            contact = substep.worstCollision()[0]
+            link_a, link_b = contact.link_ids
+            margin = manager.getCollisionMarginData().getCollisionMargin(link_a, link_b)
+            checked_step = float(np.linalg.norm(substep.state1 - substep.state0))
+
+            joint_types = {robot.env.getJoint(name).type for name in expected_names}
+            if joint_types <= {JointType.REVOLUTE, JointType.CONTINUOUS}:
+                units = "rad"
+            elif joint_types == {JointType.PRISMATIC}:
+                units = "m"
+            else:
+                units = "in joint space (angles in rad, translations in m)"
+
+            start = substep.substep
+            count = segment.total_substeps
+            raise TrajectoryInvalidError(
+                f"{manager.getName()} {config.type.name} cast reported contact for "
+                f"{link_a.name()} / {link_b.name()} at segment {segment.step} (zero-based), "
+                f"subinterval [{start}/{count}, {start + 1}/{count}] of the segment, "
+                f"step limit {config.longest_valid_segment_length:.12g} {units}, "
+                f"checked step {checked_step:.12g} {units}, "
+                f"pair margin {margin:.12g} m, "
+                f"reported signed distance {contact.distance:+.12g} m. "
+                "Intersection along the joint path remains unresolved."
+            )
 
     if goal is not None:
         _check_goal(robot, group, positions[-1], goal)

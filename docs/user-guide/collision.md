@@ -251,6 +251,10 @@ A **discrete** check tests one state. A **cast** constructs a sweep from two lin
 On a rotating arm the link can travel outside that sweep. **An empty cast can therefore
 miss a collision between its endpoints.**
 
+A cast can also report contact when the joint path is clear. The chord of a revolute swing
+can pass through a fixture on the inside of the arc. Report the contact as cast evidence
+and use independent geometry along the joint path to establish an intersection.
+
 | Evaluator | What the manager checks | What can escape the check |
 | --- | --- | --- |
 | `DISCRETE` | supplied states | motion between states |
