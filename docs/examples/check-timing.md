@@ -39,8 +39,9 @@ you passed. It does not impose extra limits from the robot model.
 
 - **Samples.** Supplied velocities and accelerations must respect the caps.
   Equal consecutive joint configurations denote a stationary dwell with
-  zero endpoint rates. Elsewhere, omitted derivatives are unknown. Omit
-  velocities if you do not know whether the motion starts and ends at rest.
+  zero endpoint velocities and accelerations. Those samples also establish
+  rest for the TCP checks. The time available to move excludes the wait.
+  Elsewhere, omitted derivatives are unknown.
 - **Intervals.** Displacement divided by elapsed time bounds the required
   peak speed from below. For three consecutive positions, the difference
   between the two mean velocities divided by the time between interval
@@ -74,10 +75,15 @@ cancel. The shortest angle between orientations gives a weaker bound and
 can miss whole turns.
 
 `acceleration_m_s2` limits the full linear acceleration, including normal
-acceleration. It needs three positions or an endpoint velocity. If you supply
-an acceleration sample, also supply its velocity for the changing Jacobian.
+acceleration. It needs three positions or an endpoint velocity. Given both
+endpoint velocities, the checker projects them onto the chord and bounds
+progress and braking in that direction. A sideways velocity contributes no
+progress. When the endpoints coincide, the checker bounds braking along
+the mean of the two velocities. If you supply an acceleration sample,
+also supply its velocity for the changing Jacobian.
+
 `feed_acceleration_m_s2` limits the change in speed along the path. At rest
 the checker uses the one-sided magnitude. For example, a TCP circling at
 0.5 m/s on a 0.25 m radius has zero feed acceleration and 1 m/s² of normal
 acceleration. Feed and angular acceleration checks require both derivatives
-at every sample and also check the available ramp time.
+at every sample outside a stationary dwell and also check the available ramp time.

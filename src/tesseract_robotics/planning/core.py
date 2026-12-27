@@ -660,12 +660,13 @@ class Robot:
         limits per named axis (m or rad). This checks supplied derivatives,
         interval speeds, three-point acceleration bounds and the time needed
         to ramp between known velocities. Equal adjacent configurations mean
-        a stationary dwell. Other missing velocities do not imply rest.
+        a stationary dwell with zero endpoint velocities and accelerations.
+        Other missing velocities do not imply rest.
 
         TCP limits apply to the offset tool in the supplied working frame
         with omitted axes parked. Angular and feed acceleration caps require
-        both derivatives at every sample. Passing these necessary checks
-        cannot establish feasibility between samples.
+        both derivatives at samples outside a dwell. Passing these necessary
+        checks cannot establish feasibility between samples.
 
         Raises:
             InvalidTimingError: Invalid times, limits or TCP context.
