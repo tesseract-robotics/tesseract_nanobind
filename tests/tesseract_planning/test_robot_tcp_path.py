@@ -208,7 +208,10 @@ def test_nonfinite_offset_or_parked_axis(robot: Robot) -> None:
     offset = Pose().translate([np.nan, 0, 0])
     with pytest.raises(errors.TCPOffsetError):
         robot.tcp_path(MotionProgram("arm", "flange", "part", tcp_offset=offset), [point])
-    robot.set_joints({"slide": np.nan})
+    with pytest.raises(errors.NonFiniteJointValueError, match="slide"):
+        robot.set_joints({"slide": np.nan})
+    # A native scene writer can still corrupt an axis outside the queried group.
+    robot.env.setState({"slide": np.nan})
     with pytest.raises(errors.NonFiniteJointValueError):
         robot.tcp_path(MotionProgram("arm", "flange", "part"), [point])
 

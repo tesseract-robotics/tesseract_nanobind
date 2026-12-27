@@ -53,6 +53,9 @@ from tesseract_robotics.planning.collision import (
     Contact as Contact,
 )
 from tesseract_robotics.planning.composer import (
+    PlanningResult as PlanningResult,
+)
+from tesseract_robotics.planning.composer import (
     TaskComposer as TaskComposer,
 )
 from tesseract_robotics.planning.composer import (
@@ -102,9 +105,6 @@ from tesseract_robotics.planning.geometry import (
 )
 from tesseract_robotics.planning.geometry import (
     sphere as sphere,
-)
-from tesseract_robotics.planning.planner import (
-    PlanningResult as PlanningResult,
 )
 from tesseract_robotics.planning.planner import (
     assign_current_state_as_seed as assign_current_state_as_seed,
@@ -180,6 +180,15 @@ from tesseract_robotics.planning.tcp_path import (
 )
 from tesseract_robotics.planning.tcp_path import (
     TCPPathPoint as TCPPathPoint,
+)
+from tesseract_robotics.planning.timing import (
+    JointRateLimits as JointRateLimits,
+)
+from tesseract_robotics.planning.timing import (
+    TCPLimits as TCPLimits,
+)
+from tesseract_robotics.planning.timing import (
+    TimingViolation as TimingViolation,
 )
 from tesseract_robotics.planning.transforms import (
     Pose as Pose,
