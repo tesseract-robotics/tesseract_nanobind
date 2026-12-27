@@ -210,7 +210,9 @@ NB_MODULE(time_parameterization, m) {
     bind_value_equality(constant_tcp_speed_composite_profile);
 
     // ========== ConstantTCPSpeedParameterization ==========
-    nb::class_<tp::ConstantTCPSpeedParameterization, tp::TimeParameterization>(m, "ConstantTCPSpeedParameterization")
+    nb::class_<tp::ConstantTCPSpeedParameterization, tp::TimeParameterization>(
+        m, "ConstantTCPSpeedParameterization",
+        "Time the offset TCP relative to ManipulatorInfo.working_frame, including a moving workpiece.")
         .def(nb::init<std::string>(), "name"_a = "ConstantTCPSpeed");
 
     // ========== RuckigTrajectorySmoothingCompositeProfile ==========
@@ -292,6 +294,7 @@ NB_MODULE(time_parameterization, m) {
              "As compute, and reports how far the limits are used along the resulting motion.");
 
     bind_rigid_body_dynamics(m);  // time_parameterization_dynamics.cpp
+    bind_relative_tcp_kinematics(m);  // time_parameterization_relative_tcp.cpp
 
     // ========== Utilities ==========
     nb::exception<ScalingsLengthError>(m, "ScalingsLengthError", PyExc_ValueError)

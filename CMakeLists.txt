@@ -413,7 +413,10 @@ add_tesseract_nanobind_extension(
   tesseract::command_language
   tesseract::common
 )
-target_sources(_time_parameterization PRIVATE src/bindings/time_parameterization_dynamics.cpp)
+target_sources(_time_parameterization PRIVATE
+  src/bindings/time_parameterization_dynamics.cpp
+  src/bindings/time_parameterization_relative_tcp.cpp
+)
 
 # Find and add tesseract_task_composer
 find_package(tesseract_planning REQUIRED COMPONENTS task_composer task_composer_taskflow task_composer_planning)
