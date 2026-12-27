@@ -16,7 +16,8 @@ The bindings cover the Tesseract C++ libraries module by module:
 
 - `environment` and `scene graph`
 - `kinematics` (KDL, OPW, UR) and `collision checking` (Bullet, FCL, Coal)
-- `OMPL`, `TrajOpt`, `TrajOpt-Ifopt`, `Descartes` and the simple planners
+- `OMPL`, `TrajOpt`, `TrajOpt-Ifopt`, `Descartes` and the simple planners.
+  The Python planning helpers use PIQP as the default QP solver for TrajOpt and TrajOpt-Ifopt.
 - `time parameterization` (TOTG, ISP, constant TCP speed, Ruckig, TOPP-RA with joint torque limits) and the `task composer`
 
 A Python layer adds a `planning API`, `constraints written in Python` for the online SQP solver
