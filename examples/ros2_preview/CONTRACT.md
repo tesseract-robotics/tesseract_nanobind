@@ -11,11 +11,14 @@ A client can verify the response using its request, the measured starting pose a
 | Change the observed pose and return it to the start, interrupt the stream, replace a publisher or reset ROS time | The previous solution must never escape. A new measurement and a new request can start a fresh solve. |
 | Expire or cancel a goal during a blocking solve | Expect an empty failed or cancelled result and no display copy. Reject overlap until the worker drains. A fresh request must produce only its own trajectory. |
 | Remove the display subscriber or make publishing throw | The caller still receives the checked motion. A failed display publication is described in the reply. |
-| Change the first, last or an interior point, omit a derivative, swap columns or collapse times after rounding | The receiver's comparison with the native trajectory must fail. |
+| Return two valid encoder samples sent before the goal | Both live clients must reject the earlier confirmation even when the goal ID, feedback and trajectory agree. |
+| Change a point, omit a derivative, swap columns or encode a duration with a billion extra nanoseconds and one fewer second | The receiver must reject the result. It checks both duration fields against the rounded native time. |
 
 ### Two clocks
 
 Use ROS time to date an observation relative to the solve. Use a steady clock to bound silence and the server's time budget. A pause in simulation must never extend the budget. The node records the original sample, keeps observing while the worker plans and requires a subsequent sample stamped after the completed solve. A replay cannot extend the steady deadline.
+
+The encoder and server must use the same ROS clock. Both live clients check that the confirmation follows the measured start and the server's goal acceptance. Only the server observes solve completion. A ROS clock jump callback or a backward step in the locally sampled clock invalidates tracking. A delayed packet alone cannot reset the ordering check.
 
 One visible publisher and a matching discovered endpoint are necessary in this example. Discovery is asynchronous. Network loss can hide samples and graph queries cannot prove which device produced a packet. Keep the configured domain trusted and isolated.
 

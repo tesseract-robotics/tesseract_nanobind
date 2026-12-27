@@ -215,6 +215,7 @@ class Preview:
             self.states.confirm(self._check(handle, deadline))
             await self._wait()
         completed = self._check(handle, deadline)
+        self.states.confirm(completed)
         message = work.result()
         self.awaiting_confirmation = True
         while True:
@@ -243,7 +244,7 @@ class Preview:
             self._work = self.worker.submit(self._plan, start, target)
             path = await self._confirmed(handle, deadline, self._work)
             # No await between the last check and commit. A cancel callback cannot interleave.
-            self._check(handle, deadline)
+            self.states.confirm(self._check(handle, deadline))
         except Cancelled as exc:
             handle.canceled()
             reply.failure, reply.message = type(exc).__name__, str(exc)
