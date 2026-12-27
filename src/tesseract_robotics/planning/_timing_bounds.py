@@ -55,6 +55,31 @@ def _check(where: str, value: float, limit: float | None, unit: str) -> None:
         raise TimingViolation(f"{where} {value} {unit} exceeds {limit} {unit}")
 
 
+def _check_signed_ramps(
+    where: str,
+    displacement: float,
+    dt: float,
+    initial_rate: float,
+    final_rate: float,
+    *,
+    velocity: float | None,
+    acceleration: float,
+    unit: Literal["m", "rad"],
+) -> None:
+    """Bound both forward progress and the minimum travel needed to brake."""
+    for sign in (1, -1):
+        _check_ramps(
+            where,
+            sign * displacement,
+            dt,
+            sign * initial_rate,
+            sign * final_rate,
+            velocity=velocity,
+            acceleration=acceleration,
+            unit=unit,
+        )
+
+
 def _check_ramps(
     where: str,
     progress: float,
@@ -68,8 +93,8 @@ def _check_ramps(
 ) -> None:
     """Bound travel by integrating the largest possible rate between known endpoints.
 
-    Each joint uses signed progress along each direction. For the TCP, use
-    speed magnitudes and a lower bound on travel (a chord or a rotation angle).
+    Joint and single-axis angular motion retain signed progress. A TCP chord
+    or a multi-axis rotation angle only gives a lower bound on travel.
     The rate cannot exceed either v0 + a*t or v1 + a*(dt - t), or the speed cap.
     """
     change = abs(final_rate - initial_rate) / dt

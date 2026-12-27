@@ -21,7 +21,7 @@ from tesseract_robotics.planning._timing_bounds import (
 from tesseract_robotics.planning._timing_bounds import (
     Vector,
     _check,
-    _check_ramps,
+    _check_signed_ramps,
     _finite,
     _Sample,
 )
@@ -131,19 +131,16 @@ def _joints(rows: list[_Sample], names: list[str], limits: Mapping[str, JointRat
                 bound = 2 * abs(means[i][k] - endpoint) / dt
                 _check(where + " endpoint bound", bound, cap.acceleration, cap.unit + "/s²")
             if len(rates) == 2:
-                # Bound both signed displacements. Taking magnitudes would let
-                # a velocity away from the destination count toward reaching it.
-                for direction in (1, -1):
-                    _check_ramps(
-                        where,
-                        direction * (right.q[k] - left.q[k]),
-                        dt,
-                        direction * rates[0],
-                        direction * rates[1],
-                        velocity=cap.velocity,
-                        acceleration=cap.acceleration,
-                        unit=cap.unit,
-                    )
+                _check_signed_ramps(
+                    where,
+                    right.q[k] - left.q[k],
+                    dt,
+                    rates[0],
+                    rates[1],
+                    velocity=cap.velocity,
+                    acceleration=cap.acceleration,
+                    unit=cap.unit,
+                )
 
 
 def check_timing(

@@ -78,6 +78,47 @@ def test_two_sample_turn_needs_time_for_both_ramps(distance: float, alpha: float
         robot.check_timing([start, fast], limits, tcp=tcp)
 
 
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("tcp_limited", [False, True], ids=["joint", "tcp"])
+def test_signed_wrist_ramps(direction: int, tcp_limited: bool) -> None:
+    robot = cell()
+    frame = robot.get_manipulator_info("cell", "flange", "part")
+    # Keep one constraint loose enough that only the other can reject the move.
+    error = "flange.*part.*angular.*bound" if tcp_limited else "wrist.*bound"
+
+    def check(points: list[TrajectoryPoint], alpha: float) -> None:
+        joint = JointRateLimits("rad", 3, 100) if tcp_limited else JointRateLimits("rad", 1, alpha)
+        tcp = TCPLimits(
+            frame,
+            angular_speed_rad_s=1 if tcp_limited else 3,
+            angular_acceleration_rad_s2=alpha if tcp_limited else 100,
+        )
+        robot.check_timing(points, {"wrist": joint}, tcp=tcp)
+
+    d = direction
+    # Moving at the cap for 1 s covers exactly 1 rad. Reversing both rates
+    # cannot give the same displacement, even though their magnitudes match.
+    check([turn(0, 0, d, 0), turn(d, 1, d, 0)], 1)
+    with pytest.raises(TimingViolation, match=error):
+        check([turn(0, 0, -d, 0), turn(d, 1, -d, 0)], 1)
+
+    # At 2 rad/s² the best reversal adds the area of a triangle of height
+    # 1 rad/s in 1 s. Starting and ending at -0.4 gives at most +0.1 rad.
+    start = turn(0, 0, -0.4 * d, 2 * d)
+    check([start, turn(0.1 * d, 1, -0.4 * d, -2 * d)], 2)
+    with pytest.raises(TimingViolation, match=error):
+        check([start, turn(0.4 * d, 1, -0.4 * d, -2 * d)], 2)
+
+    # At +0.75 rad/s at both ends, braking then accelerating at 1 rad/s²
+    # covers at least 0.5 rad. Two 0.25 s ramps to the speed cap leave
+    # 0.5 s of cruise and give at most 15/16 rad. Both bounds are tight.
+    for sign, boundary, outside in [(-1, 0.5, 0.375), (1, 15 / 16, 31 / 32)]:
+        start = turn(0, 0, 0.75 * d, sign * d)
+        check([start, turn(boundary * d, 1, 0.75 * d, -sign * d)], 1)
+        with pytest.raises(TimingViolation, match=error):
+            check([start, turn(outside * d, 1, 0.75 * d, -sign * d)], 1)
+
+
 def test_angular_acceleration_compares_vectors_not_only_speeds() -> None:
     robot = cell()
     limits = {"wrist": JointRateLimits("rad", 3, 100)}
