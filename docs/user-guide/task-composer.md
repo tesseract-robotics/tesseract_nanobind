@@ -166,6 +166,12 @@ owns its task and input copy. Automatic seeding uses the robot's current state.
 Custom callbacks may run concurrently. Use `max_in_flight=1` for serial callbacks.
 Call from outside the executor's workers so they remain available to the plans.
 
+Pipelines may contain child graphs. For example, `RasterFtOnlyPipeline` submits
+its passes to the same executor. A waiting worker can run those passes even
+when the pool has a single worker. Both `plan()` and `plan_each()` return their
+state waypoints in traversal order. Segment clocks that restart are accumulated
+from the beginning of the program. `raw_results` retains the segment structure.
+
 An empty sequence returns `[]`. An infeasible plan keeps its slot with
 `successful=False`. A malformed program or configuration raises the same exception
 as `plan()`, with a note such as `programs[1]`. Submission stops and started runs
