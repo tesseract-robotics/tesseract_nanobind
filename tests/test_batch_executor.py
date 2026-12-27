@@ -1,6 +1,7 @@
 """Exercise the actual batch dispatcher, including work re-entering it from a worker."""
 
 import threading
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -21,6 +22,13 @@ from .contact_manager_backends import ContactManager
 from .tesseract_collision.test_contact_test_each import CONFIGS, MOVING, _configurations, _scene
 from .tesseract_collision.test_contact_test_each_handle import _RecordThreads, _usable_cpus
 from .tesseract_environment.test_tesseract_environment import _fresh_env
+
+# The generated public stubs deliberately omit these native test hooks.
+_Visit = Callable[[int, int], None]
+_visit_batch_ranges: Callable[[int, int, _Visit], None] = getattr(kinematics, "_visit_batch_ranges")
+_visit_ik_chunks: Callable[[kinematics.KinematicGroup, int, int, _Visit], None] = getattr(
+    kinematics, "_visit_ik_chunks"
+)
 
 # Give each requested lane work, including a remainder to distribute.
 ROWS_PER_LANE = 1024
@@ -49,7 +57,7 @@ def test_range_workers_overlap_and_are_reused() -> None:
     # More range visits than pool workers, even on a large builder.
     for _ in range(capacity // lanes + 2):
         spans.clear()
-        kinematics._visit_batch_ranges(ROWS, REQUESTED, visit)
+        _visit_batch_ranges(ROWS, REQUESTED, visit)
         assert len(spans) == lanes
         ordered = sorted(spans)
         assert ordered[0][0] == 0 and ordered[-1][1] == ROWS
@@ -62,7 +70,7 @@ def test_range_workers_overlap_and_are_reused() -> None:
 @pytest.mark.parametrize(("rows", "threads"), [(1, REQUESTED), (ROWS, 1)])
 def test_inline_range_runs_once_on_the_caller(rows: int, threads: int) -> None:
     visits: list[tuple[int, int, int]] = []
-    kinematics._visit_batch_ranges(
+    _visit_batch_ranges(
         rows, threads, lambda a, b: visits.append((threading.get_native_id(), a, b))
     )
     assert visits == [(threading.get_native_id(), 0, rows)]
@@ -82,11 +90,11 @@ def test_range_errors_drain_all_work_and_raise_in_input_order() -> None:
         raise ArithmeticError(f"range {begin}")
 
     with pytest.raises(ArithmeticError, match="^range 0$"):
-        kinematics._visit_batch_ranges(ROWS, REQUESTED, fail)
+        _visit_batch_ranges(ROWS, REQUESTED, fail)
     assert len(completed) == lanes
     if lanes > 1:
         assert completed[0] != 0
-    kinematics._visit_batch_ranges(ROWS, REQUESTED, lambda a, b: completed.remove(a))
+    _visit_batch_ranges(ROWS, REQUESTED, lambda a, b: completed.remove(a))
     assert not completed
 
 
@@ -155,7 +163,7 @@ def test_ik_balances_slow_poses_and_reports_the_first_failing_chunk() -> None:
             raise ArithmeticError(f"pose {begin}")
 
     with pytest.raises(ArithmeticError, match="^pose 0$"):
-        kinematics._visit_ik_chunks(group, ROWS, REQUESTED, fail)
+        _visit_ik_chunks(group, ROWS, REQUESTED, fail)
     ordered = sorted(seen)
     assert ordered[0][0] == 0 and ordered[-1][1] == ROWS
     assert [b for _, b, _ in ordered[:-1]] == [a for a, _, _ in ordered[1:]]
@@ -167,7 +175,7 @@ def test_ik_balances_slow_poses_and_reports_the_first_failing_chunk() -> None:
         assert len(ordered) == 1
 
     visited: list[int] = []
-    kinematics._visit_ik_chunks(group, ROWS, REQUESTED, lambda a, b: visited.extend(range(a, b)))
+    _visit_ik_chunks(group, ROWS, REQUESTED, lambda a, b: visited.extend(range(a, b)))
     assert sorted(visited) == list(range(ROWS))
 
 
@@ -183,7 +191,7 @@ def test_worker_can_run_another_batch() -> None:
         start.wait()
         np.testing.assert_array_equal(norm_each(vectors, threads=2), expected)
 
-    kinematics._visit_batch_ranges(workers * ROWS_PER_LANE, workers, nested)
+    _visit_batch_ranges(workers * ROWS_PER_LANE, workers, nested)
 
 
 def test_kinematics_and_contacts_use_the_same_workers(
@@ -198,7 +206,7 @@ def test_kinematics_and_contacts_use_the_same_workers(
         pool.add(threading.get_native_id())
         start.wait()
 
-    kinematics._visit_batch_ranges(workers * ROWS_PER_LANE, workers, identify)
+    _visit_batch_ranges(workers * ROWS_PER_LANE, workers, identify)
     assert len(pool) == workers
     recorder = _RecordThreads()
     request = ContactRequest(ContactTestType.ALL)
