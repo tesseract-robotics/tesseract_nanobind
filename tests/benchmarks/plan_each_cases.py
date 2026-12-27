@@ -1,6 +1,7 @@
 """A fixed IRB 2400 scene for independent requests, shared by tests and benchmarks."""
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Final, NewType
 
 import numpy as np
@@ -22,6 +23,7 @@ from tesseract_robotics.planning.profiles import create_ompl_default_profiles
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
 
 from ..planning_validity import JOINT_GOAL_TOL_RAD, JointGoal, assert_trajectory_valid
+from .planning_measurements import PlanningRound
 
 BaseAngleRad = NewType("BaseAngleRad", float)
 type Request = tuple[JointGoal, JointGoal]
@@ -84,20 +86,29 @@ def make_program(request: Request) -> MotionProgram:
 
 def validate_path(robot: Robot, result: PlanningResult, request: Request) -> None:
     start, goal = request
-    assert_trajectory_valid(robot, result, goal)
+    names = robot.get_joint_names("manipulator")
+    requested = dict(zip(names, map(float, start.positions), strict=True))
+    assert_trajectory_valid(robot, result, goal, start=requested)
     # The start, like the goal, is a hard joint constraint.
     np.testing.assert_allclose(
         result[0].positions, start.positions, atol=JOINT_GOAL_TOL_RAD, rtol=0
     )
 
 
+def _prepare(
+    pipeline: str, requests: Sequence[Request]
+) -> tuple[TaskComposer, ProfileDictionary, list[MotionProgram]]:
+    composer = TaskComposer.from_config(num_threads=WORKERS)
+    profiles = planner_profiles(pipeline)
+    programs = [make_program(pair) for pair in requests]
+    return composer, profiles, programs
+
+
 def planning_call(
     robot: Robot, pipeline: str, requests: Sequence[Request], *, batched: bool
 ) -> Callable[[], list[PlanningResult]]:
     """Keep scene, profiles, programs and plugin loading outside the timed interval."""
-    composer = TaskComposer.from_config(num_threads=WORKERS)
-    profiles = planner_profiles(pipeline)
-    programs = [make_program(pair) for pair in requests]
+    composer, profiles, programs = _prepare(pipeline, requests)
 
     def run() -> list[PlanningResult]:
         if batched:
@@ -105,3 +116,21 @@ def planning_call(
         return [composer.plan(robot, program, pipeline, profiles) for program in programs]
 
     return run
+
+
+def checked_planning_call(
+    robot: Robot, pipeline: str, requests: Sequence[Request], *, batched: bool
+) -> Callable[[PlanningRound], None]:
+    """Use one independent scene snapshot and one checked call for each fixed request set."""
+    scene = Robot.build(robot.env.clone())
+    checks = [partial(validate_path, scene, request=pair) for pair in requests]
+    if batched:
+        submit = planning_call(robot, pipeline, requests, batched=True)
+        return lambda sample: sample.solve_batch(submit, checks)
+
+    composer, profiles, programs = _prepare(pipeline, requests)
+    calls = [
+        (partial(composer.plan, robot, program, pipeline, profiles), check)
+        for program, check in zip(programs, checks, strict=True)
+    ]
+    return lambda sample: sample.solve_series(calls)
