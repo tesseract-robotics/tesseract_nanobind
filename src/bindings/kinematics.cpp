@@ -171,15 +171,17 @@ void require_finite(const Eigen::MatrixBase<Derived>& jacobian, const char* call
 // computed; the rows run with it released.
 
 // (M, N) joint values as numpy holds them: one configuration per row. An input that is strided,
-// Fortran-ordered or not float64 is converted by nanobind first.
+// Fortran-ordered or not float64 is converted by nanobind first. Snapshot borrowed NumPy
+// storage before validation so the GIL-free loop consumes exactly the rows we checked.
 using JointValueRows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 using JacobianStack = nb::ndarray<nb::numpy, double, nb::shape<-1, JACOBIAN_ROWS, -1>, nb::c_contig>;
 
 // `jacobian(q)` at each row q of joint_angles, as an (M, 6, N) stack.
 template <class Jacobian>
-JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const JointValueRows>& joint_angles,
+JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const JointValueRows>& input,
                             const Jacobian& jacobian) {
-    require_joint_count(joint_angles.cols(), group.numJoints());
+    require_joint_count(input.cols(), group.numJoints());
+    const JointValueRows joint_angles = input;
     require_finite_joint_rows(joint_angles, group.getJointIds(), "calcJacobian_each");
     const auto rows = static_cast<std::size_t>(joint_angles.rows());
     const auto cols = static_cast<std::size_t>(joint_angles.cols());
@@ -441,11 +443,12 @@ NB_MODULE(kinematics, m) {
         // Batched: see the *_each helpers above. calcFwdKin's map is reused across rows (the
         // out-parameter overload), so a row costs the FK and the L copies, nothing else.
         .def("calcFwdKin_each", [](const tk::JointGroup& self,
-                                   const Eigen::Ref<const JointValueRows>& joint_angles,
+                                   const Eigen::Ref<const JointValueRows>& input,
                                    const std::vector<tcommon::LinkId>& link_ids) {
-            require_joint_count(joint_angles.cols(), self.numJoints());
+            require_joint_count(input.cols(), self.numJoints());
             for (const auto& link_id : link_ids)
                 require_link(self, link_id);
+            const JointValueRows joint_angles = input;
             require_finite_joint_rows(joint_angles, self.getJointIds(), "calcFwdKin_each");
             const auto rows = static_cast<std::size_t>(joint_angles.rows());
             const std::size_t links = link_ids.size();

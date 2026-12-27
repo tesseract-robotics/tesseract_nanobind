@@ -159,8 +159,8 @@ q = Quaterniond(R)                    # accepts the projected rotation
 
 A rotation must be finite and have both `max|RᵀR − I| <= EIGEN_DEFAULT_PREC` and
 `determinant(R) > 0`. A reflection such as `diag(-1, 1, 1)` has zero orthonormality
-residual but a determinant of −1. Constructors and rotation setters raise
-`NotRotationError` on a reflection. Use `nearest_rotation` explicitly to request a projection.
+residual but a determinant of −1. Constructors, rotation setters and `calcRotationalError`
+raise `NotRotationError` on a reflection. Use `nearest_rotation` explicitly to request a projection.
 
 The readouts below inspect the rotation blocks of an `(M, 4, 4)` stack, even on invalid input.
 An `Isometry3d` also requires a finite translation and the exact bottom row `[0, 0, 0, 1]`.

@@ -213,6 +213,7 @@ void validate_floating_joints(const te::Environment& env,
     const std::string unknown = unknown_floating_joint_ids(env, keys_of(floating_joints));
     if (!unknown.empty())
         throw std::invalid_argument(caller + ": unknown floating joint names: " + unknown);
+    require_finite_joint_transforms(floating_joints, caller.c_str());
 }
 
 // gh-187: getActiveLinkNames/getStaticLinkNames/getJointGroup(name, joint_names) accept any joint
@@ -547,8 +548,10 @@ NB_MODULE(environment, m) {
     };
     const auto get_state_ids_values = [](const te::Environment& self,
                                          const std::vector<tc::JointId>& joint_ids,
-                                         const Eigen::Ref<const Eigen::VectorXd>& joint_values,
+                                         const Eigen::Ref<const Eigen::VectorXd>& input,
                                          const tc::JointIdTransformMap& floating_joints) {
+        const Eigen::VectorXd joint_values = input;
+        nb::gil_scoped_release nogil;
         validate_set_state(self, joint_ids, joint_values, "getState");
         validate_floating_joints(self, floating_joints, "getState");
         require_finite_joint_values(joint_values, joint_ids, "getState");
@@ -661,7 +664,7 @@ NB_MODULE(environment, m) {
         // AttributeError (the dict caster calls `.items()`) on every call. No argument converts to
         // both, so the order changes no call's overload.
         .def("getState", get_state_ids_values,
-             "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
+             "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{},
              "The state at `joint_values` for `joint_ids` (the rest current), without changing the environment.")
         .def("getState", get_state_map, "joints"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
              "The state at the active-joint values `joints` (the rest current), without changing the "
@@ -677,8 +680,10 @@ NB_MODULE(environment, m) {
         // environment's own state is not moved. The capsule is a Python object: built with the GIL.
         .def("link_transforms_batch", [](const te::Environment& self,
                                          const std::vector<tc::JointId>& joint_ids,
-                                         const Eigen::Ref<const RowMajorXd>& joint_values,
+                                         const Eigen::Ref<const RowMajorXd>& input,
                                          const std::vector<tc::LinkId>& link_ids) {
+            // Validate and consume one snapshot, even if Python mutates a later row.
+            const RowMajorXd joint_values = input;
             const std::size_t m = static_cast<std::size_t>(joint_values.rows());
             const std::size_t l = link_ids.size();
             std::unique_ptr<double[]> data;
@@ -701,7 +706,7 @@ NB_MODULE(environment, m) {
                 require_finite_joint_rows(joint_values, joint_ids, "link_transforms_batch");
                 data = std::make_unique<double[]>(16 * m * l);
                 for (std::size_t row = 0; row < m; ++row) {
-                    const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
+                    const auto values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
                     const auto state = self.getState(joint_ids, values);
                     for (std::size_t link = 0; link < l; ++link) {
                         Eigen::Map<Eigen::Matrix<double, 4, 4, Eigen::RowMajor>>(data.get() + 16 * (row * l + link)) =
@@ -816,15 +821,17 @@ NB_MODULE(environment, m) {
              "Every link's current world transform.")
         .def("getLinkTransforms", [](const te::Environment& self,
                                      const std::vector<tc::JointId>& joint_ids,
-                                     const Eigen::Ref<const Eigen::VectorXd>& joint_values,
+                                     const Eigen::Ref<const Eigen::VectorXd>& input,
                                      const tc::JointIdTransformMap& floating_joints) {
+            const Eigen::VectorXd joint_values = input;
+            nb::gil_scoped_release nogil;
             validate_set_state(self, joint_ids, joint_values, "getLinkTransforms");
             validate_floating_joints(self, floating_joints, "getLinkTransforms");
             require_finite_joint_values(joint_values, joint_ids, "getLinkTransforms");
             tc::LinkIdTransformMap link_transforms;
             self.getLinkTransforms(link_transforms, joint_ids, joint_values, floating_joints);
             return link_transforms;
-        }, "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
+        }, "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{},
            "Every link's world transform at `joint_values` for `joint_ids`, without changing the environment.")
         .def("getCurrentFloatingJointValues", [](const te::Environment& self) {
             return self.getCurrentFloatingJointValues();

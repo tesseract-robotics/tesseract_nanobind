@@ -422,7 +422,7 @@ class BatchEngine {
     static constexpr std::size_t ENDPOINTS = SWEEP ? 2 : 1;
 
 public:
-    using Transforms = std::array<const double*, ENDPOINTS>;
+    using Transforms = std::array<const Eigen::Isometry3d*, ENDPOINTS>;
 
     // Where the lanes run when a call runs more than one.
     enum class Pool : std::uint8_t {
@@ -735,7 +735,7 @@ private:
         const std::size_t k_count = ids_->size();
         for (std::size_t e = 0; e < ENDPOINTS; ++e)
             for (std::size_t k = 0; k < k_count; ++k)
-                lane.poses[e][k].matrix() = Eigen::Map<const RowMajor4d>(transforms_[e] + 16 * (m * k_count + k));
+                lane.poses[e][k] = transforms_[e][m * k_count + k];
         if constexpr (SWEEP)
             lane.clone->setCollisionObjectsTransform(*ids_, lane.poses[0], lane.poses[1]);
         else

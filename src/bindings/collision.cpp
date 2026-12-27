@@ -316,22 +316,27 @@ std::size_t checked_threads(long threads, const char* name) {
     return static_cast<std::size_t>(threads);
 }
 
-// The ids and poses of contactTest_each and ContactTestEach.run, checked with the GIL held, so
-// that nothing runs when any of them is refused.
-void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_each::TransformBatchIn& transforms,
-                 const char* name, const char* field = "transforms") {
+// A Python contact validator can change any later pose, even with one worker. Keep the
+// isometries we validate, so the engine never has to read the caller's array again.
+tcommon::VectorIsometry3d checked_batch(const std::vector<tcommon::LinkId>& ids,
+                                       const contact_test_each::TransformBatchIn& transforms,
+                                       const char* name, const char* field = "transforms") {
     const std::size_t configurations = transforms.shape(0);
     const std::size_t k_count = transforms.shape(1);
     if (ids.size() != k_count)
         throw TransformCountMismatchError(std::string(name) + ": " + std::to_string(ids.size()) + " ids but " +
                                           std::to_string(k_count) + " transforms per configuration");
+    tcommon::VectorIsometry3d poses(configurations * k_count);
     for (std::size_t m = 0; m < configurations; ++m)
         for (std::size_t k = 0; k < k_count; ++k) {
-            const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * (k_count * m + k));
+            const std::size_t index = k_count * m + k;
+            auto& matrix = poses[index].matrix();
+            matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * index);
             if (const auto defect = rigid_transform_defect(matrix))
                 raise_not_rotation(std::string(name) + ": " + field + "[" + std::to_string(m) + ", " +
                                    std::to_string(k) + "]: " + *defect);
         }
+    return poses;
 }
 
 // One batch on `engine` (contact_test_each.h), the one path of contactTest_each and
@@ -359,10 +364,10 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_tes
     const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, long threads,
     bool full) {
     const std::size_t workers = checked_threads(threads, "contactTest_each");
-    check_batch(ids, transforms, "contactTest_each(ids, transforms)");
+    const auto poses = checked_batch(ids, transforms, "contactTest_each(ids, transforms)");
     contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })),
                                      contact_test_each::RETAINED_ROWS_PER_WORKER, contact_test_each::Engine::Pool::SHARED);
-    return run_batch(engine, ids, { transforms.data() }, transforms.shape(0), request, full);
+    return run_batch(engine, ids, { poses.data() }, transforms.shape(0), request, full);
 }
 
 // Each pair is a complete cast. Always return both body slots' start poses and cast fields.
@@ -375,12 +380,12 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> sweep_test_
     if (sweeps != ends.shape(0))
         throw TransformCountMismatchError("contactTest_each: " + std::to_string(sweeps) + " starts but " +
                                           std::to_string(ends.shape(0)) + " ends");
-    check_batch(ids, starts, "contactTest_each(ids, starts, ends)", "starts");
-    check_batch(ids, ends, "contactTest_each(ids, starts, ends)", "ends");
+    const auto checked_starts = checked_batch(ids, starts, "contactTest_each(ids, starts, ends)", "starts");
+    const auto checked_ends = checked_batch(ids, ends, "contactTest_each(ids, starts, ends)", "ends");
     using contact_test_each::SweepEngine;
     SweepEngine engine(self, (std::min)(workers, (std::max)(sweeps, std::size_t{ 1 })),
                        contact_test_each::RETAINED_ROWS_PER_WORKER, SweepEngine::Pool::SHARED);
-    return run_batch(engine, ids, { starts.data(), ends.data() }, sweeps, request, true);
+    return run_batch(engine, ids, { checked_starts.data(), checked_ends.data() }, sweeps, request, true);
 }
 
 }  // namespace
@@ -861,8 +866,8 @@ NB_MODULE(collision, m) {
         .def("run",
              [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
                 const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
-                 check_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
-                 return run_batch(self, ids, { transforms.data() }, transforms.shape(0), request, full);
+                 const auto poses = checked_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
+                 return run_batch(self, ids, { poses.data() }, transforms.shape(0), request, full);
              },
              "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "full"_a = false,
              contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
