@@ -29,7 +29,7 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, overload
@@ -41,6 +41,7 @@ from tesseract_robotics.common import (
     AllowedCollisionMatrix,
     GeneralResourceLocator,
     Isometry3d,
+    JointId,
     ManipulatorInfo,
 )
 from tesseract_robotics.environment import (
@@ -54,6 +55,7 @@ from tesseract_robotics.environment import (
     RemoveLinkCommand,
 )
 from tesseract_robotics.kinematics import KinGroupIKInput
+from tesseract_robotics.planning._joint_vectors import JointValueMapping, named_joint_values
 from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery
 from tesseract_robotics.planning.errors import (
     EnvironmentCommandError,
@@ -61,7 +63,6 @@ from tesseract_robotics.planning.errors import (
     IKNoSolutionError,
     InvalidEnvironmentError,
     JointCountMismatchError,
-    JointNamesRequiredError,
     JointNotFoundError,
     ResourceNotFoundError,
     UninitializedEnvironmentError,
@@ -328,38 +329,37 @@ class Robot:
             joint_positions=positions,
         )
 
+    @overload
+    def set_joints(self, joint_values: JointValueMapping, joint_names: None = None) -> None: ...
+    @overload
+    def set_joints(self, joint_values: ArrayLike, joint_names: Sequence[str | JointId]) -> None: ...
     def set_joints(
         self,
-        joint_values: dict[str, float] | ArrayLike,
-        joint_names: list[str] | None = None,
+        joint_values: JointValueMapping | ArrayLike,
+        joint_names: Sequence[str | JointId] | None = None,
     ) -> None:
         """
-        Set robot joint positions.
+        Set robot joint positions. Omitted joints keep their current values.
 
         Args:
-            joint_values: Joint positions as dict or array-like
-            joint_names: Joint names (required if joint_values is sequence)
+            joint_values: Finite real positions (rad revolute, m prismatic), by name or paired
+                with `joint_names`.
+            joint_names: Names for a sequence of `joint_values`.
 
         Raises:
-            JointNamesRequiredError: `joint_values` is a sequence and no `joint_names` given.
+            UninitializedEnvironmentError: The environment holds no scene.
+            JointNotFoundError: A named joint is not an active joint of the environment.
+            DuplicateJointError: A joint was given more than once.
+            AmbiguousJointNamesError: `joint_names` was given with a mapping.
+            JointNamesRequiredError: A sequence of values was given without `joint_names`.
+            JointNamesTypeError: A name or the supplied collection of names is ill-typed.
+            JointValueTypeError: `joint_values` are not real numbers.
             JointCountMismatchError: `joint_values` and `joint_names` differ in length.
+            NonFiniteJointValueError: A supplied joint value is NaN or infinite.
         """
-        if isinstance(joint_values, dict):
-            names = list(joint_values.keys())
-            values = np.array(list(joint_values.values()), dtype=np.float64)
-        else:
-            if joint_names is None:
-                raise JointNamesRequiredError(
-                    "joint_names required when joint_values is a sequence"
-                )
-            names = joint_names
-            values = np.asarray(joint_values, dtype=np.float64)
-            if values.shape != (len(names),):
-                raise JointCountMismatchError(
-                    f"{len(names)} joint names but joint_values has shape {values.shape}"
-                )
-
-        self.env.setState(names, values)
+        env = self.env
+        names, values = named_joint_values(env, joint_values, joint_names)
+        env.setState(names, values)
 
     def get_joint_names(self, group_name: str) -> list[str]:
         """
@@ -503,17 +503,21 @@ class Robot:
         return np.asarray(result[0])
 
     @overload
-    def contacts(self) -> tuple[Contact, ...]: ...
-    @overload
-    def contacts(self, joint_values: Mapping[str, float]) -> tuple[Contact, ...]: ...
+    def contacts(
+        self, joint_values: None = None, joint_names: None = None
+    ) -> tuple[Contact, ...]: ...
     @overload
     def contacts(
-        self, joint_values: ArrayLike, joint_names: Sequence[str]
+        self, joint_values: JointValueMapping, joint_names: None = None
+    ) -> tuple[Contact, ...]: ...
+    @overload
+    def contacts(
+        self, joint_values: ArrayLike, joint_names: Sequence[str | JointId]
     ) -> tuple[Contact, ...]: ...
     def contacts(
         self,
-        joint_values: Mapping[str, float] | ArrayLike | None = None,
-        joint_names: Sequence[str] | None = None,
+        joint_values: JointValueMapping | ArrayLike | None = None,
+        joint_names: Sequence[str | JointId] | None = None,
     ) -> tuple[Contact, ...]:
         """
         Check a joint state for collisions, without moving the environment.
