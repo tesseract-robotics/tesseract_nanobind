@@ -55,6 +55,7 @@ from tesseract_robotics.environment import (
     RemoveLinkCommand,
 )
 from tesseract_robotics.kinematics import KinGroupIKInput
+from tesseract_robotics.planning._contact_batches import contacts_each as _contacts_each
 from tesseract_robotics.planning._joint_vectors import JointValueMapping, named_joint_values
 from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery
 from tesseract_robotics.planning.errors import (
@@ -550,6 +551,31 @@ class Robot:
             NonFiniteJointValueError: The state has a NaN or infinite joint value or floating pose.
         """
         return self._contact_query.contacts(self.env, joint_values, joint_names)
+
+    def contacts_each(
+        self,
+        joint_values: ArrayLike,
+        *,
+        joint_names: Sequence[str | JointId],
+        threads: int = 1,
+    ) -> tuple[tuple[Contact, ...], ...]:
+        """Check independent joint configurations against the current scene.
+
+        Each input row gets its own tuple of contacts, including empty and repeated rows.
+        Omitted joints keep their current values and the environment stays in its current state.
+        Only the supplied configurations are checked.
+
+        Args:
+            joint_values: (rows, joints) positions, in rad for revolute joints and m for
+                prismatic joints. An empty batch returns an empty tuple.
+            joint_names: Active joint names in column order.
+            threads: Maximum workers for the collision stage (1–1024). FK is serial.
+
+        Returns:
+            One tuple of contacts per row, with the same ordering, signed distances and
+            world-frame witnesses as `contacts`.
+        """
+        return _contacts_each(self._contact_query, self.env, joint_values, joint_names, threads)
 
     def get_manipulator_info(
         self,

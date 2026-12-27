@@ -96,8 +96,21 @@ reads as collision-free:
 A finite value outside a joint's limits is legal: the check answers for that pose.
 
 !!! warning "Edits from another thread"
-    Concurrent `contacts` calls on one `Robot` are safe: they run one after the other. Commands
-    applied to the environment while a query runs are not. Put one lock around both.
+    Calls to `contacts` and `contacts_each` on one `Robot` share a lock. Guard environment edits
+    and queries with a common lock when using them from different threads.
+
+### Check independent joint states
+
+```python
+rows = robot.contacts_each([[0.0], [0.2], [0.0]], joint_names=["joint_1"])
+for sample, contacts in enumerate(rows):
+    print(sample, len(contacts))
+```
+
+Each input row has its own tuple of contacts, including free and repeated configurations. A
+zero-row batch returns `()`. The columns follow `joint_names`, in radians for rotary joints and
+metres for linear joints. Omitted joints stay at their current positions. Only the supplied
+configurations are checked. Use `threads=` to cap workers in the collision stage.
 
 ### With a contact manager
 
