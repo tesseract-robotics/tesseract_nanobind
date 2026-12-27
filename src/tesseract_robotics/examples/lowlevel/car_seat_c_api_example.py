@@ -62,6 +62,7 @@ from tesseract_robotics.examples.lowlevel.example_support import (
     load_support_environment,
     run_pipeline,
 )
+from tesseract_robotics.examples.rail_start import rail_start_profile
 from tesseract_robotics.geometry import createMeshFromPath
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
@@ -435,6 +436,7 @@ def run():
     env.setState(list(positions["Home"]), np.array(list(positions["Home"].values())))
 
     profiles = create_car_seat_profiles()
+    profiles.addProfile(TRAJOPT_NS, "HOME", rail_start_profile(joint_names, "carriage_rail"))
     manip_info = ManipulatorInfo("manipulator", "world", "end_effector")
 
     def freespace_program(description: str, start: str, end: str) -> CompositeInstruction:
@@ -446,7 +448,7 @@ def run():
                 StateWaypoint(joint_names, get_position_vector(joint_names, positions[start]))
             ),
             MoveInstructionType.FREESPACE,
-            "FREESPACE",
+            "HOME" if start == "Home" else "FREESPACE",
         )
         start_instruction.setDescription("Start Instruction")
         plan_f0 = MoveInstruction(
