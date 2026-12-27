@@ -96,6 +96,7 @@ void validate_floating_joints(const tsg::StateSolver& solver, const tc::JointIdT
     const std::string unknown = unknown_names(keys_of(floating_joint_values), solver.getFloatingJointIds());
     if (!unknown.empty())
         throw std::invalid_argument(std::string(caller) + ": unknown floating joint names: " + unknown);
+    require_finite_joint_transforms(floating_joint_values, caller);
 }
 
 // getJacobian reads link_map_.at(link_id) (OFKT, std::out_of_range) or logs and throws (KDL).

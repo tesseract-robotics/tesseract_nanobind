@@ -77,7 +77,7 @@ struct DegenerateRotationError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
-static const Eigen::Matrix3d& require_rotation(const Eigen::Matrix3d& r, const char* caller) {
+const Eigen::Matrix3d& require_rotation(const Eigen::Matrix3d& r, const char* caller) {
     if (const auto defect = rotation_defect(r))
         throw NotRotationError(std::string(caller) + ": " + *defect);
     return r;

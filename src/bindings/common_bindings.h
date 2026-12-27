@@ -8,6 +8,7 @@
 // Isometry3d, Translation3d, Quaterniond, AngleAxisd, Hyperplane3d, ParametrizedLine3d and the
 // batched rigid-transform readouts (common_eigen.cpp).
 void bind_eigen_geometry(nb::module_& m);
+const Eigen::Matrix3d& require_rotation(const Eigen::Matrix3d& rotation, const char* caller);
 
 // spdlog-backed tesseract logging: Logger, the sinks, log records and handlers (common_logging.cpp).
 void bind_logging(nb::module_& m);

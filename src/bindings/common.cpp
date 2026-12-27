@@ -694,7 +694,9 @@ NB_MODULE(_common, m) {
         },
         "jacobian"_a, "ref_point"_a,
         "Move the reference point of a (6, n) Fortran-order jacobian by `ref_point`, in place.");
-    m.def("calcRotationalError", &tesseract::common::calcRotationalError, "R"_a,
+    m.def("calcRotationalError", [](const Eigen::Ref<const Eigen::Matrix3d>& R) {
+        return tesseract::common::calcRotationalError(require_rotation(R, "calcRotationalError"));
+    }, "R"_a,
           "Angle-axis vector θ·a of the rotation `R`, with θ in [-π, π].");
     m.def("calcTransformError", &tesseract::common::calcTransformError, "t1"_a, "t2"_a,
           "Error of `t1.inverse() * t2` as [translation, angle-axis rotation].");

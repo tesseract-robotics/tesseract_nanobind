@@ -31,6 +31,8 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
 in the group calls. FK and Jacobians raise `KeyError` for links outside the group.
+The FK, Jacobian and `link_transforms_batch` calls take a snapshot of the joint rows before
+releasing the GIL. Each call computes from the same values it validates.
 
 Composition, direction transforms, IK and collision operations check each pose as
 `Isometry3d(matrix)` does. A non-rigid pose, including a reflection, rejects the whole
@@ -218,8 +220,10 @@ at that configuration under the current margins and filters.
 
 How it works, and the rules it keeps:
 
-- **One C++ call.** The caller checks the number of ids against axis 1 of `T`, validates each
-  pose by `Isometry3d(matrix)`'s rule and copies the request while holding the GIL. It releases
+- **One C++ call.** The caller checks the number of ids against axis 1 of `T`, stores the poses
+  it validates by `Isometry3d(matrix)`'s rule and copies the request while holding the GIL.
+  A Python validator cannot change later queries by editing the input array. This also applies
+  to both endpoints of independent sweeps and to `ContactTestEach.run`. The caller releases
   the GIL while synchronizing and cloning the manager, updating poses, testing contacts and
   assembling the output. Python validators reacquire it for each callback, and the caller
   takes it back to hand the buffers to NumPy.

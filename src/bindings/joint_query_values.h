@@ -47,3 +47,11 @@ void require_finite_joint_map(const JointValueMap& values, const char* caller)
         if (!std::isfinite(value))
             raise_nonfinite_joint_value(joint_id, caller, std::nullopt);
 }
+
+template <typename JointTransformMap>
+void require_finite_joint_transforms(const JointTransformMap& transforms, const char* caller)
+{
+    for (const auto& [joint_id, transform] : transforms)
+        if (!transform.matrix().allFinite())
+            raise_nonfinite_joint_value(joint_id, caller, std::nullopt);
+}
