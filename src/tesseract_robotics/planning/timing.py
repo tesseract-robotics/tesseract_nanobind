@@ -10,7 +10,7 @@ from typing import Literal
 import numpy as np
 
 from tesseract_robotics.environment import Environment
-from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector, real_joint_values
 from tesseract_robotics.planning._tcp_timing import TCPLimits as TCPLimits
 from tesseract_robotics.planning._tcp_timing import check_tcp
 from tesseract_robotics.planning._timing_bounds import InvalidTimingError as InvalidTimingError
@@ -53,12 +53,10 @@ def _sample(i: int, point: TrajectoryPoint, names: list[str]) -> _Sample:
 
     def read(values: Vector, field: str) -> Vector:
         try:
-            kind = np.asarray(values).dtype.kind
-        except (ValueError, TypeError) as error:
-            raise JointValueTypeError(f"Invalid {field} at sample {i}") from error
-        if kind not in "fiu":
-            raise JointValueTypeError(f"Sample {i} requires real {field}")
-        return joint_vector(values, f"{field} at sample {i}", names, order)
+            numbers = real_joint_values(values)
+        except JointValueTypeError as error:
+            raise JointValueTypeError(f"Invalid {field} at sample {i}: {error}") from error
+        return joint_vector(numbers, f"{field} at sample {i}", names, order)
 
     return _Sample(
         Seconds(float(point.time)),
