@@ -219,15 +219,14 @@ inline void bind(nb::module_& m) {
     constexpr auto VIEW_POLICY = nb::rv_policy::automatic;
     nb::class_<ContactArrays>(
         m, "ContactArrays",
-        "Every ContactResult of a ContactResultMap or ContactResultVector as arrays, from `to_arrays()`.\n\n"
-        "n rows, row r for result r in the container's order. Each array owns its buffer (each read\n"
-        "returns a view of that buffer), independent of the results it was read from. A field\n"
-        "of the same name on ContactResult reads `results[r].<field>` as `arrays.<field>[r]`;\n"
-        "`link_ids` becomes `links` plus `link_index`.\n\n"
-        "Slots: column k (axis 1) of every two-slot field describes `link_ids[k]`, the same body\n"
-        "for every field of a row. Which body is slot 0 is chosen by the contact manager, not by\n"
-        "the binding (see ContactResult.link_ids); resolve a body by `links[link_index[r, k]]`,\n"
-        "never by k. `normal[r]` points from slot 0 towards slot 1.")
+        "Contact results as NumPy arrays with one row per contact in each populated field.\n\n"
+        "`ContactResultMap.to_arrays()` and `ContactResultVector.to_arrays()` preserve the\n"
+        "container's order and the manager's choice of slot 0. `contactTest_each` and\n"
+        "`ContactTestEach.run` group rows by configuration and put the link whose name\n"
+        "sorts first in slot 0. Pass `full=True` to populate the optional batch fields.\n\n"
+        "For row r, column k of each two-slot field describes `links[link_index[r, k]]`.\n"
+        "`normal[r]` points from slot 0 towards slot 1. Each array owns its buffer, so the\n"
+        "data remains valid independently of the source results.")
         .def_prop_ro("distance", [](const ContactArrays& a) { return a.distance; }, VIEW_POLICY,
                      "(n,) float64, m: signed distance between the two nearest points; negative when the "
                      "bodies penetrate.")
