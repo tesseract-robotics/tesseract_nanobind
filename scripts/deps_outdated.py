@@ -2,8 +2,7 @@
 
 ``pixi run deps-outdated``. One table, *pin -> current -> latest -> where it is pinned*, over:
 
-- the pixi-managed dependencies (``pixi upgrade --dry-run --json``: locked version -> the version an
-  upgrade would lock);
+- Pixi-managed dependencies (locked version -> latest solvable stable upgrade);
 - [build-system].requires (PyPI);
 - the native stack's sources in dependencies.rosinstall (newest release tag; a commit pin is
   compared with its upstream's newest release tag through GitHub, and must contain it);
@@ -32,13 +31,13 @@ import deps_sources
 import pins
 from deps_sources import Kind, Pin
 from packaging.specifiers import SpecifierSet
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 BEHIND, PRE, OK, INFO = "behind", "pre", "ok", "info"
 
 
 class PixiUpgradeError(Exception):
-    """``pixi upgrade --dry-run`` failed (an unsatisfiable upgrade is a finding, not a skip)."""
+    """A Pixi preview or its stable-release solve failed."""
 
 
 @dataclass(frozen=True)
@@ -64,42 +63,125 @@ def _package_version(locked: dict[str, object] | None) -> str:
     return str(locked["version"])
 
 
-def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
-    """Direct pixi dependencies whose lock an upgrade would move, from ``pixi upgrade --dry-run --json``."""
-    # Even --dry-run rewrites the manifest during the solve. Keep the exact
-    # pins visible to concurrent builds and safe if the solve is interrupted.
-    with TemporaryDirectory() as directory:
-        preview = Path(directory)
-        manifest = copyfile(repo / "pyproject.toml", preview / "pyproject.toml")
-        copyfile(repo / "pixi.lock", preview / "pixi.lock")
-        result = subprocess.run(
-            ["pixi", "upgrade", "--dry-run", "--json", "--manifest-path", str(manifest)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+def _pixi_move_status(name: str, before: str, after: str) -> str:
+    if before == after or "-" in (before, after):
+        return INFO  # Build changes, additions and removals are not upgrades.
+    try:
+        current, latest = Version(before), Version(after)
+    except InvalidVersion as error:
+        raise PixiUpgradeError(
+            f"Cannot compare {name} versions {before} and {after}: {error}"
+        ) from error
+    if latest <= current:
+        return INFO
+    return PRE if latest.is_prerelease else BEHIND
+
+
+# (environment, platform, package manager, name) -> (locked version, proposed version)
+type _PixiChanges = dict[tuple[str, str, str, str], tuple[str, str]]
+
+
+def _pixi_changes(manifest: Path, *args: str) -> _PixiChanges:
+    result = subprocess.run(
+        ["pixi", *args, "--json", "--manifest-path", str(manifest)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         raise PixiUpgradeError(result.stderr.strip())
-    changes: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    for platforms in json.loads(result.stdout).get("environment", {}).values():
-        for entries in platforms.values():
-            for entry in entries:
-                if entry.get("explicit"):
-                    changes[entry["name"]].add(
-                        (_package_version(entry["before"]), _package_version(entry["after"]))
-                    )
-    tables: dict[str, list[str]] = defaultdict(list)
+    try:
+        return {
+            (environment, platform, entry["type"], entry["name"]): (
+                _package_version(entry["before"]),
+                _package_version(entry["after"]),
+            )
+            for environment, platforms in json.loads(result.stdout)["environment"].items()
+            for platform, entries in platforms.items()
+            for entry in entries
+            if entry.get("explicit")
+        }
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as error:
+        raise PixiUpgradeError(f"Invalid pixi {args[0]} report: {error}") from error
+
+
+def _pixi_upgrades(manifest: Path) -> _PixiChanges:
+    preview = _pixi_changes(manifest, "upgrade", "--dry-run")
+    if not any(_pixi_move_status(key[-1], *move) == PRE for key, move in preview.items()):
+        return preview
+
+    # Pixi only re-solves a lock that violates a one-off constraint. Seed the
+    # disposable lock with the RC, without raising the manifest's lower bound.
+    # --no-install can differ from --dry-run. Never announce its extra moves.
+    seeded = _pixi_changes(manifest, "upgrade", "--pinning-strategy", "no-pin", "--no-install")
+    for key, (before, after) in preview.items():
+        if before != after and seeded.get(key) != (before, after):
+            raise PixiUpgradeError(
+                f"Pixi changed the proposed upgrade of {key[-1]} during the stable probe"
+            )
+    selected = preview
+    rejected: dict[tuple[str, str], set[str]] = defaultdict(set)
+    while True:
+        candidates = {
+            (kind, name, after)
+            for (_, _, kind, name), (before, after) in selected.items()
+            if _pixi_move_status(name, before, after) == PRE
+        }
+        if not candidates:
+            break
+        for kind, name, version in candidates:
+            if version in rejected[kind, name]:
+                raise PixiUpgradeError(f"Pixi selected excluded prerelease {name} {version}")
+            rejected[kind, name].add(version)
+        constraints = [
+            arg
+            for (kind, name), versions in sorted(rejected.items())
+            for arg in (
+                "--with-constraint" if kind == "conda" else "--with-pypi-constraint",
+                name + ",".join(f"!={version}" for version in sorted(versions)),
+            )
+        ]
+        # Every dry run is relative to the same seed. A new constraint can
+        # invalidate a stable candidate from a previous round, even for another pin.
+        alternatives = _pixi_changes(manifest, "lock", "--dry-run", *constraints)
+        selected = preview.copy()
+        for key in preview.keys() & alternatives.keys():
+            seed, candidate = alternatives[key]
+            current, expected = preview[key]
+            if seed != expected:
+                raise PixiUpgradeError(f"Expected {key[-1]} {expected} in preview lock, got {seed}")
+            selected[key] = current, candidate
+
+    # Keep the original prerelease visible if no newer stable version was solvable.
+    for key, move in preview.items():
+        name = key[-1]
+        if (
+            _pixi_move_status(name, *move) == PRE
+            and _pixi_move_status(name, *selected[key]) == INFO
+        ):
+            selected[key] = move
+    return selected
+
+
+def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
+    """Report each direct dependency's solvable upgrade in its environment."""
+    with TemporaryDirectory() as directory:
+        preview = Path(directory)
+        manifest = preview / "pyproject.toml"
+        copyfile(repo / "pyproject.toml", manifest)
+        copyfile(repo / "pixi.lock", preview / "pixi.lock")
+        moves = _pixi_upgrades(manifest)
+
+    tables: dict[tuple[str, str], list[str]] = defaultdict(list)
     for pin in pins.pixi_pins(pins.load(repo / "pyproject.toml")):
-        tables[pins.normalize(pin.name)].append(pin.table)
+        kind = "pypi" if pin.table.endswith("pypi-dependencies") else "conda"
+        tables[kind, pins.normalize(pin.name)].append(pin.table)
     rows = []
-    for name, moves in sorted(changes.items()):
-        before = ", ".join(sorted({b for b, _ in moves}))
-        after = ", ".join(sorted({a for _, a in moves}))
-        found = tables.get(pins.normalize(name)) or ["a dependency of a pixi package"]
-        where = f"pyproject.toml [{found[0]}]" + (
-            f" (+{len(found) - 1} more)" if len(found) > 1 else ""
-        )
-        rows.append(Row("pixi", name, before, after, where, BEHIND))
+    for (environment, platform, kind, name), (before, after) in sorted(moves.items()):
+        found = tables[kind, pins.normalize(name)]
+        location = f" [{found[0]}]" if len(found) == 1 else ""
+        where = f"pyproject.toml{location} ({environment}/{platform}, {kind})"
+        rows.append(Row("pixi", name, before, after, where, _pixi_move_status(name, before, after)))
     return rows
 
 
