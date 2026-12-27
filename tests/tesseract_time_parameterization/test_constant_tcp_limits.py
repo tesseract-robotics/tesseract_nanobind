@@ -100,6 +100,85 @@ def test_pure_turn(turn: Radians, alpha: RadiansPerSecondSquared) -> None:
     _check_motion(Metres(0), turn, alpha)
 
 
+@pytest.mark.parametrize("start", [Radians(-2.9), Radians(2.9)], ids=["positive", "negative"])
+def test_wrist_timing_preserves_the_commanded_turn(start: Radians) -> None:
+    """The wrist is bounded to ±3 rad. A shorter wrap through ±π is impossible."""
+    env = Environment()
+    assert env.init(URDF, SRDF, GeneralResourceLocator())
+    names = [joint.name() for joint in env.getJointGroup("cell").getJointIds()][::-1]
+    wrist = names.index("wrist")
+    omega = RadiansPerSecond(1.0)
+    alpha = RadiansPerSecondSquared(5.0)
+    # Both ramps together cover omega² / alpha, less than the commanded travel.
+    travel = Radians(2 * abs(start))
+    duration = Seconds(travel / omega + omega / alpha)
+    timer = tp.ConstantTCPSpeedParameterization()
+    limits = tp.ConstantTCPSpeedParameterizationCompositeProfile(
+        SPEED_M_S, omega, ACCEL_M_S2, alpha
+    )
+    profiles = ProfileDictionary()
+    profiles.addProfile(timer.getName(), "DEFAULT", limits)
+    # With one segment the principal rotation is too short. Adding the centre
+    # or the usual ten subdivisions must leave the time and acceleration intact.
+    for segments in (1, 2, STEPS):
+        rows = np.zeros((segments + 1, len(names)))
+        rows[:, wrist] = np.linspace(start, -start, segments + 1)
+        path = MotionProgram("cell", "flange", "part").set_joint_names(names)
+        program = path.add_targets([StateTarget(row) for row in rows]).to_composite_instruction()
+        assert timer.compute(program, env, profiles)
+        timed = tp.InstructionsTrajectory(program)
+        assert timed.size() == len(rows)
+        npt.assert_allclose(
+            [timed.getTimeFromStart(segments), timed.getAcceleration(0)[wrist]],
+            [duration, np.copysign(alpha, -start)],
+            atol=ROUND_OFF,
+            rtol=ROUND_OFF,
+        )
+        for i, row in enumerate(rows):
+            npt.assert_array_equal(timed.getPosition(i), row)
+            assert abs(timed.getVelocity(i)[wrist]) <= omega + ROUND_OFF
+            assert abs(timed.getAcceleration(i)[wrist]) <= alpha + ROUND_OFF
+        if segments > 1:
+            npt.assert_allclose(
+                timed.getVelocity(segments // 2)[wrist],
+                np.copysign(omega, -start),
+                atol=ROUND_OFF,
+                rtol=ROUND_OFF,
+            )
+
+
+def test_unrepresentable_final_slide_fails_before_writing() -> None:
+    """A positive duration must survive addition to the accumulated clock."""
+    env = Environment()
+    assert env.init(URDF, SRDF, GeneralResourceLocator())
+    names = [joint.name() for joint in env.getJointGroup("cell").getJointIds()]
+    # The preceding turn takes so long that a one-second slide is below one
+    # representable clock increment. Keep every joint position within bounds.
+    tiny_omega = RadiansPerSecond(np.finfo(float).eps / 16)
+    turn = Radians(1.0)
+    slide = Metres(SPEED_M_S * Seconds(1.0))
+    path = MotionProgram("cell", "flange", "part").set_joint_names(names)
+    for position in (
+        {"slide": 0.0, "wrist": 0.0},
+        {"slide": 0.0, "wrist": turn},
+        {"slide": 0.0, "wrist": 0.0},
+        {"slide": slide, "wrist": 0.0},
+    ):
+        path.move_to(StateTarget([position[name] for name in names]))
+    program = path.to_composite_instruction()
+    timer = tp.ConstantTCPSpeedParameterization()
+    limits = tp.ConstantTCPSpeedParameterizationCompositeProfile(
+        SPEED_M_S, tiny_omega, ACCEL_M_S2, RadiansPerSecondSquared(5.0)
+    )
+    profiles = ProfileDictionary()
+    profiles.addProfile(timer.getName(), "DEFAULT", limits)
+    assert not timer.compute(program, env, profiles)
+    for instruction in program:
+        state = instruction.asMoveInstruction().getWaypoint().asStateWaypoint()
+        assert state.getTime() == 0
+        assert state.getVelocity().size == state.getAcceleration().size == 0
+
+
 def test_scaled_translation() -> None:
     _check_motion(
         Metres(0.5),
