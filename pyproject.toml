@@ -286,6 +286,7 @@ check-wheel-sources = { cmd = "python scripts/check_wheel_sources.py", descripti
 test = { cmd = "python -m pytest tests --ignore=tests/benchmarks -q -n auto", depends-on = [
     "install",
 ] }
+native-serialization-test = { cmd = "cmake -S integration/native_serialization -B .native/serialization-consumer -DCMAKE_BUILD_TYPE=Release && cmake --build .native/serialization-consumer --config Release && python -m pytest --testmon --testmon-noselect -n auto integration/native_serialization", description = "Check native program archives against an independently linked C++ consumer" }
 test-benchmark = { cmd = "python -m pytest tests/benchmarks -q", depends-on = [
     "install",
 ], description = "Run benchmark tests (serial, no xdist)" }
