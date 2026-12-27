@@ -28,6 +28,7 @@ from tesseract_robotics.examples import (
 from tesseract_robotics.planning import Robot, TaskComposer
 
 from ..planning_validity import assert_trajectory_valid
+from .plan_each_cases import CLEAR, WORKERS, make_scene, planning_call, validate_path
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,20 @@ class TestExampleBenchmarks:
         assert_outcome_valid(case, outcome)
         benchmark.extra_info["example"] = str(case)
         benchmark.extra_info["cpus"] = os.cpu_count()
+
+
+@pytest.mark.parametrize("pipeline", ["TrajOptPipeline", "OMPLPipeline"])
+@pytest.mark.parametrize("count", [1, len(CLEAR)])
+@pytest.mark.parametrize("batched", [False, True], ids=["plan", "plan_each"])
+def test_independent_plans(benchmark, pipeline, count, batched):
+    """Same scene, requests, profiles and worker budget for both entry points."""
+    robot = make_scene()
+    requests = CLEAR[:count]
+    run = planning_call(robot, pipeline, requests, batched=batched)
+    results = benchmark(run)
+    for request, result in zip(requests, results, strict=True):
+        validate_path(robot, result, request)
+    benchmark.extra_info.update(requests=count, workers=WORKERS, pipeline=pipeline)
 
 
 # Examples whose problem the FreespacePipeline solves and whose planner count `run()` applies.
