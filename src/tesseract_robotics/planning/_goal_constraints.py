@@ -94,13 +94,14 @@ def _check(
 def check_waypoint(
     env: Environment,
     info: ManipulatorInfo,
+    returned: ManipulatorInfo,
     waypoint: WaypointPoly,
     profile: GoalProfile,
     names: list[str],
     q: Vector,
 ) -> None:
     if waypoint.isCartesianWaypoint():
-        _cartesian(env, info, waypoint.asCartesianWaypoint(), profile, names, q)
+        _cartesian(env, info, returned, waypoint.asCartesianWaypoint(), profile, names, q)
         return
     joint: StateWaypointPoly | JointWaypointPoly
     if waypoint.isStateWaypoint():
@@ -158,6 +159,7 @@ def check_waypoint(
 def _cartesian(
     env: Environment,
     info: ManipulatorInfo,
+    returned: ManipulatorInfo,
     waypoint: CartesianWaypointPoly,
     profile: GoalProfile,
     names: list[str],
@@ -185,7 +187,7 @@ def _cartesian(
         distance, angle = EXACT_M, EXACT_RAD
     lo, hi = _bounds(waypoint, config, 6)
     target = waypoint.getTransform()
-    reached, residual = tcp_error(env, info, names, q, target)
+    reached, residual = tcp_error(env, info, returned, names, q, target)
     if (
         isinstance(profile, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF)
         and not profile.target_pose_fixed

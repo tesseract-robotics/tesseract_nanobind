@@ -45,7 +45,11 @@ from tesseract_robotics.common import (
     GeneralResourceLocator,
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
-from tesseract_robotics.planning._goal_request import GoalRequest
+from tesseract_robotics.planning._goal_request import (
+    GoalRequest,
+    PlanningScene,
+    check_move_profile_names,
+)
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
@@ -252,6 +256,7 @@ class _PendingPlan:
     future: TaskComposerFuture
     output_key: str
     original: CompositeInstruction
+    scene: PlanningScene
     profiles: ProfileDictionary
     planners: list[tuple[str, str, str]]
 
@@ -525,6 +530,7 @@ class TaskComposer:
         pipeline: str,
         profiles: ProfileDictionary | None,
         auto_seed: bool,
+        scene: PlanningScene | None = None,
     ) -> _PendingPlan:
         """Create one independent task and storage. The binding holds both until completion."""
         if not isinstance(program, MotionProgram | CompositeInstruction):
@@ -546,10 +552,12 @@ class TaskComposer:
             composite = program.to_composite_instruction(joint_names)
             original = composite
 
+        if scene is None:
+            scene = PlanningScene.capture(robot.env)
         if auto_seed:
             # assignCurrentStateAsSeed writes into the composite: seed a copy
             composite = copy.deepcopy(composite)
-            assignCurrentStateAsSeed(composite, robot.env)
+            assignCurrentStateAsSeed(composite, scene.environment)
 
         if profiles is None:
             profiles = default_profiles_for(pipeline)
@@ -575,9 +583,11 @@ class TaskComposer:
                 f"Pipeline '{pipeline}' has neither a 'planning_input' nor a 'program' input key"
             )
 
+        check_move_profile_names(original, profiles, planners)
+
         # Wrap data for task composer
         program_anypoly = AnyPoly_wrap_CompositeInstruction(composite)
-        environment_anypoly = AnyPoly_wrap_EnvironmentConst(robot.env)
+        environment_anypoly = AnyPoly_wrap_EnvironmentConst(scene.environment)
         profiles_anypoly = AnyPoly_wrap_ProfileDictionary(profiles)
 
         task_data = TaskComposerDataStorage()
@@ -587,7 +597,7 @@ class TaskComposer:
 
         try:
             return _PendingPlan(
-                self.executor.run(task, task_data), output_key, original, profiles, planners
+                self.executor.run(task, task_data), output_key, original, scene, profiles, planners
             )
         finally:
             del task_data
@@ -632,7 +642,7 @@ class TaskComposer:
                 data_storage=future.context.data_storage,
             )
             result._goals = GoalRequest.capture(
-                pending.original, robot.env, pending.profiles, node_infos, pending.planners
+                pending.original, pending.scene, pending.profiles, node_infos, pending.planners
             )
             try:
                 robot.check_goals(pending.original, result)
@@ -711,6 +721,7 @@ class TaskComposer:
             )
         workers = executor.getWorkerCount()
         limit = min(workers, count, max_in_flight if max_in_flight is not None else workers)
+        scene = PlanningScene.capture(robot.env)
         running: dict[int, _PendingPlan] = {}
         results: dict[int, PlanningResult] = {}
 
@@ -722,13 +733,12 @@ class TaskComposer:
         try:
             for index, program in enumerate(programs):
                 with _at_program(index):
-                    if limit == 1:
-                        results[index] = self.plan(robot, program, pipeline, profiles, auto_seed)
-                    else:
-                        running[index] = self._start_plan(
-                            robot, program, pipeline, profiles, auto_seed
-                        )
-                if index + 1 < count and len(running) == limit:
+                    running[index] = self._start_plan(
+                        robot, program, pipeline, profiles, auto_seed, scene
+                    )
+                if limit == 1:
+                    finish(index)
+                elif index + 1 < count and len(running) == limit:
                     finish(_ready_index(running))
 
             # Nothing left to submit. Direct waits now avoid any further timed rescans.

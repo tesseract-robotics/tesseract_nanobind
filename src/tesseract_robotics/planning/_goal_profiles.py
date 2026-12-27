@@ -35,6 +35,15 @@ _MOVE_KEYS: Final = {
 }
 
 
+def single_move_family(planners: list[tuple[str, str, str]]) -> tuple[str, int] | None:
+    """Resolve a sole non-seed family without guessing which graph branch will run."""
+    families = {(ns, kind) for _, ns, kind in planners if kind != "SimpleMotionPlannerTaskFactory"}
+    if len(families) != 1:
+        return None
+    ns, kind = next(iter(families))
+    return (ns, _MOVE_KEYS[kind]) if kind in _MOVE_KEYS else None
+
+
 def goal_planner(
     planners: list[tuple[str, str, str]], infos: list[TaskComposerNodeInfo]
 ) -> tuple[str, int, tuple[int, str] | None]:
