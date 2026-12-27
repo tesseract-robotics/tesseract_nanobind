@@ -1,0 +1,44 @@
+# How to check a joint preview
+
+A client can verify the response using its request, the measured starting pose and a reference motion. The example uses one fixed ABB IRB 2400 scene. It makes no claim about changing geometry or physical execution.
+
+## What to try to break
+
+| Failure introduced | Observable requirement |
+|---|---|
+| Cycle the encoder columns and reverse the goal columns | The same named joints reach the same target. Match derivatives to those columns too. |
+| Supply duplicate names, an incomplete vector, an invalid angle or a nonfinite measurement | The node must reject the input before planning or invalidate the pending answer. It must never fill an omitted axis. |
+| Change the observed pose and return it to the start, interrupt the stream, replace a publisher or reset ROS time | The previous solution must never escape. A new measurement and a new request can start a fresh solve. |
+| Expire or cancel a goal during a blocking solve | Expect an empty failed or cancelled result and no display copy. Reject overlap until the worker drains. A fresh request must produce only its own trajectory. |
+| Remove the display subscriber or make publishing throw | The caller still receives the checked motion. A failed display publication is described in the reply. |
+| Change the first, last or an interior point, omit a derivative, swap columns or collapse times after rounding | The receiver's comparison with the native trajectory must fail. |
+
+### Two clocks
+
+Use ROS time to date an observation relative to the solve. Use a steady clock to bound silence and the server's time budget. A pause in simulation must never extend the budget. The node records the original sample, keeps observing while the worker plans and requires a subsequent sample stamped after the completed solve. A replay cannot extend the steady deadline.
+
+One visible publisher and a matching discovered endpoint are necessary in this example. Discovery is asynchronous. Network loss can hide samples and graph queries cannot prove which device produced a packet. Keep the configured domain trusted and isolated.
+
+### Cancellation and shutdown
+
+A single executor serializes callbacks and commits the terminal status. An accepted cancellation before commitment prevents publication, even after the numerical solve has returned. It cannot interrupt an arbitrary native call. On shutdown the node stops accepting requests, lets pending result callbacks run briefly and waits for the worker. Use an independent client deadline for a hung process or lost connection.
+
+## Reproduce the Python measurement
+
+From the example directory run the following commands with [Pixi](https://pixi.sh/).
+
+```bash
+pixi run test --testmon-noselect
+pixi run demo --trials 100
+```
+
+[The client](demo.py) starts a separate server, simulates a 20 Hz encoder and compares the authoritative result with the display copy and native `toJointTrajectory` output. It plans its reference paths before timing. A goal-specific observation must agree with the feedback and the first point. Every point is compared in named joint order, including available derivatives and elapsed time rounded to nanoseconds.
+
+The following measurements used the public 0.36.0.1 planner and support wheels, Python 3.12.16 and ROS 2 Jazzy with Cyclone DDS. Each run checked one warm-up, then alternated 100 requests. The timer spans goal submission through terminal reply, including the wait for post-solve confirmation. It excludes later display and reference checks.
+
+| Host and rclpy | Verified | Failures | p50 ms | p95 ms | p99 ms | Maximum ms |
+|---|---:|---:|---:|---:|---:|---:|
+| macOS 15.3.2 ARM64, 7.1.11 | 100/100 | 0 | 49.73 | 54.07 | 54.49 | 55.53 |
+| Ubuntu 24.04.5 x86-64, 7.1.12, emulated container on ARM64 | 100/100 | 0 | 49.20 | 53.78 | 54.66 | 54.68 |
+
+In this fixture the two directions each contained 11 states over 1.375351585 s of motion. Count and duration come from the reference solution. Neither is a protocol constant. The measurements describe a local experiment on a single machine. They do not predict real-time performance or controller behavior.

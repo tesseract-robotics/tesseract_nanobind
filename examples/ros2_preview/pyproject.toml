@@ -1,0 +1,85 @@
+[project]
+name = "tesseract-preview-action"
+version = "0.1.0"
+requires-python = "==3.12.*"
+
+[tool.pixi.workspace]
+channels = ["conda-forge", "robostack-jazzy"]
+platforms = [
+    "osx-arm64",
+    { subdir = "linux-64", glibc = "2.39" },
+    { subdir = "linux-aarch64", glibc = "2.39" },
+]
+
+[tool.pixi.dependencies]
+ros-jazzy-ament-cmake = "*"
+ros-jazzy-rosidl-default-generators = "*"
+ros-jazzy-rosidl-default-runtime = "*"
+ros-jazzy-action-msgs = "*"
+ros-jazzy-builtin-interfaces = "*"
+cmake = ">=3.22,<4"
+ninja = "*"
+c-compiler = "*"
+cxx-compiler = "*"
+python = "3.12.*"
+ros-jazzy-rclpy = "*"
+ros-jazzy-sensor-msgs = "*"
+ros-jazzy-trajectory-msgs = "*"
+ros-jazzy-rosgraph-msgs = "*"
+ros-jazzy-rmw-cyclonedds-cpp = "*"
+numpy = ">=2.0"
+scipy = ">=1.17.1"
+pyyaml = "*"
+loguru = ">=0.7"
+trimesh = ">=4"
+pillow = "*"
+viser = ">=1.1.1"
+pytest = ">=8"
+pytest-xdist = "*"
+mypy = ">=2.5,<3"
+ruff = "*"
+
+[tool.pixi.pypi-dependencies]
+tesseract-robotics-nanobind = "==0.36.0.1"
+tesseract-robotics-nanobind-support = "==0.36.0.1"
+pytest-testmon = ">=2.0"
+
+[tool.pixi.activation.env]
+RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
+PYTHONDONTWRITEBYTECODE = "1"
+
+[tool.pixi.tasks]
+_configure = {cmd = 'cmake -S interfaces -B .build -G Ninja -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DCMAKE_INSTALL_PREFIX="$CONDA_PREFIX" -DCMAKE_INSTALL_RPATH="$CONDA_PREFIX/lib" -DCMAKE_INSTALL_MESSAGE=LAZY -DBUILD_TESTING=OFF', inputs = ["pyproject.toml", "interfaces/CMakeLists.txt", "interfaces/package.xml"], outputs = [".build/build.ninja"]}
+interfaces = {cmd = "cmake --build .build --target install --parallel 3", depends-on = ["_configure"]}
+demo = {cmd = "python demo.py", depends-on = ["interfaces"], env = {ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST", ROS_DOMAIN_ID = "77"}}
+preview = {cmd = "python -m preview", depends-on = ["interfaces"]}
+test = {cmd = "python -m pytest -n auto --testmon -q tests", depends-on = ["interfaces"], env = {ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST", ROS_DOMAIN_ID = "82", PYTEST_XDIST_AUTO_NUM_WORKERS = "3"}}
+typecheck = {cmd = "mypy --strict .", depends-on = ["interfaces"]}
+lint = "ruff check ."
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [".build", ".pixi"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+follow_imports = "silent"
+follow_imports_for_stubs = true
+follow_untyped_imports = true
+# Jazzy generates untyped message constructors and leaves the listed rclpy APIs untyped.
+untyped_calls_exclude = [
+    "builtin_interfaces.msg", "sensor_msgs.msg", "trajectory_msgs.msg", "rosgraph_msgs.msg",
+    "tesseract_preview_msgs.action", "rclpy.action", "unique_identifier_msgs.msg",
+    "rclpy.task.Future", "rclpy.timer.Timer",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "builtin_interfaces.msg", "sensor_msgs.msg", "trajectory_msgs.msg", "rosgraph_msgs.msg",
+    "action_msgs.msg", "unique_identifier_msgs.msg", "tesseract_preview_msgs.action", "rclpy.action",
+    "tesseract_preview_msgs.action._preview_joint_motion",
+]
+implicit_reexport = true
