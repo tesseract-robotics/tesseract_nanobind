@@ -7,6 +7,7 @@ import math
 import numpy as np
 import numpy.testing as npt
 import pytest
+from numpy.typing import NDArray
 
 from tesseract_robotics.common import GeneralResourceLocator, Isometry3d, LinkId, ManipulatorInfo
 from tesseract_robotics.environment import Environment
@@ -169,11 +170,37 @@ def test_inconsistent_second_state(
         robot.tcp_path(MotionProgram("arm", "flange", "part"), [first, second])
 
 
-@pytest.mark.parametrize("time_s", [-1.0, np.nan, np.inf])
+@pytest.mark.parametrize("time_s", [-1.0, np.nan, np.inf, pytest.param(10**400, id="overflow")])
 def test_invalid_timestamp(robot: Robot, time_s: float) -> None:
     point = TrajectoryPoint(["wrist", "feed"], np.zeros(2), time=time_s)
     with pytest.raises(errors.InvalidTrajectoryPointError, match="time"):
         robot.tcp_path(MotionProgram("arm", "flange", "part"), [point])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([True, 0.2], id="promoted-flag"),
+        pytest.param(np.ma.array([0.9, 0.2], mask=[True, False]), id="missing-coordinate"),
+    ],
+)
+def test_missing_or_boolean_feed_is_not_an_actual_position(
+    robot: Robot, values: NDArray[np.float64]
+) -> None:
+    point = TrajectoryPoint(["feed", "wrist"], values)
+    with pytest.raises(errors.JointValueTypeError, match="index 0"):
+        robot.tcp_path(MotionProgram("arm", "flange", "part"), [point])
+
+
+def test_callback_cannot_supply_a_left_handed_tool(robot: Robot) -> None:
+    def mirror(_: ManipulatorInfo) -> Isometry3d:
+        return Isometry3d(np.diag([-1.0, 1.0, 1.0, 1.0]))
+
+    robot.env.addFindTCPOffsetCallback(mirror)
+    program = MotionProgram("arm", "flange", "part", tcp_offset="mirror")
+    point = TrajectoryPoint(["feed", "wrist"], np.zeros(2))
+    with pytest.raises(errors.TCPOffsetError, match="mirror"):
+        robot.tcp_path(program, [point])
 
 
 def test_nonfinite_offset_or_parked_axis(robot: Robot) -> None:
