@@ -18,7 +18,7 @@ Edits made directly to a scene graph are not commands, so they do not change the
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import NewType
 
@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from tesseract_robotics.collision import (
+    ContactArrays,
     ContactRequest,
     ContactResultMap,
     ContactTestType,
@@ -95,30 +96,32 @@ class Contact:
     __hash__ = None  # type: ignore[assignment]
 
 
-def _canonical_contacts(results: ContactResultMap) -> tuple[Contact, ...]:
-    """Every result as a `Contact`, sorted by link pair and then by shape index.
+def _canonical_contacts(
+    arrays: ContactArrays, names: list[str], start: int = 0, stop: int | None = None
+) -> tuple[Contact, ...]:
+    """A contact-array slice sorted by link pair and then by shape index.
 
     The shape indices are exact, so numeric noise cannot reorder contacts. The distance and points
     only break ties between contacts of one shape pair.
     """
-    arrays = results.to_arrays()
-    names = [link.name() for link in arrays.links]
+    points, normals, distances = arrays.nearest_points, arrays.normal, arrays.distance
+    shape_ids, subshape_ids = arrays.shape_id, arrays.subshape_id
     ordered: list[tuple[tuple[object, ...], Contact]] = []
-    for row, link_index in enumerate(arrays.link_index.tolist()):
+    for row, link_index in enumerate(arrays.link_index[start:stop].tolist(), start):
         a, b = (0, 1) if names[link_index[0]] < names[link_index[1]] else (1, 0)
         # copies: a view would keep every row's array alive
-        point_a = arrays.nearest_points[row, a].copy()
-        point_b = arrays.nearest_points[row, b].copy()
-        normal = arrays.normal[row].copy()
+        point_a = points[row, a].copy()
+        point_b = points[row, b].copy()
+        normal = normals[row].copy()
         contact = Contact(
             link_a=names[link_index[a]],
             link_b=names[link_index[b]],
-            distance=Metres(float(arrays.distance[row])),
+            distance=Metres(float(distances[row])),
             point_a=WorldPoint(point_a),
             point_b=WorldPoint(point_b),
             normal=WorldDirection(normal if a == 0 else -normal),
         )
-        shapes = [(arrays.shape_id[row, k], arrays.subshape_id[row, k]) for k in (a, b)]
+        shapes = [(shape_ids[row, k], subshape_ids[row, k]) for k in (a, b)]
         key = (
             contact.link_a,
             contact.link_b,
@@ -132,9 +135,13 @@ def _canonical_contacts(results: ContactResultMap) -> tuple[Contact, ...]:
     return tuple(contact for _, contact in ordered)
 
 
-def _require_finite(state: SceneState) -> None:
+def _require_finite(state: SceneState, *, overridden: Collection[str] = ()) -> None:
     """Refuse a state with no defined pose; a manager would answer it with "no collision"."""
-    bad = [name for name, value in state.joints.items() if not np.isfinite(value)]
+    bad = [
+        name
+        for name, value in state.joints.items()
+        if name not in overridden and not np.isfinite(value)
+    ]
     if bad:
         raise NonFiniteJointValueError(f"Joint values are not finite: {bad}")
     floating = state.floating_joints
@@ -215,4 +222,5 @@ class DiscreteContactQuery:
             manager = self._current_manager(env)
             manager.setCollisionObjectsTransform(state.link_transforms)
             manager.contactTest(results, ContactRequest(ContactTestType.ALL))
-        return _canonical_contacts(results)
+        arrays = results.to_arrays()
+        return _canonical_contacts(arrays, [link.name() for link in arrays.links])
