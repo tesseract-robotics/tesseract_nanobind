@@ -80,6 +80,8 @@ def _check_axis_columns(ratios: Sequence[float], zeros: Sequence[int]) -> None:
 class JbiPulseCalibration:
     """Per-axis encoder calibration: `pulse = zero_pulse + round(angle * pulses_per_rad)`.
 
+    Pass tuples to the constructor or use `build()` to copy ordered sequences.
+
     Attributes:
         pulses_per_rad: Signed pulses per radian of each robot axis (the sign
             encodes the encoder direction relative to the tesseract joint axis).
@@ -90,16 +92,24 @@ class JbiPulseCalibration:
     zero_pulses: tuple[int, int, int, int, int, int]
 
     def __post_init__(self) -> None:
-        ratios = self.pulses_per_rad
-        _check_axis_columns(ratios, self.zero_pulses)
-        if any(isinstance(r, bool) or not isinstance(r, Real) for r in ratios):
-            raise InvalidCalibrationError(f"pulses_per_rad must be real numbers, got {ratios}")
+        if not isinstance(self.pulses_per_rad, tuple) or not isinstance(self.zero_pulses, tuple):
+            raise InvalidCalibrationError("JBI calibration requires tuples. Use build() for lists.")
+        _check_axis_columns(self.pulses_per_rad, self.zero_pulses)
+        if any(isinstance(r, bool) or not isinstance(r, Real) for r in self.pulses_per_rad):
+            raise InvalidCalibrationError("pulses_per_rad must be real numbers")
+
+        # Validate the exact values used for pulse conversion. A nonzero Real can round to zero.
+        try:
+            ratios = tuple(float(r) for r in self.pulses_per_rad)
+        except OverflowError as exc:
+            raise InvalidCalibrationError("pulses_per_rad must fit in a finite float") from exc
         if any(not math.isfinite(r) or r == 0.0 for r in ratios):
             raise InvalidCalibrationError(
                 f"pulses_per_rad must be finite and nonzero; got {ratios}"
             )
         if any(isinstance(z, bool) or not isinstance(z, int) for z in self.zero_pulses):
             raise InvalidCalibrationError(f"zero_pulses must be integers; got {self.zero_pulses}")
+        object.__setattr__(self, "pulses_per_rad", ratios)
 
     @classmethod
     def build(
@@ -124,7 +134,7 @@ class JbiPulseCalibration:
         pulses: list[int] = []
         axes = zip(joints, self.pulses_per_rad, self.zero_pulses, strict=True)
         for axis, (angle, ratio, zero) in enumerate(axes, start=1):
-            delta = angle * float(ratio)
+            delta = angle * ratio
             if not math.isfinite(delta):
                 raise InvalidDeclarationError(
                     f"JBI axis {axis} pulse offset must be finite, got {delta}"
