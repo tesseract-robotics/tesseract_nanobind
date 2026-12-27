@@ -361,7 +361,7 @@ class TransformCountMismatchError(ValueError):
 
 class ThreadCountError(ValueError):
     """
-    A batch got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
+    A batch got threads outside 1 to 1024 or could not determine the usable CPU count.
     """
 
 class EmptyContactResultsError(ValueError):
@@ -866,7 +866,7 @@ class DiscreteContactManager:
 
     def contactTest(self, collisions: ContactResultMap, request: ContactRequest) -> None: ...
 
-    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int | None = None, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """
         Check M discrete configurations of the same scene in one call.
 
@@ -894,8 +894,8 @@ class DiscreteContactManager:
             transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
                 in configuration m.
             request: The ContactRequest of every query.
-            threads: Maximum parallelism, 1 to 1024 (default 1). The pool size and number of
-                chunks also bound how many workers can run concurrently.
+            threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Pool size and
+                the number of chunks also limit concurrency.
             full: Include all fields. By default `transform`, `cc_time`, `cc_type` and
                 `cc_transform` have zero rows.
 
@@ -1115,7 +1115,7 @@ class ContinuousContactManager:
 
     def contactTest(self, collisions: ContactResultMap, request: ContactRequest) -> None: ...
 
-    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], starts: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], ends: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], starts: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], ends: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int | None = None) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """
         Check M independent sweeps of K collision objects in input order.
 
@@ -1131,7 +1131,7 @@ class ContinuousContactManager:
             starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.
             ends: (M, K, 4, 4) float64 end poses in the same frame and order.
             request: ContactRequest used for every sweep.
-            threads: Maximum workers, 1 to 1024. Defaults to 1. Small batches run inline.
+            threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Small batches run inline.
 
         Returns:
             (arrays, offsets) with all ContactArrays fields and (M + 1,) int64 offsets. Sweep m

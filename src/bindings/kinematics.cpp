@@ -181,7 +181,7 @@ using JacobianStack = nb::ndarray<nb::numpy, double, nb::shape<-1, JACOBIAN_ROWS
 // `jacobian(q)` at each row q of joint_angles, as an (M, 6, N) stack.
 template <class Jacobian>
 JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const JointValueRows>& joint_angles,
-                            long threads, const Jacobian& jacobian) {
+                            std::optional<long> threads, const Jacobian& jacobian) {
     const auto workers = batch::checked_threads(threads, "calcJacobian_each");
     require_joint_count(joint_angles.cols(), group.numJoints());
     const auto rows = static_cast<std::size_t>(joint_angles.rows());
@@ -190,7 +190,7 @@ JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const 
     {
         nb::gil_scoped_release nogil;
         using RowMajorJacobian = Eigen::Matrix<double, JACOBIAN_ROWS, Eigen::Dynamic, Eigen::RowMajor>;
-        batch::rows(rows, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t i) {
+        batch::rows(rows, workers, batch::KINEMATICS_PARALLEL_ROWS, [&](std::size_t i) {
             Eigen::Map<RowMajorJacobian>(data.get() + JACOBIAN_ROWS * cols * i, JACOBIAN_ROWS,
                                          static_cast<Eigen::Index>(cols)) =
                 jacobian(joint_angles.row(static_cast<Eigen::Index>(i)).transpose());
@@ -203,9 +203,12 @@ JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const 
 using SolutionRows = nb::ndarray<nb::numpy, double, nb::shape<-1, -1>, nb::c_contig>;
 using SolutionOffsets = nb::ndarray<nb::numpy, std::int64_t, nb::shape<-1>, nb::c_contig>;
 
-// Eight poses amortize one claim even for analytic IK, with 32 claims per lane
-// at the parallel threshold. A run of slow numerical solves can use every lane.
+// Eight poses amortize one claim even for analytic IK. Never clone more
+// solvers than there are chunks to claim.
 constexpr std::size_t IK_POSES_PER_CLAIM = 8;
+// At 128 poses both OPW and iterative KDL amortized the solver copies on M1 Max.
+// At 64 only KDL did. Keep one cutoff independent of plugin names.
+constexpr std::size_t IK_PARALLEL_ROWS = 128;
 
 template <class Visit>
 void visit_ik_chunks(const tk::KinematicGroup& group, std::size_t count, std::size_t workers, const Visit& visit) {
@@ -213,7 +216,9 @@ void visit_ik_chunks(const tk::KinematicGroup& group, std::size_t count, std::si
     std::mutex failure_mutex;
     std::exception_ptr failure;
     std::size_t earliest = count;
-    batch::ranges(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+    const auto chunks = count == 0 ? 0 : 1 + (count - 1) / IK_POSES_PER_CLAIM;
+    const auto lanes = (std::min)(workers, chunks);
+    batch::ranges(count, lanes, IK_PARALLEL_ROWS, [&](std::size_t begin, std::size_t end) {
         if (end - begin == count) return visit(group, begin, end);
 
         // KDL locks its solver for the whole iteration. The group's copy constructor
@@ -246,7 +251,7 @@ template <class Seed>
 std::pair<SolutionRows, SolutionOffsets> inv_kin_each(const tk::KinematicGroup& group,
                                                       const TransformStackIn& tip_link_poses,
                                                       const tcommon::LinkId& working_frame,
-                                                      const tcommon::LinkId& tip_link_id, long threads,
+                                                      const tcommon::LinkId& tip_link_id, std::optional<long> threads,
                                                       const Seed& seed_of) {
     const auto workers = batch::checked_threads(threads, "calcInvKin_each");
     const std::size_t count = tip_link_poses.shape(0);
@@ -300,7 +305,7 @@ constexpr const char* INV_KIN_EACH_DOC =
     "    working_frame: The frame the poses are given in (LinkId or str).\n"
     "    tip_link_id: The link the poses place (LinkId or str).\n"
     "    seed: (N,) seed for every pose, or (M, N) one seed per pose.\n"
-    "    threads: Maximum workers, 1 to 1024. Defaults to 1.\n\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs.\n\n"
     "Returns:\n"
     "    (solutions, offsets): the (S, N) solutions in group joint order and the (M + 1,) int64\n"
     "    offsets, offsets[0] == 0 and offsets[M] == S.\n\n"
@@ -337,10 +342,10 @@ NB_MODULE(kinematics, m) {
 
     // Test the same split and join as calcJacobian_each. A Python rendezvous lets a test
     // establish real overlap without a speed threshold or instrumentation in the row loop.
-    m.def("_visit_batch_ranges", [](std::size_t count, long threads, const nb::callable& visit) {
+    m.def("_visit_batch_ranges", [](std::size_t count, std::optional<long> threads, const nb::callable& visit) {
         const auto limit = batch::checked_threads(threads, "_visit_batch_ranges");
         nb::gil_scoped_release release;
-        batch::ranges(count, limit, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+        batch::ranges(count, limit, batch::KINEMATICS_PARALLEL_ROWS, [&](std::size_t begin, std::size_t end) {
             nb::gil_scoped_acquire acquire;
             visit(begin, end);
         });
@@ -496,7 +501,7 @@ NB_MODULE(kinematics, m) {
         // out-parameter overload), so a row costs the FK and the L copies, nothing else.
         .def("calcFwdKin_each", [](const tk::JointGroup& self,
                                    const Eigen::Ref<const JointValueRows>& joint_angles,
-                                   const std::vector<tcommon::LinkId>& link_ids, long threads) {
+                                   const std::vector<tcommon::LinkId>& link_ids, std::optional<long> threads) {
             const auto workers = batch::checked_threads(threads, "calcFwdKin_each");
             require_joint_count(joint_angles.cols(), self.numJoints());
             for (const auto& link_id : link_ids)
@@ -506,7 +511,7 @@ NB_MODULE(kinematics, m) {
             auto data = std::make_unique<double[]>(16 * rows * links);
             {
                 nb::gil_scoped_release nogil;
-                batch::ranges(rows, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+                batch::ranges(rows, workers, batch::KINEMATICS_PARALLEL_ROWS, [&](std::size_t begin, std::size_t end) {
                     tcommon::LinkIdTransformMap transforms;
                     for (std::size_t i = begin; i < end; ++i) {
                         self.calcFwdKin(transforms, joint_angles.row(static_cast<Eigen::Index>(i)).transpose());
@@ -517,14 +522,14 @@ NB_MODULE(kinematics, m) {
                 });
             }
             return owned_array<nb::shape<-1, -1, 4, 4>>(std::move(data), {rows, links, 4, 4});
-        }, "joint_angles"_a, "link_ids"_a, nb::kw_only(), "threads"_a = 1,
+        }, "joint_angles"_a, "link_ids"_a, nb::kw_only(), "threads"_a = nb::none(),
         "Forward kinematics at each row of joint_angles: the poses of link_ids, stacked.\n\n"
         "Entry [m, k] is bitwise calcFwdKin(joint_angles[m])[link_ids[k]].matrix. Releases the GIL\n"
         "while computing.\n\n"
         "Args:\n"
         "    joint_angles: (M, N) float64, one configuration per row in group joint order.\n"
         "    link_ids: The L links to report (LinkId or str).\n"
-        "    threads: Maximum workers, 1 to 1024. Defaults to 1.\n\n"
+        "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs.\n\n"
         "Returns:\n"
         "    (M, L, 4, 4) float64 poses in the group's base frame (translation in m).\n\n"
         "Raises:\n"
@@ -533,49 +538,49 @@ NB_MODULE(kinematics, m) {
         // The four calcJacobian overloads, batched, in the same order and with the same checks.
         .def("calcJacobian_each", [](const tk::JointGroup& self,
                                      const Eigen::Ref<const JointValueRows>& joint_angles,
-                                     const tcommon::LinkId& link_id, long threads) {
+                                     const tcommon::LinkId& link_id, std::optional<long> threads) {
             require_link(self, link_id);
             return jacobian_each(self, joint_angles, threads, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
                 return self.calcJacobian(q, link_id);
             });
-        }, "joint_angles"_a, "link_id"_a, nb::kw_only(), "threads"_a = 1)
+        }, "joint_angles"_a, "link_id"_a, nb::kw_only(), "threads"_a = nb::none())
         .def("calcJacobian_each", [](const tk::JointGroup& self,
                                      const Eigen::Ref<const JointValueRows>& joint_angles,
                                      const tcommon::LinkId& link_id,
-                                     const Eigen::Vector3d& link_point, long threads) {
+                                     const Eigen::Vector3d& link_point, std::optional<long> threads) {
             require_link(self, link_id);
             return jacobian_each(self, joint_angles, threads, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
                 return self.calcJacobian(q, link_id, link_point);
             });
-        }, "joint_angles"_a, "link_id"_a, "link_point"_a, nb::kw_only(), "threads"_a = 1)
+        }, "joint_angles"_a, "link_id"_a, "link_point"_a, nb::kw_only(), "threads"_a = nb::none())
         .def("calcJacobian_each", [](const tk::JointGroup& self,
                                      const Eigen::Ref<const JointValueRows>& joint_angles,
                                      const tcommon::LinkId& base_link_id,
-                                     const tcommon::LinkId& link_id, long threads) {
+                                     const tcommon::LinkId& link_id, std::optional<long> threads) {
             require_link(self, base_link_id);
             require_link(self, link_id);
             return jacobian_each(self, joint_angles, threads, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
                 return self.calcJacobian(q, base_link_id, link_id);
             });
-        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, nb::kw_only(), "threads"_a = 1)
+        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, nb::kw_only(), "threads"_a = nb::none())
         .def("calcJacobian_each", [](const tk::JointGroup& self,
                                      const Eigen::Ref<const JointValueRows>& joint_angles,
                                      const tcommon::LinkId& base_link_id,
                                      const tcommon::LinkId& link_id,
-                                     const Eigen::Vector3d& link_point, long threads) {
+                                     const Eigen::Vector3d& link_point, std::optional<long> threads) {
             require_link(self, base_link_id);
             require_link(self, link_id);
             return jacobian_each(self, joint_angles, threads, [&](const Eigen::Ref<const Eigen::VectorXd>& q) {
                 return self.calcJacobian(q, base_link_id, link_id, link_point);
             });
-        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, "link_point"_a, nb::kw_only(), "threads"_a = 1,
+        }, "joint_angles"_a, "base_link_id"_a, "link_id"_a, "link_point"_a, nb::kw_only(), "threads"_a = nb::none(),
         "Jacobian at each row of joint_angles, stacked.\n\n"
         "Row m is bitwise calcJacobian(joint_angles[m], ...) with the same trailing arguments, for\n"
         "each of its four forms: (link_id), (link_id, link_point), (base_link_id, link_id) and\n"
         "(base_link_id, link_id, link_point). Releases the GIL while computing.\n\n"
         "Args:\n"
         "    joint_angles: (M, N) float64, one configuration per row in group joint order.\n"
-        "    threads: Maximum workers, 1 to 1024. Defaults to 1.\n\n"
+        "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs.\n\n"
         "Returns:\n"
         "    (M, 6, N) float64 jacobians, linear rows 0-2 over angular rows 3-5.\n\n"
         "Raises:\n"
@@ -627,16 +632,16 @@ NB_MODULE(kinematics, m) {
                                    const TransformStackIn& tip_link_poses,
                                    const tcommon::LinkId& working_frame,
                                    const tcommon::LinkId& tip_link_id,
-                                   const Eigen::Ref<const Eigen::VectorXd>& seed, long threads) {
+                                   const Eigen::Ref<const Eigen::VectorXd>& seed, std::optional<long> threads) {
             require_joint_count(seed.size(), self.numJoints());
             return inv_kin_each(self, tip_link_poses, working_frame, tip_link_id, threads,
                                 [&](std::size_t) -> const Eigen::Ref<const Eigen::VectorXd>& { return seed; });
-        }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a, nb::kw_only(), "threads"_a = 1)
+        }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a, nb::kw_only(), "threads"_a = nb::none())
         .def("calcInvKin_each", [](const tk::KinematicGroup& self,
                                    const TransformStackIn& tip_link_poses,
                                    const tcommon::LinkId& working_frame,
                                    const tcommon::LinkId& tip_link_id,
-                                   const Eigen::Ref<const JointValueRows>& seed, long threads) {
+                                   const Eigen::Ref<const JointValueRows>& seed, std::optional<long> threads) {
             require_joint_count(seed.cols(), self.numJoints());
             if (static_cast<std::size_t>(seed.rows()) != tip_link_poses.shape(0))
                 throw nb::value_error(("calcInvKin_each: " + std::to_string(seed.rows()) + " seeds for " +
@@ -645,11 +650,11 @@ NB_MODULE(kinematics, m) {
                 return Eigen::VectorXd(seed.row(static_cast<Eigen::Index>(i)).transpose());
             });
         }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a,
-           nb::kw_only(), "threads"_a = 1, INV_KIN_EACH_DOC);
+           nb::kw_only(), "threads"_a = nb::none(), INV_KIN_EACH_DOC);
 
     // Exercise the same solver copies and claims as calcInvKin_each with controlled
     // delays and exceptions. No timing threshold or per-pose hooks in the real solve.
-    m.def("_visit_ik_chunks", [](const tk::KinematicGroup& group, std::size_t count, long threads,
+    m.def("_visit_ik_chunks", [](const tk::KinematicGroup& group, std::size_t count, std::optional<long> threads,
                                   const nb::callable& visit) {
         const auto limit = batch::checked_threads(threads, "_visit_ik_chunks");
         nb::gil_scoped_release release;
@@ -928,7 +933,7 @@ NB_MODULE(kinematics, m) {
     // strided, Fortran-ordered or not float64 is converted by nanobind first.
     m.def("calcManipulabilityVolume_each", [](
               const nb::ndarray<nb::numpy, const double, nb::shape<-1, JACOBIAN_ROWS, -1>, nb::c_contig>& jacobians,
-              long threads) {
+              std::optional<long> threads) {
         const auto workers = batch::checked_threads(threads, "calcManipulabilityVolume_each");
         nb::gil_scoped_release nogil;
         const auto cols = static_cast<Eigen::Index>(jacobians.shape(2));
@@ -936,7 +941,7 @@ NB_MODULE(kinematics, m) {
         const auto count = static_cast<Eigen::Index>(jacobians.shape(0));
         using RowMajorJacobian = Eigen::Matrix<double, JACOBIAN_ROWS, Eigen::Dynamic, Eigen::RowMajor>;
         Eigen::VectorXd volumes(count);
-        batch::ranges(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](Eigen::Index begin, Eigen::Index end) {
+        batch::ranges(count, workers, batch::KINEMATICS_PARALLEL_ROWS, [&](Eigen::Index begin, Eigen::Index end) {
             Eigen::MatrixXd jacobian(JACOBIAN_ROWS, cols);
             for (Eigen::Index i = begin; i < end; ++i) {
                 jacobian = Eigen::Map<const RowMajorJacobian>(jacobians.data() + i * JACOBIAN_ROWS * cols,
@@ -946,13 +951,13 @@ NB_MODULE(kinematics, m) {
             }
         });
         return volumes;
-    }, "jacobians"_a, nb::kw_only(), "threads"_a = 1,
+    }, "jacobians"_a, nb::kw_only(), "threads"_a = nb::none(),
     "Yoshikawa manipulability of each jacobian of a stack.\n\n"
     "Row i is bitwise calcManipulabilityVolume(jacobians[i]). Releases the GIL.\n\n"
     "Args:\n"
     "    jacobians: (M, 6, n) stack. A C-contiguous float64 array is read in place; any other\n"
     "        layout or dtype is converted first.\n"
-    "    threads: Maximum workers, 1 to 1024. Defaults to 1.\n\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs.\n\n"
     "Returns:\n"
     "    The (M,) volumes.\n\n"
     "Raises:\n"

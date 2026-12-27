@@ -204,6 +204,9 @@ See [Taskflow in Tesseract](../user-guide/taskflow.md) for the Python entry poin
 and how the planner and batch calls divide work.
 
 The [batch API](../user-guide/batched.md#split-rows-across-threads) is synchronous.
+`threads=None` is the default. It uses the process's available CPUs, up to 1024.
+The size threshold decides when to dispatch. It does not divide the available work
+into a fixed number of workers. An explicit `threads=1` keeps work on the caller.
 `common._common` owns the process-wide Taskflow executor. The other extension modules
 resolve two native operations from a named capsule at import with the GIL held.
 Dispatch needs no Python lookup. Keep the pointer local to each extension with

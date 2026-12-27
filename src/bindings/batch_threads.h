@@ -19,18 +19,7 @@ namespace batch {
 // Bound typos before constructing a pool. This is the existing contact manager limit.
 constexpr long THREADS_MAX = 1024;
 
-// Called with the GIL held. Use the same Python exception across extension modules, where
-// the C++ exception translators are separate (see raise_not_rotation in transform_stack.h).
-inline std::size_t checked_threads(long threads, const char* name) {
-    if (threads < 1 || threads > THREADS_MAX) {
-        const nb::object type = nb::module_::import_("tesseract_robotics.collision").attr("ThreadCountError");
-        PyErr_Format(type.ptr(), "%s: threads must be 1 to %ld, got %ld", name, THREADS_MAX, threads);
-        throw nb::python_error();
-    }
-    return static_cast<std::size_t>(threads);
-}
-
-// A Linux cpuset can restrict this process to a subset of the machine's CPUs.
+// Linux affinity includes cpusets but not CPU time quotas such as cgroup cpu.max.
 inline std::size_t usable_cpus() {
 #if defined(__linux__)
     cpu_set_t set;
@@ -40,12 +29,29 @@ inline std::size_t usable_cpus() {
     return std::thread::hardware_concurrency();
 }
 
-// Aim for about 100 us of work per worker before waking the pool. Typical rows
-// take roughly 0.4 us for FK, 13 ns for composition and 1-2 ns for a vector norm. Round to
-// powers of two. These are scheduling thresholds, independent of validation and results.
-constexpr std::size_t KINEMATICS_ROWS_PER_WORKER = 256;
-constexpr std::size_t TRANSFORM_ROWS_PER_WORKER = 8192;
-constexpr std::size_t VECTOR_ROWS_PER_WORKER = 65536;
+// Resolve None at call time, before releasing the GIL. The extension modules have
+// separate C++ exception translators, so raise the same Python error in each.
+inline std::size_t checked_threads(std::optional<long> threads, const char* name) {
+    if (!threads) {
+        const auto available = usable_cpus();
+        if (available) return (std::min)(available, static_cast<std::size_t>(THREADS_MAX));
+    } else if (*threads >= 1 && *threads <= THREADS_MAX) {
+        return static_cast<std::size_t>(*threads);
+    }
+
+    const nb::object type = nb::module_::import_("tesseract_robotics.collision").attr("ThreadCountError");
+    if (threads)
+        PyErr_Format(type.ptr(), "%s: threads must be 1 to %ld, got %ld", name, THREADS_MAX, *threads);
+    else
+        PyErr_Format(type.ptr(), "%s: the usable CPU count is unknown; pass threads", name);
+    throw nb::python_error();
+}
+
+// Wake the pool at roughly 200 us of serial work (FK ~0.4 us per row, composition
+// ~13 ns, vector norm ~1-2 ns). Once awake, the whole pool can take part.
+constexpr std::size_t KINEMATICS_PARALLEL_ROWS = 512;
+constexpr std::size_t TRANSFORM_PARALLEL_ROWS = 16384;
+constexpr std::size_t VECTOR_PARALLEL_ROWS = 131072;
 
 // The extensions are separate shared libraries. A header-local pool would give each
 // DLL its own workers. _common publishes these two blocking operations once, without
@@ -75,16 +81,16 @@ NB_HIDDEN inline const Executor& shared_executor() {
 }
 
 template <class Run>
-void ranges(std::size_t count, std::size_t limit, std::size_t rows_per_worker, const Run& run) {
-    if (limit == 1 || count < 2 * rows_per_worker)
+void ranges(std::size_t count, std::size_t limit, std::size_t parallel_rows, const Run& run) {
+    if (limit == 1 || count < parallel_rows)
         run(0, count);
     else
-        shared_executor().parallel_ranges(count, (std::min)(limit, count / rows_per_worker), run);
+        shared_executor().parallel_ranges(count, (std::min)(limit, count), run);
 }
 
 template <class Run>
-void rows(std::size_t count, std::size_t limit, std::size_t rows_per_worker, const Run& run) {
-    ranges(count, limit, rows_per_worker, [&](std::size_t begin, std::size_t end) {
+void rows(std::size_t count, std::size_t limit, std::size_t parallel_rows, const Run& run) {
+    ranges(count, limit, parallel_rows, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) run(i);
     });
 }

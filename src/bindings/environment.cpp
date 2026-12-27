@@ -676,7 +676,7 @@ NB_MODULE(environment, m) {
         .def("link_transforms_batch", [](const te::Environment& self,
                                          const std::vector<tc::JointId>& joint_ids,
                                          const Eigen::Ref<const RowMajorXd>& joint_values,
-                                         const std::vector<tc::LinkId>& link_ids, long threads) {
+                                         const std::vector<tc::LinkId>& link_ids, std::optional<long> threads) {
             const auto workers = batch::checked_threads(threads, "link_transforms_batch");
             const std::size_t m = static_cast<std::size_t>(joint_values.rows());
             const std::size_t l = link_ids.size();
@@ -703,10 +703,11 @@ NB_MODULE(environment, m) {
                             transforms.at(link_ids[link]).matrix();
                     }
                 };
-                batch::ranges(m, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+                batch::ranges(m, workers, batch::KINEMATICS_PARALLEL_ROWS, [&](std::size_t begin, std::size_t end) {
                     // A small request cannot amortize a solver clone. For longer ranges
                     // reuse the same scratch even with a single worker.
-                    if (m < batch::KINEMATICS_ROWS_PER_WORKER) {
+                    constexpr std::size_t SOLVER_REUSE_ROWS = 256;
+                    if (m < SOLVER_REUSE_ROWS) {
                         for (std::size_t row = begin; row < end; ++row) {
                             const Eigen::VectorXd values = joint_values.row(static_cast<Eigen::Index>(row)).transpose();
                             write(row, self.getState(joint_ids, values).link_transforms);
@@ -727,10 +728,10 @@ NB_MODULE(environment, m) {
             double* raw = data.release();
             nb::capsule owner(raw, [](void* p) noexcept { delete[] static_cast<double*>(p); });
             return nb::ndarray<nb::numpy, double, nb::shape<-1, -1, 4, 4>, nb::c_contig>(raw, {m, l, 4, 4}, owner);
-        }, "joint_ids"_a, "joint_values"_a, "link_ids"_a, nb::kw_only(), "threads"_a = 1,
+        }, "joint_ids"_a, "joint_values"_a, "link_ids"_a, nb::kw_only(), "threads"_a = nb::none(),
            "World transforms of `link_ids` at each row of `joint_values` ((M, N) for the N `joint_ids`), "
            "as an (M, L, 4, 4) array. The environment stays unchanged. "
-           "threads limits workers to 1 through 1024 and defaults to 1.")
+           "threads limits workers to 1 through 1024. None (default) uses all usable CPUs.")
         // (ids, values) first, as in getState.
         .def("setState", [](te::Environment& self,
                             const std::vector<tc::JointId>& joint_ids,

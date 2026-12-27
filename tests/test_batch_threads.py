@@ -1,6 +1,7 @@
 """One worker-limit contract across the Batched API (#563)."""
 
 import ast
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -74,22 +75,35 @@ def test_batch_signatures_have_one_keyword_only_limit():
                     zip((a.arg for a in fn.args.kwonlyargs), fn.args.kw_defaults, strict=True)
                 )
                 assert next(iter(keywords), None) == "threads", (path, fn.lineno, name)
-                assert ast.literal_eval(keywords["threads"]) == (None if handle else 1)
+                default = keywords["threads"]
+                assert isinstance(default, ast.Constant) and default.value is None, (
+                    path,
+                    fn.lineno,
+                    name,
+                )
                 checked.add(name)
     assert {"run", "contactTest_each", "calcJacobian_each", "norm_each"} <= checked
 
 
-def test_limit_is_keyword_only_and_can_exceed_the_number_of_rows():
+def test_limit_can_exceed_the_number_of_rows():
     v = np.array([[3.0, 4.0, 0.0]])
     np.testing.assert_array_equal(norm_each(v, threads=1024), [5.0])
+
+
+@pytest.mark.parametrize(
+    "call", [norm_each, Isometry3d().apply_points, Isometry3d().apply_directions]
+)
+def test_vector_limit_is_keyword_only(call: Callable[..., object]) -> None:
+    vectors = np.array([[3.0, 4.0, 0.0]])
+    call(vectors, threads=1)
     with pytest.raises(TypeError):
-        norm_each(v, 1)
+        call(vectors, 1)
 
 
 def _check(call, *args):
     """The same caller works with every stateless batch function, even on zero rows."""
     expected = call(*args)
-    for threads in (1, THREADS):
+    for threads in (None, 1, THREADS):
         actual = call(*args, threads=threads)
         if isinstance(expected, tuple):
             for got, want in zip(actual, expected, strict=True):
@@ -163,12 +177,13 @@ def test_parallel_ik_preserves_iterative_solver_results(solver):
     # Start near each target but require the solver to iterate. Leave one target unreachable.
     seeds = qs * 0.9
     poses[ROWS // 2, 0, 3] = 50.0
-    solutions, offsets = group.calcInvKin_each(poses, BASE, TIP, seeds)
+    solutions, offsets = group.calcInvKin_each(poses, BASE, TIP, seeds, threads=1)
     assert len(solutions) > 0
     assert offsets[ROWS // 2] == offsets[ROWS // 2 + 1]
-    threaded, indices = group.calcInvKin_each(poses, BASE, TIP, seeds, threads=THREADS)
-    np.testing.assert_array_equal(indices, offsets)
-    np.testing.assert_array_equal(threaded, solutions)
+    for threads in (None, THREADS):
+        threaded, indices = group.calcInvKin_each(poses, BASE, TIP, seeds, threads=threads)
+        np.testing.assert_array_equal(indices, offsets)
+        np.testing.assert_array_equal(threaded, solutions)
 
 
 def test_parallel_link_transforms_keep_unspecified_joints_and_link_order():
@@ -202,23 +217,24 @@ def test_handle_limit_applies_to_one_call(discrete_manager):
     assert discrete_manager.addCollisionObject("probe", 0, [Sphere(0.1)], [Isometry3d()])
     discrete_manager.setActiveCollisionObjects(["probe"])
     handle = ContactTestEach(discrete_manager, threads=THREADS)
+    stats: Callable[[], dict[str, int | list[int]]] = getattr(handle, "_stats")
     poses = np.tile(np.eye(4), (ROWS, 1, 1, 1))
     poses[:, 0, 0, 3] = np.linspace(0.1, 0.3, ROWS)
     batch = (["probe"], poses, ContactRequest(ContactTestType.ALL))
     serial, expected = handle.run(*batch, threads=1, full=True)
     assert 0 < expected[-1] < ROWS
-    assert not handle._stats()["pool_started"]
+    assert not stats()["pool_started"]
     parallel, offsets = handle.run(*batch, threads=2, full=True)
     np.testing.assert_array_equal(offsets, expected)
     np.testing.assert_array_equal(parallel.distance, serial.distance)
     np.testing.assert_array_equal(parallel.transform, serial.transform)
-    assert handle._stats()["workers_used"] == 2
+    assert stats()["workers_used"] == 2
     handle.run(*batch)
-    assert handle._stats()["clones_live"] == handle.threads == THREADS
+    assert stats()["clones_live"] == handle.threads == THREADS
     handle.run(*batch, threads=1)
-    assert handle._stats()["workers_used"] == 1
+    assert stats()["workers_used"] == 1
     handle.run(*batch, threads=2 * THREADS)
-    assert handle._stats()["clones_live"] == THREADS
+    assert stats()["clones_live"] == THREADS
     with pytest.raises(ThreadCountError):
         handle.run(*batch, threads=0)
 

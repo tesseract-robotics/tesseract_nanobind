@@ -575,9 +575,9 @@ class Environment:
         The state at the floating-joint transforms `floating_joints` (the rest current).
         """
 
-    def link_transforms_batch(self, joint_ids: Sequence[tesseract_robotics.common.JointId | str], joint_values: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_ids: Sequence[tesseract_robotics.common.LinkId | str], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C')]:
+    def link_transforms_batch(self, joint_ids: Sequence[tesseract_robotics.common.JointId | str], joint_values: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_ids: Sequence[tesseract_robotics.common.LinkId | str], *, threads: int | None = None) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C')]:
         """
-        World transforms of `link_ids` at each row of `joint_values` ((M, N) for the N `joint_ids`), as an (M, L, 4, 4) array. The environment stays unchanged. threads limits workers to 1 through 1024 and defaults to 1.
+        World transforms of `link_ids` at each row of `joint_values` ((M, N) for the N `joint_ids`), as an (M, L, 4, 4) array. The environment stays unchanged. threads limits workers to 1 through 1024. None (default) uses all usable CPUs.
         """
 
     @overload

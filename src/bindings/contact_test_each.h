@@ -108,18 +108,7 @@ constexpr std::size_t WORKER_STRIDE_BYTES = 128;
 // measurable.
 constexpr std::size_t RETAINED_ROWS_PER_WORKER = std::size_t{ 1 } << 16;
 
-// The largest thread count accepted. Above every machine's hardware threads today (the largest
-// two-socket servers have 512), and below where std::thread creation runs into default per-process
-// thread limits; a typo such as threads=100000 is refused instead of reaching tf::Executor, whose
-// constructor can terminate the process when a thread fails to start with others already running.
-using batch::THREADS_MAX;
-
-// The CPUs this process may run on: the affinity mask on Linux (taskset, cpusets, a container's
-// cpuset), else the hardware concurrency; 0 where neither is known. CPU quotas (cgroup cpu.max,
-// docker --cpus) are not seen: under a quota pass threads explicitly.
-using batch::usable_cpus;
-
-// contactTest_each or ContactTestEach got threads < 1.
+// One Python exception for invalid limits and unknown automatic capacity.
 struct ThreadCountError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
@@ -898,8 +887,8 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "    transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose\n"
     "        in configuration m.\n"
     "    request: The ContactRequest of every query.\n"
-    "    threads: Maximum parallelism, 1 to 1024 (default 1). The pool size and number of\n"
-    "        chunks also bound how many workers can run concurrently.\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Pool size and\n"
+    "        the number of chunks also limit concurrency.\n"
     "    full: Include all fields. By default `transform`, `cc_time`, `cc_type` and\n"
     "        `cc_transform` have zero rows.\n\n"
     "Returns:\n"
@@ -924,7 +913,7 @@ constexpr const char* SWEEP_TEST_EACH_DOC =
     "    starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.\n"
     "    ends: (M, K, 4, 4) float64 end poses in the same frame and order.\n"
     "    request: ContactRequest used for every sweep.\n"
-    "    threads: Maximum workers, 1 to 1024. Defaults to 1. Small batches run inline.\n\n"
+    "    threads: Maximum workers, 1 to 1024. None (default) uses all usable CPUs. Small batches run inline.\n\n"
     "Returns:\n"
     "    (arrays, offsets) with all ContactArrays fields and (M + 1,) int64 offsets. Sweep m\n"
     "    occupies rows offsets[m]:offsets[m + 1]. Each pair is ordered by link name, including\n"

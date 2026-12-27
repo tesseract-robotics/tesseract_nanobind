@@ -388,13 +388,13 @@ def test_two_chunks_reach_two_workers_on_a_cold_and_a_warm_handle(scene, guided)
         assert len(recorder.native_ids) == handle.threads, call
 
 
-def test_the_free_method_defaults_to_one_worker(scene):
+def test_one_shot_with_one_worker_runs_on_the_caller(scene):
     recorder = _RecordThreads()
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = recorder
-    _, offsets = scene.contactTest_each(list(MOVING), _configurations(200), request)
+    _, offsets = scene.contactTest_each(list(MOVING), _configurations(200), request, threads=1)
     assert offsets[-1] > 0
-    assert len(recorder.threads) == 1
+    assert recorder.threads == {threading.get_ident()}
 
 
 def test_a_large_batch_matches_the_loop_on_a_sample(scene):

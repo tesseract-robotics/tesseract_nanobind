@@ -25,8 +25,10 @@ from .tesseract_environment.test_tesseract_environment import _fresh_env
 
 # The generated public stubs deliberately omit these native test hooks.
 _Visit = Callable[[int, int], None]
-_visit_batch_ranges: Callable[[int, int, _Visit], None] = getattr(kinematics, "_visit_batch_ranges")
-_visit_ik_chunks: Callable[[kinematics.KinematicGroup, int, int, _Visit], None] = getattr(
+_visit_batch_ranges: Callable[[int, int | None, _Visit], None] = getattr(
+    kinematics, "_visit_batch_ranges"
+)
+_visit_ik_chunks: Callable[[kinematics.KinematicGroup, int, int | None, _Visit], None] = getattr(
     kinematics, "_visit_ik_chunks"
 )
 
@@ -34,8 +36,12 @@ _visit_ik_chunks: Callable[[kinematics.KinematicGroup, int, int, _Visit], None] 
 ROWS_PER_LANE = 1024
 REQUESTED = 3
 ROWS = REQUESTED * ROWS_PER_LANE + 1
-# norm_each splits at two ranges of 65,536 vectors (batch_threads.h).
-PARALLEL_VECTORS = 2 * 65536
+# First parallel sizes in batch_threads.h. Even here the whole pool is eligible.
+PARALLEL_POSES = 512
+PARALLEL_VECTORS = 131072
+# The first parallel IK batch in kinematics.cpp, in eight-pose claims.
+IK_POSES = 128
+IK_CLAIM = 8
 # A missing participant must break the test rather than strand a CI worker.
 RENDEZVOUS_SECONDS = 15
 
@@ -67,8 +73,10 @@ def test_range_workers_overlap_and_are_reused() -> None:
     assert (caller in pool) == (lanes == 1)
 
 
-@pytest.mark.parametrize(("rows", "threads"), [(1, REQUESTED), (ROWS, 1)])
-def test_inline_range_runs_once_on_the_caller(rows: int, threads: int) -> None:
+@pytest.mark.parametrize(
+    ("rows", "threads"), [(1, REQUESTED), (PARALLEL_POSES - 1, None), (ROWS, 1)]
+)
+def test_inline_range_runs_once_on_the_caller(rows: int, threads: int | None) -> None:
     visits: list[tuple[int, int, int]] = []
     _visit_batch_ranges(
         rows, threads, lambda a, b: visits.append((threading.get_native_id(), a, b))
@@ -146,6 +154,22 @@ def test_contact_errors_follow_input_order(contact_manager: ContactManager) -> N
         np.testing.assert_array_equal(offsets, np.arange(CONFIGS + 1))
 
 
+def test_auto_ik_can_use_every_worker_below_the_fk_cutoff() -> None:
+    group = _fresh_env().getKinematicGroup("manipulator")
+    lanes = min(_usable_cpus(), IK_POSES // IK_CLAIM)
+    start = threading.Barrier(lanes, timeout=RENDEZVOUS_SECONDS)
+    workers: set[int] = set()
+
+    def visit(begin: int, end: int) -> None:
+        worker = threading.get_native_id()
+        if worker not in workers:
+            workers.add(worker)
+            start.wait()
+
+    _visit_ik_chunks(group, IK_POSES, None, visit)
+    assert len(workers) == lanes
+
+
 def test_ik_balances_slow_poses_and_reports_the_first_failing_chunk() -> None:
     """Hold the first chunk until a peer has reached the end of the stack."""
     group = _fresh_env().getKinematicGroup("manipulator")
@@ -206,12 +230,13 @@ def test_kinematics_and_contacts_use_the_same_workers(
         pool.add(threading.get_native_id())
         start.wait()
 
-    _visit_batch_ranges(workers * ROWS_PER_LANE, workers, identify)
+    # An automatic limit must let every worker reach the barrier, even at the cutoff.
+    _visit_batch_ranges(max(PARALLEL_POSES, workers), None, identify)
     assert len(pool) == workers
     recorder = _RecordThreads()
     request = ContactRequest(ContactTestType.ALL)
     request.is_valid = recorder
     scene = _scene(discrete_manager)
-    scene.contactTest_each(list(MOVING), _configurations(CONFIGS), request, threads=workers)
+    scene.contactTest_each(list(MOVING), _configurations(CONFIGS), request)
     assert recorder.native_ids
     assert recorder.native_ids <= pool

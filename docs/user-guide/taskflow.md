@@ -53,7 +53,7 @@ trajectory like this one runs inline even with `threads=2`.
 | Setting | What it controls |
 | --- | --- |
 | `TaskComposer.from_config(num_threads=2)` | Two workers for this composer's executor. Omit the argument to use the YAML configuration. The bundled `TaskflowExecutor` specifies five. |
-| `calcFwdKin_each(..., threads=2)` and other [batch calls](batched.md#split-rows-across-threads) | At most two workers for this call. Larger numeric and one-shot contact batches use a shared pool. One worker or a small input runs on the caller. |
+| `calcFwdKin_each(...)` and other [batch calls](batched.md#split-rows-across-threads) | Omit `threads` or pass `None` to use all available CPUs in the shared pool. `threads=2` caps this call at two workers. `threads=1` and small inputs run on the caller. |
 | [`ContactTestEach`](batched.md#keeping-the-workers-contacttesteach) | A reusable checker owns its workers, collision manager copies and buffers. Reuse it across calls. Only one call can use a handle at a time. |
 | [Solver profiles](task-composer.md#profiles) | Descartes solver threads and OMPL parallel planners are separate settings. A composer worker can itself run a parallel solver. |
 

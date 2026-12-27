@@ -102,7 +102,7 @@ def _assert_sweep(arrays, begin, end, scalar):
             )
 
 
-@pytest.mark.parametrize("threads", [1, THREADS])
+@pytest.mark.parametrize("threads", [None, 1, THREADS])
 @pytest.mark.parametrize("kind", [ContactTestType.ALL, ContactTestType.CLOSEST])
 def test_sweeps_match_scalar_casts(scene, threads, kind):
     # Vary direction, contact time and count (0, 1, 2) across chunk boundaries.
