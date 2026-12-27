@@ -1,4 +1,4 @@
-"""Print every pin of this repository against the newest upstream release; exit 1 if any is behind.
+"""Compare pinned dependencies with their newest upstream releases.
 
 ``pixi run deps-outdated``. One table, *pin -> current -> latest -> where it is pinned*, over:
 
@@ -11,8 +11,8 @@
   has at the pinned baseline and at that release (information: they move with the baseline);
 - the Pixi CLI and GitHub Actions used in CI (a major-only ref is compared by major).
 
-Status: ``behind`` fails (exit 1); ``pre`` (only a newer pre-release exists), ``info`` and ``ok``
-do not. A query that fails is an error (exit 2), never a silently skipped row.
+Outdated pins exit 1 by default. In CI, ``--advisory`` emits a warning and exits 0.
+Query failures remain errors in both modes.
 """
 
 from __future__ import annotations
@@ -265,6 +265,11 @@ def render(rows: list[Row]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--no-pixi", action="store_true", help="skip the pixi section (no solve)")
+    parser.add_argument(
+        "--advisory",
+        action="store_true",
+        help="warn in GitHub Actions and exit 0 for outdated pins (lookup failures still fail)",
+    )
     args = parser.parse_args(argv)
     try:
         rows = collect(include_pixi=not args.no_pixi)
@@ -281,6 +286,14 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"\n{len(behind)} behind, {sum(r.status == PRE for r in rows)} with a newer pre-release only"
     )
+    if behind and args.advisory:
+        # Keep the annotation out of the Markdown report piped to the job summary.
+        print(
+            f"::warning title=Dependency updates available::{len(behind)} behind. "
+            "See the job summary for versions and pin locations.",
+            file=sys.stderr,
+        )
+        return 0
     return 1 if behind else 0
 
 

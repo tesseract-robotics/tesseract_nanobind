@@ -11,9 +11,11 @@ pixi run deps-upgrade ty ruff     # upgrade selected Pixi packages
 pixi run deps-upgrade pixi        # update the Pixi CLI that CI installs
 ```
 
-`deps-upgrade` never commits: review `git status`, then commit. The weekly `deps` workflow
-(`.github/workflows/deps.yml`, Mondays and on demand) runs `deps-outdated` and fails while
-anything is behind, with the table as its job summary.
+`deps-upgrade` leaves the changes for you to review and commit.
+
+The `deps` workflow runs on Mondays and on demand. It calls `deps-outdated --advisory`
+and publishes the table in the job summary. When newer releases are available, GitHub
+Actions shows a warning and the job succeeds. A failed lookup or solve still fails the job.
 
 `deps-outdated` runs the Pixi preview on temporary copies of `pyproject.toml` and `pixi.lock`.
 Pixi loosens constraints during a dry run, so a concurrent build must read the originals.
@@ -29,9 +31,9 @@ Pixi loosens constraints during a dry run, so a concurrent build must read the o
 | Pixi CLI used by CI | `pixi-version` in `.github/actions/setup-pixi/action.yml` | the newest `prefix-dev/pixi` release |
 | GitHub Actions | `uses:` lines of `.github/` | the newest release; a major-only ref (`@v6`) is compared by major |
 
-Status `behind` fails the command; `pre` (only a newer pre-release exists) and `info` (a commit
-pin with no release tag upstream, a fork's packaging tag, a branch ref such as `release/v1`) do
-not. A query that fails is an error (exit 2), never a skipped row.
+By default, `behind` sets exit code 1. The `--advisory` flag changes that to 0.
+`pre` (only a newer pre-release exists) and `info` (for example, a branch ref such as
+`release/v1`) are informational in both modes.
 
 ## One source per pin
 

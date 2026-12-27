@@ -1,8 +1,7 @@
 name: deps
 
-# Weekly: every pin of the repository against its newest upstream release (scripts/deps_outdated.py,
-# docs/developer/dependencies.md). The job fails while anything is behind, and the table is the
-# job summary; `pixi run deps-upgrade` applies the bumps locally.
+# Show available updates in the job summary and warn maintainers. A broken
+# lookup or solver still fails the job so an incomplete report is visible.
 
 on:
   schedule:
@@ -32,7 +31,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}  # gh api: fork parents and commit comparisons
       run: |
         set -o pipefail
-        pixi run -e deps deps-outdated | tee deps-outdated.md
+        pixi run -e deps deps-outdated --advisory | tee deps-outdated.md
     - name: summary
       if: ${{ !cancelled() }}
       shell: bash
