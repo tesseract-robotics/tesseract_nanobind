@@ -48,6 +48,8 @@
 
 ### Fixed
 
+- **Planning preserves named axes (#578)** — A target's names take precedence over the program's, then the robot group's. Reordering a program's joint names and values together now gives the same motion, including velocity and acceleration coordinates.
+- **Nested moves reach `PlanningResult.trajectory` (#579)** — Every planned move appears in execution order, including repeated states at segment boundaries. Invalid states identify the offending move. `to_numpy()` aligns columns by joint name.
 - **Repeated Coal poses give reproducible discrete contacts** — `contactTest_each` and `ContactTestEach.run` start each row with a fresh GJK direction, even when the row updates no transforms. Scalar `contactTest` still benefits from warm starts.
 - **`pixi run deps-upgrade ty ruff` accepts named packages.** Only a full upgrade passes `--exclude` to Pixi. Named upgrades filter out exact build pins before calling Pixi.
 - **The macOS and Windows wheel jobs install the pinned build requirements** — `${{ env.NB_BUILD_REQS }}` was pasted into their `run:` scripts, where `scikit-build-core>=0.11` reads as `scikit-build-core` with its output redirected to a file `=0.11`: scikit-build-core and setuptools-scm went in unpinned. The jobs now expand `$NB_BUILD_REQS` in bash.

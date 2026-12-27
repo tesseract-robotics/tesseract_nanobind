@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from loguru import logger
+from numpy.typing import NDArray
 
 if TYPE_CHECKING:
     from tesseract_robotics.planning.core import Robot
@@ -42,12 +43,19 @@ from tesseract_robotics.common import (
     GeneralResourceLocator,
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
+    DuplicateJointError,
     InvalidThreadCountError,
+    JointCountMismatchError,
+    JointNamesRequiredError,
+    JointNamesTypeError,
+    NonFiniteJointValueError,
     PipelineLayoutError,
     PipelineWarmupError,
     UnknownPipelineError,
+    UnsupportedTrajectoryWaypointError,
 )
 from tesseract_robotics.planning.profile_types import check_descartes_profile_types
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
@@ -72,22 +80,21 @@ class TrajectoryPoint:
 
     Attributes:
         joint_names: Names of joints
-        positions: Joint positions (radians)
-        velocities: Joint velocities (optional)
-        accelerations: Joint accelerations (optional)
-        time: Time from start in seconds; set only where the waypoint carries a time
-            parameterization (a waypoint without velocities has no time, not time zero)
+        positions: Joint positions (rad for revolute joints, m for prismatic joints)
+        velocities: Optional joint velocities (rad/s or m/s)
+        accelerations: Optional joint accelerations (rad/s² or m/s²)
+        time: Seconds from the start, or None for a position-only state with no timestamp.
     """
 
     joint_names: list[str]
-    positions: np.ndarray
-    velocities: np.ndarray | None = None
-    accelerations: np.ndarray | None = None
+    positions: NDArray[np.float64]
+    velocities: NDArray[np.float64] | None = None
+    accelerations: NDArray[np.float64] | None = None
     time: float | None = None
 
     def as_dict(self) -> dict[str, float]:
         """Return positions as {name: position} dictionary."""
-        return dict(zip(self.joint_names, self.positions))
+        return dict(zip(self.joint_names, self.positions, strict=True))
 
     def __repr__(self) -> str:
         pos_str = ", ".join(f"{p:.4f}" for p in self.positions)
@@ -95,9 +102,11 @@ class TrajectoryPoint:
         return f"TrajectoryPoint([{pos_str}]{time_str})"
 
 
-def _optional_array(values: np.ndarray) -> np.ndarray | None:
-    """A state waypoint's optional vector: an empty vector is how the waypoint says "not set"."""
-    return np.array(values) if len(values) > 0 else None
+def _derivative(
+    values: NDArray[np.float64], field: str, names: list[str]
+) -> NDArray[np.float64] | None:
+    """A native empty vector means no derivative was supplied."""
+    return joint_vector(values, field, names) if values.size else None
 
 
 @dataclass
@@ -139,17 +148,26 @@ class PlanningResult:
         """Get trajectory point by index."""
         return self.trajectory[idx]
 
-    def to_numpy(self) -> np.ndarray:
+    def to_numpy(self) -> NDArray[np.float64]:
         """
-        Convert trajectory to numpy array.
+        Return joint positions in the first point's joint order.
 
         Returns:
             Array of shape (N, num_joints) with joint positions; shape (0, 0) for an empty
             trajectory, which does not know its joint count.
+
+        Raises:
+            JointNotFoundError: A later point introduces a different joint.
+            JointCountMismatchError: A later point omits a joint.
         """
         if not self.trajectory:
             return np.empty((0, 0))
-        return np.array([pt.positions for pt in self.trajectory])
+        first = self.trajectory[0].joint_names
+        rows = []
+        for point in self.trajectory:
+            names, columns = joint_order(point.joint_names, first)
+            rows.append(joint_vector(point.positions, "positions", names, columns))
+        return np.array(rows)
 
 
 # What a pipeline's ErrorTask, the pipeline node, and every composite a failure propagates
@@ -449,6 +467,7 @@ class TaskComposer:
             ProfileTypeMismatchError: a Descartes node of `pipeline` reads a scalar type that
                 `profiles` holds only as the other type under some profile name.
             EmptyProgramError: `program` is a `MotionProgram` with no targets.
+            UnsupportedTrajectoryWaypointError: A move lacks a valid planned state.
             TaskComposerPluginError: a plugin of `pipeline` fails to load.
         """
         plugins = self.factory.getTaskComposerNodePlugins()
@@ -630,32 +649,55 @@ class TaskComposer:
         )
 
     def _extract_trajectory(self, composite: CompositeInstruction) -> list[TrajectoryPoint]:
-        """Extract trajectory points from CompositeInstruction.
+        """Read every planned move in execution order, including nested raster segments.
 
-        Velocity and acceleration are set only where the planner (or a time parameterization
-        task) wrote them: OMPL and TrajOpt output positions only; a pipeline that ends in time
-        parameterization (FreespacePipeline, the Descartes pipelines) fills all three. A
-        waypoint without velocities is not time-parameterized, so its `time` is None.
+        A joint target or Cartesian seed is not a planned state. Native `toJointTrajectory`
+        assigns synthetic timestamps to those inputs, so require state waypoints here.
         """
-        trajectory = []
-
-        for instr in composite:
+        trajectory: list[TrajectoryPoint] = []
+        elapsed_s = previous_s = 0.0
+        for instr in composite.flatten():
             if not instr.isMoveInstruction():
                 continue
 
             wp = instr.asMoveInstruction().getWaypoint()
-
             if not wp.isStateWaypoint():
-                continue
+                raise UnsupportedTrajectoryWaypointError(
+                    f"Expected a planned StateWaypoint at move {len(trajectory)}"
+                )
 
             state_wp = wp.asStateWaypoint()
-            velocities = _optional_array(state_wp.getVelocity())
+            try:
+                names, _ = joint_order(state_wp.getJointIds())
+                positions = joint_vector(state_wp.getPosition(), "positions", names)
+                velocities = _derivative(state_wp.getVelocity(), "velocities", names)
+                accelerations = _derivative(state_wp.getAcceleration(), "accelerations", names)
+            except (
+                JointNamesRequiredError,
+                JointNamesTypeError,
+                DuplicateJointError,
+                JointCountMismatchError,
+                NonFiniteJointValueError,
+            ) as error:
+                raise UnsupportedTrajectoryWaypointError(
+                    f"Invalid StateWaypoint at move {len(trajectory)}: {error}"
+                ) from error
+            # Match toJointTrajectory: accumulate deltas, restarting a segment clock at zero.
+            local_s = state_wp.getTime()
+            elapsed_s += local_s if local_s < previous_s else local_s - previous_s
+            if local_s < 0 or not np.isfinite(elapsed_s):
+                raise UnsupportedTrajectoryWaypointError(
+                    f"Invalid time at move {len(trajectory)}: {local_s} s"
+                )
+            previous_s = local_s
+            # Native state waypoints default to zero even when no timing was supplied.
+            timed = local_s != 0.0 or velocities is not None or accelerations is not None
             point = TrajectoryPoint(
-                joint_names=[jid.name() for jid in state_wp.getJointIds()],
-                positions=np.array(state_wp.getPosition()),
+                joint_names=names,
+                positions=positions,
                 velocities=velocities,
-                accelerations=_optional_array(state_wp.getAcceleration()),
-                time=float(state_wp.getTime()) if velocities is not None else None,
+                accelerations=accelerations,
+                time=elapsed_s if timed else None,
             )
 
             trajectory.append(point)

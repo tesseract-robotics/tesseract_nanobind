@@ -36,7 +36,7 @@ from enum import Enum, auto
 from typing import Self, overload
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 
 from tesseract_robotics.command_language import (
     DEFAULT_PROFILE_KEY,
@@ -52,22 +52,9 @@ from tesseract_robotics.command_language import (
     StateWaypointPoly,
 )
 from tesseract_robotics.common import Isometry3d, ManipulatorInfo
-from tesseract_robotics.planning.errors import (
-    EmptyProgramError,
-    InvalidTargetError,
-    JointNamesRequiredError,
-)
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning.errors import EmptyProgramError, InvalidTargetError
 from tesseract_robotics.planning.transforms import Pose
-
-
-def _float_array(values: ArrayLike) -> NDArray[np.float64]:
-    """`values` as the float64 array the waypoint constructors take.
-
-    The target dataclasses accept any arraylike and normalise it in `__post_init__`; their
-    field types stay `ArrayLike` for callers, so the conversion is restated here for the
-    type checker. It is a no-op on an array that is already float64.
-    """
-    return np.asarray(values, dtype=np.float64)
 
 
 class MoveType(Enum):
@@ -137,6 +124,7 @@ class CartesianTarget:
         cls,
         position: ArrayLike,
         quaternion: ArrayLike,
+        /,
         *,
         move_type: MoveType = MoveType.FREESPACE,
         profile: str | None = None,
@@ -152,6 +140,7 @@ class CartesianTarget:
         qy: float,
         qz: float,
         qw: float,
+        /,
         *,
         move_type: MoveType = MoveType.FREESPACE,
         profile: str | None = None,
@@ -159,7 +148,7 @@ class CartesianTarget:
     @classmethod
     def from_xyz_quat(  # pyright: ignore[reportInconsistentOverload]
         cls,
-        *args,
+        *args: ArrayLike,
         move_type: MoveType = MoveType.FREESPACE,
         profile: str | None = None,
     ) -> Self:
@@ -191,7 +180,7 @@ class JointTarget:
 
     Attributes:
         positions: Target joint positions (radians for revolute joints)
-        names: Joint names (auto-populated from robot if None)
+        names: Order of the input positions. Defaults to the program order, then the robot group.
         move_type: Motion type (FREESPACE or LINEAR)
         profile: Motion profile name; None inherits the program's profile
 
@@ -211,7 +200,7 @@ class JointTarget:
     move_type: MoveType = MoveType.FREESPACE
     profile: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64)
 
     def to_waypoint(self, joint_names: list[str] | None = None) -> JointWaypoint:
@@ -221,12 +210,10 @@ class JointTarget:
         Args:
             joint_names: Joint names to use if not set on target
         """
-        names = self.names or joint_names
-        if names is None:
-            raise JointNamesRequiredError(
-                "JointTarget requires joint names. Provide via target.names or program.set_joint_names()"
-            )
-        return JointWaypoint(names, _float_array(self.positions))
+        return self._waypoint(*joint_order(self.names if self.names is not None else joint_names))
+
+    def _waypoint(self, names: list[str], columns: list[int] | None) -> JointWaypoint:
+        return JointWaypoint(names, joint_vector(self.positions, "positions", names, columns))
 
     def _get_move_type(self) -> MoveInstructionType:
         return _instruction_type(self.move_type)
@@ -241,7 +228,7 @@ class StateTarget:
 
     Attributes:
         positions: Joint positions
-        names: Joint names
+        names: Order of all input vectors. Defaults to the program order, then the robot group.
         velocities: Optional joint velocities
         accelerations: Optional joint accelerations
         time: Optional timestamp
@@ -257,7 +244,7 @@ class StateTarget:
     move_type: MoveType = MoveType.FREESPACE
     profile: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.positions = np.asarray(self.positions, dtype=np.float64)
         if self.velocities is not None:
             self.velocities = np.asarray(self.velocities, dtype=np.float64)
@@ -266,18 +253,17 @@ class StateTarget:
 
     def to_waypoint(self, joint_names: list[str] | None = None) -> StateWaypoint:
         """Convert to low-level StateWaypoint."""
-        names = self.names or joint_names
-        if names is None:
-            raise JointNamesRequiredError(
-                "StateTarget requires joint names. Provide via target.names or program.set_joint_names()"
-            )
+        return self._waypoint(*joint_order(self.names if self.names is not None else joint_names))
 
-        wp = StateWaypoint(names, _float_array(self.positions))
+    def _waypoint(self, names: list[str], columns: list[int] | None) -> StateWaypoint:
+        wp = StateWaypoint(names, joint_vector(self.positions, "positions", names, columns))
         if self.velocities is not None:
-            wp.setVelocity(_float_array(self.velocities))
+            wp.setVelocity(joint_vector(self.velocities, "velocities", names, columns))
         if self.accelerations is not None:
-            wp.setAcceleration(_float_array(self.accelerations))
+            wp.setAcceleration(joint_vector(self.accelerations, "accelerations", names, columns))
         if self.time is not None:
+            if not np.isfinite(self.time) or self.time < 0:
+                raise InvalidTargetError(f"Expected a finite nonnegative time, got {self.time} s")
             wp.setTime(self.time)
         return wp
 
@@ -355,9 +341,7 @@ class MotionProgram:
 
     def set_joint_names(self, names: list[str]) -> MotionProgram:
         """
-        Set joint names for the program.
-
-        Required if using JointTarget without explicit names.
+        Set the input order for joint and state targets that omit their own names.
 
         Args:
             names: List of joint names
@@ -462,7 +446,8 @@ class MotionProgram:
         the program's group, frames and TCP offset unchanged.
 
         Args:
-            joint_names: Joint names (required for JointTarget without names)
+            joint_names: Group order for the output and default input order when neither the
+                target nor the program gives one. Omit to keep each target's input order.
 
         Returns:
             CompositeInstruction ready for planning
@@ -470,11 +455,18 @@ class MotionProgram:
         Raises:
             EmptyProgramError: The program has no targets.
             JointNamesRequiredError: A joint or state target has no names and none are given.
+            JointNamesTypeError: A joint name or list of names is malformed.
+            DuplicateJointError: An axis occurs more than once.
+            JointNotFoundError: A target names an axis outside the group.
+            JointCountMismatchError: A group axis is missing or a vector has the wrong length.
+            NonFiniteJointValueError: A joint vector contains infinity or NaN.
+            InvalidTargetError: A state timestamp is negative or nonfinite.
         """
         if not self._targets:
             raise EmptyProgramError("Program has no targets")
 
-        joint_names = joint_names or self._joint_names
+        if joint_names is not None:
+            joint_names, _ = joint_order(joint_names)
 
         manip_info = ManipulatorInfo(self.group_name, self.working_frame, self.tcp_frame)
         if self.tcp_offset is not None:
@@ -502,22 +494,18 @@ class MotionProgram:
         move_type = target._get_move_type()
 
         if isinstance(target, CartesianTarget):
-            waypoint = target.to_waypoint()
-            wrapped_wp = CartesianWaypointPoly(waypoint)
-            return MoveInstruction(wrapped_wp, move_type, profile)
+            return MoveInstruction(CartesianWaypointPoly(target.to_waypoint()), move_type, profile)
 
-        elif isinstance(target, JointTarget):
-            waypoint = target.to_waypoint(joint_names)
-            wrapped_wp = JointWaypointPoly(waypoint)
-            return MoveInstruction(wrapped_wp, move_type, profile)
-
-        elif isinstance(target, StateTarget):
-            waypoint = target.to_waypoint(joint_names)
-            wrapped_wp = StateWaypointPoly(waypoint)
-            return MoveInstruction(wrapped_wp, move_type, profile)
-
-        else:
-            raise TypeError(f"Unknown target type: {type(target)}")
+        default = self._joint_names if self._joint_names is not None else joint_names
+        source = target.names if target.names is not None else default
+        names, columns = joint_order(source, joint_names)
+        if isinstance(target, JointTarget):
+            return MoveInstruction(
+                JointWaypointPoly(target._waypoint(names, columns)), move_type, profile
+            )
+        return MoveInstruction(
+            StateWaypointPoly(target._waypoint(names, columns)), move_type, profile
+        )
 
     def __repr__(self) -> str:
         return f"MotionProgram(group={self.group_name!r}, targets={len(self._targets)})"
