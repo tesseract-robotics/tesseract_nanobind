@@ -920,6 +920,8 @@ NB_MODULE(task_composer, m) {
         }, "node"_a, "data_storage"_a, "dotgraph"_a = false, "name"_a = "run")
         .def("getWorkerCount", &tp::TaskflowTaskComposerExecutor::getWorkerCount)
         .def("getTaskCount", &tp::TaskflowTaskComposerExecutor::getTaskCount)
+        .def("isWorkerThread", &tp::TaskflowTaskComposerExecutor::isWorkerThread,
+             "Return whether the calling thread belongs to this executor.")
         .def_static("schema", &tp::TaskflowTaskComposerExecutor::schema,
                     "The config schema of a TaskflowTaskComposerExecutor.");
 

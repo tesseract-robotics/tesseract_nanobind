@@ -21,6 +21,7 @@ from tesseract_robotics.planning import (
     StateTarget,
     TaskComposer,
 )
+from tesseract_robotics.planning.errors import PlanEachFromWorkerError
 from tesseract_robotics.planning.profiles import (
     TRAJOPT_IFOPT_DEFAULT_NAMESPACE,
     create_trajopt_ifopt_default_profiles,
@@ -115,6 +116,41 @@ def test_one_slot_uses_supplied_executor_without_queueing_more(robot, workers, l
     assert executor.ready_at_submit == [[], [True], [True, True]]
     for result in results:
         assert_trajectory_valid(robot, result, JointGoal.build([0.3, 0, 0, 0, 0, 0]))
+
+
+@pytest.mark.timeout(3 * CALLBACK_DEADLINE_S, method="thread")
+def test_callbacks_cannot_queue_a_batch_behind_themselves(robot):
+    workers = 2
+    executor = _ObservedExecutor(workers)
+    outer = TaskComposer.from_config(executor=executor)
+    same_pool = TaskComposer.from_config(executor=executor)
+    independent = TaskComposer.from_config(num_threads=1)
+    entered = threading.Barrier(workers, timeout=CALLBACK_DEADLINE_S)
+    finished = []
+
+    def callback():
+        entered.wait()
+        # A third request would make both workers poll for a free slot.
+        programs = [_candidate("DEFAULT", 0.1)] * (workers + 1)
+        with pytest.raises(PlanEachFromWorkerError, match="own executor"):
+            same_pool.plan_each(robot, programs)
+        finished.append(independent.plan_each(robot, programs[:1])[0])
+
+    profiles = create_trajopt_ifopt_default_profiles(["outer"])
+    profile = _Profile(callback)
+    reference = weakref.ref(profile)
+    profiles.addProfile(TRAJOPT_IFOPT_DEFAULT_NAMESPACE, "outer", profile)
+    results = outer.plan_each(robot, [_candidate("outer", 0.3)] * workers, PIPELINE, profiles)
+    assert len(executor.runs) == len(finished) == workers
+    for result in results:
+        assert_trajectory_valid(robot, result, JointGoal.build([0.3, 0, 0, 0, 0, 0]))
+    for result in finished:
+        assert_trajectory_valid(robot, result, JointGoal.build([0.1, 0, 0, 0, 0, 0]))
+    # The observer alone retains completed futures. Their profiles capture same_pool.
+    executor.runs.clear()
+    del profiles, profile, results, result
+    gc.collect()
+    assert reference() is None
 
 
 def test_error_drains_started_run_and_releases_profiles_before_reuse(robot):
