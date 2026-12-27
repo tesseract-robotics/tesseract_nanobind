@@ -30,7 +30,10 @@ MODULE_PARTS: dict[str, tuple[str, ...]] = {
     "common": ("common_eigen", "common_logging", "common_interpolators"),
     "environment": ("environment_commands",),
     "task_composer": ("task_composer_plugin_factory", "task_composer_anypoly"),
-    "time_parameterization": ("time_parameterization_dynamics",),
+    "time_parameterization": (
+        "time_parameterization_dynamics",
+        "time_parameterization_relative_tcp",
+    ),
     "trajopt_ifopt": ("trajopt_ifopt_collision",),
 }
 # Sources in src/bindings/ that are linked into a module but bind nothing (no `nb::`): no part.

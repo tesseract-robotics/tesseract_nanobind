@@ -26,9 +26,10 @@
     # tesseract_nanobind#362: state clearance, the informed planners, termination reasons and cost
     # convergence), #851 (the task composer plugin path override), and #830 (toppra time
     # parameterization) with the torque limits of #844 and the inverse dynamics derivatives
-    # of #859 for tesseract_nanobind#553. Branch feat/inverse-dynamics-derivatives-553 on the fork.
+    # of #859 for tesseract_nanobind#553, plus #835 for TCP motion in the working frame.
+    # Branch feat/relative-tcp-kinematics-566 on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 972d03b96b36dd5691d826734d3ab05843a520fe
+    version: 0a59eb1182141b574e462f57a9f2ac57b7f51305
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check

@@ -7,3 +7,6 @@
 
 // Payload, RigidBodyDynamics and JointVectorSizeError (time_parameterization_dynamics.cpp).
 void bind_rigid_body_dynamics(nb::module_& m);
+
+// RelativeTCPKinematics and chain errors. Uses JointVectorSizeError from the dynamics bindings.
+void bind_relative_tcp_kinematics(nb::module_& m);

@@ -313,6 +313,10 @@ class ConstantTCPSpeedParameterizationCompositeProfile(tesseract_robotics.comman
     __hash__: None = None
 
 class ConstantTCPSpeedParameterization(TimeParameterization):
+    """
+    Time the offset TCP relative to ManipulatorInfo.working_frame, including a moving workpiece.
+    """
+
     def __init__(self, name: str = 'ConstantTCPSpeed') -> None: ...
 
 class RuckigTrajectorySmoothingCompositeProfile(tesseract_robotics.command_language.Profile):
@@ -768,6 +772,48 @@ class RigidBodyDynamics:
     def gravity(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """
         The joint torques [Nm] or forces [N] that hold the group still against gravity: g(q).
+        """
+
+class RelativeTCPKinematicsError(RuntimeError):
+    """A relative TCP chain could not be built or evaluated."""
+
+class DuplicateGroupJointError(RelativeTCPKinematicsError):
+    """The joint order contains a duplicate."""
+
+class UnknownGroupJointError(RelativeTCPKinematicsError):
+    """A requested joint is absent from the scene graph."""
+
+class TCPChainParseError(RelativeTCPKinematicsError):
+    """The scene has no usable chain between the working frame and the TCP."""
+
+class KDLSolverError(RelativeTCPKinematicsError):
+    """A KDL solver failed while evaluating the TCP chain."""
+
+class RelativeTCPKinematics:
+    """
+    Pose and differential kinematics of the offset TCP relative to a working frame. All joint vectors follow the order supplied to build().
+    """
+
+    @staticmethod
+    def build(env: tesseract_robotics.environment.Environment, joint_ids: Sequence[tesseract_robotics.common.JointId | str], working_frame: tesseract_robotics.common.LinkId | str, tcp_frame: tesseract_robotics.common.LinkId | str, tcp_offset: tesseract_robotics.common.Isometry3d) -> RelativeTCPKinematics:
+        """
+        Build the chain from working_frame to tcp_frame and append tcp_offset. Joints outside joint_ids keep their current state. Rebuild after moving a parked axis. Keep the environment unchanged during this call.
+        """
+
+    def numJoints(self) -> int:
+        """Number of entries in each input joint vector."""
+
+    def calcPose(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> tesseract_robotics.common.Isometry3d:
+        """Pose of the offset TCP in the working frame at joint positions q."""
+
+    def calcJacobian(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='F')]:
+        """
+        6 by numJoints() Jacobian at the TCP point, expressed in the working frame. J @ q_dot gives linear velocity [m/s] followed by angular velocity [rad/s]. Joints off the chain have zero columns.
+        """
+
+    def calcJacobianDotQDot(self, q: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float], q_dot: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(6), order='C')]:
+        """
+        J_dot @ q_dot at the TCP point in the working frame, linear [m/s²] then angular [rad/s²]. Add J @ q_ddot for the full acceleration.
         """
 
 class ScalingsLengthError(ValueError):

@@ -676,8 +676,35 @@
     }
   },
   "time_parameterization": {
+    "DuplicateGroupJointError.__init__": {
+      "wont_fix": "Python constructs DuplicateGroupJointError with the inherited exception constructor. The binding translates the exception when C++ raises it."
+    },
+    "JointVectorSizeError(RelativeTCPKinematicsError)": {
+      "wont_fix": "A vector length mismatch maps to the existing Python JointVectorSizeError shared with RigidBodyDynamics. Callers catch it as a ValueError."
+    },
+    "JointVectorSizeError(ValueError)": {
+      "wont_fix": "Keep the existing ValueError contract for wrong-sized joint vectors in both Python interfaces."
+    },
+    "JointVectorSizeError.__init__": {
+      "wont_fix": "Python constructs JointVectorSizeError with the inherited exception constructor. The binding translates the exception when C++ raises it."
+    },
+    "KDLSolverError.__init__": {
+      "wont_fix": "Python constructs KDLSolverError with the inherited exception constructor. The binding translates the exception when C++ raises it."
+    },
     "Payload.__init__": {
       "wont_fix": "Spells the C++ aggregate initialization `{link, mass, center_of_mass, inertia}`; the last two default to zero, as their members do."
+    },
+    "RelativeTCPKinematicsError(RuntimeError)": {
+      "wont_fix": "Python RuntimeError represents the native std::runtime_error base."
+    },
+    "RelativeTCPKinematicsError.__init__": {
+      "wont_fix": "Python constructs RelativeTCPKinematicsError with the inherited exception constructor. The binding translates the exception when C++ raises it."
+    },
+    "TCPChainParseError.__init__": {
+      "wont_fix": "Python constructs TCPChainParseError with the inherited exception constructor. The binding translates the exception when C++ raises it."
+    },
+    "UnknownGroupJointError.__init__": {
+      "wont_fix": "Python constructs UnknownGroupJointError with the inherited exception constructor. The binding translates the exception when C++ raises it."
     }
   },
   "trajopt_ifopt": {
