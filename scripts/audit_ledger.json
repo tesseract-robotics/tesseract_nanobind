@@ -21,6 +21,9 @@
     "ContactTestEach.inline_below": {
       "wont_fix": "Exposes the binding's `INLINE_BELOW_CONFIGURATIONS` threshold so callers can tell when a batch runs on the calling thread."
     },
+    "ContinuousContactManager.contactTest_each": {
+      "wont_fix": "Python-only batch of independent start and end poses. Each worker calls the C++ cast setter and contactTest on its own clone."
+    },
     "ContinuousContactManager.setCollisionObjectsTransform": {
       "wont_fix": "Python-only batch form for numpy callers over (K, 4, 4) arrays; no C++ counterpart."
     },

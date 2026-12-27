@@ -26,6 +26,7 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 | `manager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | sets one pose per object | the `(ids, list[Isometry3d])` overload on a discrete or continuous manager |
 | `ContactResultMap.to_arrays()` / `ContactResultVector.to_arrays()` | stored contacts | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
+| `ContinuousContactManager.contactTest_each(ids, starts, ends, request, threads=t)` | `K` ids, two `(M, K, 4, 4)` arrays | full `ContactArrays` and `(M + 1,)` offsets | one [independent sweep](#independent-sweeps) from `starts[m]` to `ends[m]` |
 | `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
@@ -114,6 +115,62 @@ group's limits.
 
 `seed` is one `(N,)` seed for every pose or an `(M, N)` array with one seed per pose. OPW and UR
 ignore the seed; numerical solvers such as KDL start from it.
+
+## Independent sweeps
+
+Choose the query by which motions you want to check.
+
+- **Discrete samples** use [`DiscreteContactManager.contactTest_each`](#contact-queries).
+  Two clear samples can have an obstacle between them.
+- **Independent edges** use `ContinuousContactManager.contactTest_each`. Each row pairs
+  `starts[m]` with `ends[m]`. The manager never connects `ends[m]` to `starts[m + 1]`.
+- **A connected joint path** uses [`checkTrajectory`](collision.md#check-a-trajectory)
+  with a continuous manager to check successive waypoints.
+
+Here a probe moves along x past a sphere at the origin. The first two edges stay on opposite
+sides. The third edge explicitly crosses the gap between them. Both endpoints are clear.
+
+```python
+import numpy as np
+
+from tesseract_robotics import get_tesseract_support_path
+from tesseract_robotics.collision import ContactManagersPluginFactory, ContactRequest, ContactTestType
+from tesseract_robotics.common import GeneralResourceLocator, Isometry3d
+from tesseract_robotics.geometry import Sphere
+
+config = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
+factory = ContactManagersPluginFactory(config, GeneralResourceLocator())
+cast = factory.createContinuousContactManager("BulletCastBVHManager")
+cast.addCollisionObject("obstacle", 0, [Sphere(0.10)], [Isometry3d()])
+cast.addCollisionObject("probe", 1, [Sphere(0.05)], [Isometry3d()])
+cast.setActiveCollisionObjects(["probe"])
+cast.setDefaultCollisionMargin(0.0)
+
+starts = np.tile(np.eye(4), (3, 1, 1, 1))  # 3 sweeps, 1 moving object
+starts[:, 0, 2, 3] = 0.125                 # probe height in metres
+ends = starts.copy()
+starts[:, 0, 0, 3] = [-2.0, 1.0, -1.0]
+ends[:, 0, 0, 3] = [-1.0, 2.0, 1.0]
+request = ContactRequest(ContactTestType.ALL)
+hits, offsets = cast.contactTest_each(["probe"], starts, ends, request)
+assert offsets.tolist() == [0, 0, 0, 1]
+assert hits.distance[0] < 0
+probe = [hits.links[i].name() for i in hits.link_index[0]].index("probe")
+assert 0 < hits.cc_time[0, probe] < 1
+```
+
+Supply world transforms in metres, with column `k` for `ids[k]` in both arrays. Each sweep
+calls `setCollisionObjectsTransform(ids, start_poses, end_poses)` and `contactTest` on a clone.
+The source manager stays unchanged. Use `threads=` to let workers claim chunks of independent
+sweeps from the same pool as the discrete batch call. The default is one thread.
+For a scalar comparison, start the loop on `cast.clone()` too. Bullet BVH can select a
+different witness point on the original tree, even when both queries report the same distance.
+
+Slice every field with `offsets[m]:offsets[m + 1]`. Equal offsets mean the request reported
+no contacts for that edge. An empty batch returns `[0]`. Each pair is ordered by link name,
+so look up the moving body by `link_index`. The start pose `transform`, end pose
+`cc_transform`, normalized time `cc_time` and contact type `cc_type` all follow that body
+slot. These fields are always populated for continuous results.
 
 ## Contact queries
 

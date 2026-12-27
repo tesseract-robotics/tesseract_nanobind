@@ -324,7 +324,7 @@ std::size_t checked_threads(long threads, const char* name) {
 // The ids and poses of contactTest_each and ContactTestEach.run, checked with the GIL held, so
 // that nothing runs when any of them is refused.
 void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_each::TransformBatchIn& transforms,
-                 const char* name) {
+                 const char* name, const char* field = "transforms") {
     const std::size_t configurations = transforms.shape(0);
     const std::size_t k_count = transforms.shape(1);
     if (ids.size() != k_count)
@@ -334,7 +334,7 @@ void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_eac
         for (std::size_t k = 0; k < k_count; ++k) {
             const Eigen::Matrix4d matrix = Eigen::Map<const RowMajor4d>(transforms.data() + 16 * (k_count * m + k));
             if (const auto defect = rigid_transform_defect(matrix))
-                raise_not_rotation(std::string(name) + ": transforms[" + std::to_string(m) + ", " +
+                raise_not_rotation(std::string(name) + ": " + field + "[" + std::to_string(m) + ", " +
                                    std::to_string(k) + "]: " + *defect);
         }
 }
@@ -342,15 +342,15 @@ void check_batch(const std::vector<tcommon::LinkId>& ids, const contact_test_eac
 // One batch on `engine` (contact_test_each.h), the one path of contactTest_each and
 // ContactTestEach.run: copies the request with the GIL held (see contact_request_traverse), runs
 // the batch without it, and hands the buffers to numpy with it again.
+template <class Engine>
 std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> run_batch(
-    contact_test_each::Engine& engine, const std::vector<tcommon::LinkId>& ids,
-    const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
+    Engine& engine, const std::vector<tcommon::LinkId>& ids, typename Engine::Transforms transforms,
+    std::size_t configurations, const tc::ContactRequest& request, bool full) {
     const tc::ContactRequest held = request;
-    const std::size_t configurations = transforms.shape(0);
     std::optional<contact_test_each::Collected> collected;
     {
         nb::gil_scoped_release release;
-        collected.emplace(engine.run(ids, transforms.data(), configurations, held,
+        collected.emplace(engine.run(ids, transforms, configurations, held,
                                      full ? contact_arrays::RowFields::FULL : contact_arrays::RowFields::LEAN));
     }
     return { std::move(collected->buffers).wrap(std::move(collected->links)),
@@ -367,7 +367,25 @@ std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> contact_tes
     check_batch(ids, transforms, "contactTest_each(ids, transforms)");
     contact_test_each::Engine engine(self, (std::min)(workers, (std::max)(transforms.shape(0), std::size_t{ 1 })),
                                      contact_test_each::RETAINED_ROWS_PER_WORKER, contact_test_each::Engine::Pool::SHARED);
-    return run_batch(engine, ids, transforms, request, full);
+    return run_batch(engine, ids, { transforms.data() }, transforms.shape(0), request, full);
+}
+
+// Each pair is a complete cast. Always return both body slots' start poses and cast fields.
+std::pair<contact_arrays::ContactArrays, contact_test_each::Offsets> sweep_test_each_binding(
+    const tc::ContinuousContactManager& self, const std::vector<tcommon::LinkId>& ids,
+    const contact_test_each::TransformBatchIn& starts, const contact_test_each::TransformBatchIn& ends,
+    const tc::ContactRequest& request, long threads) {
+    const std::size_t workers = checked_threads(threads, "contactTest_each");
+    const std::size_t sweeps = starts.shape(0);
+    if (sweeps != ends.shape(0))
+        throw TransformCountMismatchError("contactTest_each: " + std::to_string(sweeps) + " starts but " +
+                                          std::to_string(ends.shape(0)) + " ends");
+    check_batch(ids, starts, "contactTest_each(ids, starts, ends)", "starts");
+    check_batch(ids, ends, "contactTest_each(ids, starts, ends)", "ends");
+    using contact_test_each::SweepEngine;
+    SweepEngine engine(self, (std::min)(workers, (std::max)(sweeps, std::size_t{ 1 })),
+                       contact_test_each::RETAINED_ROWS_PER_WORKER, SweepEngine::Pool::SHARED);
+    return run_batch(engine, ids, { starts.data(), ends.data() }, sweeps, request, true);
 }
 
 }  // namespace
@@ -519,7 +537,7 @@ NB_MODULE(collision, m) {
     nb::exception<TransformCountMismatchError>(m, "TransformCountMismatchError", PyExc_ValueError)
         .attr("__doc__") = "setCollisionObjectsTransform(ids, transforms) got a different number of ids "
                            "than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) "
-                           "transforms have per configuration.";
+                           "transforms have per configuration, or the start and end batches differ in size.";
     nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
         .attr("__doc__") = "contactTest_each or ContactTestEach got threads outside 1 to 1024, or "
                            "ContactTestEach found no usable CPU count to default to.";
@@ -849,7 +867,7 @@ NB_MODULE(collision, m) {
              [](contact_test_each::Engine& self, const std::vector<tcommon::LinkId>& ids,
                 const contact_test_each::TransformBatchIn& transforms, const tc::ContactRequest& request, bool full) {
                  check_batch(ids, transforms, "ContactTestEach.run(ids, transforms)");
-                 return run_batch(self, ids, transforms, request, full);
+                 return run_batch(self, ids, { transforms.data() }, transforms.shape(0), request, full);
              },
              "ids"_a, "transforms"_a, "request"_a, nb::kw_only(), "full"_a = false,
              contact_test_each::CONTACT_TEST_EACH_RUN_DOC)
@@ -992,6 +1010,8 @@ NB_MODULE(collision, m) {
         .def("getContactAllowedValidator", &tc::ContinuousContactManager::getContactAllowedValidator)
         .def("applyContactManagerConfig", &tc::ContinuousContactManager::applyContactManagerConfig, "config"_a)
         .def("contactTest", &contact_test<tc::ContinuousContactManager>, "collisions"_a, "request"_a)  // GIL released (see discrete contactTest above)
+        .def("contactTest_each", &sweep_test_each_binding, "ids"_a, "starts"_a, "ends"_a, "request"_a,
+             nb::kw_only(), "threads"_a = 1, contact_test_each::SWEEP_TEST_EACH_DOC)
         .def("clone", [](const tc::ContinuousContactManager& self) { return self.clone(); },
              // gh-72: a clone runs the plugin library's code (its vtable lives there), so it keeps
              // the original, and through it whatever owns that library, alive.

@@ -225,6 +225,10 @@ collision:
     _set_schedule: See ContactTestEach._stats; it waits for the same mutex.
   ContinuousContactManager:
     contactTest: See DiscreteContactManager.contactTest; swept volumes are costlier still.
+    contactTest_each: >-
+      Runs independent sweeps on the same workers as DiscreteContactManager.contactTest_each.
+      Both endpoint batches are validated before releasing the GIL for cloning, queries and
+      copying all contact fields. Python validators reacquire it for each callback.
     setCollisionObjectsTransform: See DiscreteContactManager.setCollisionObjectsTransform.
   ConvexDecomposition:
     compute: VHACD convex decomposition takes seconds per mesh.
