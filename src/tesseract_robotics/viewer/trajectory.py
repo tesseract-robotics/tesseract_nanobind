@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from math import isfinite
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -11,8 +12,18 @@ from numpy.typing import ArrayLike, NDArray
 from tesseract_robotics.command_language import (
     CompositeInstruction,
     JointWaypointPoly,
+    MoveInstructionPoly,
     MoveInstructionType,
     StateWaypointPoly,
+)
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning.errors import (
+    DuplicateJointError,
+    JointCountMismatchError,
+    JointNamesRequiredError,
+    JointNamesTypeError,
+    JointNotFoundError,
+    NonFiniteJointValueError,
 )
 
 from .errors import (
@@ -23,9 +34,42 @@ from .errors import (
 )
 
 
-def _names(waypoint: StateWaypointPoly | JointWaypointPoly) -> list[str]:
-    """Joint names of a state or joint waypoint: the viewer works in `str`, tesseract in ids."""
-    return [jid.name() for jid in waypoint.getJointIds()]
+def _composite_moves(
+    composite: CompositeInstruction, *, starts_child: bool = False
+) -> Iterator[tuple[MoveInstructionPoly, bool]]:
+    """Yield moves in execution order with the start of each child marked."""
+    for instruction in composite:
+        if instruction.isCompositeInstruction():
+            for entry in _composite_moves(instruction.asCompositeInstruction(), starts_child=True):
+                yield entry
+                starts_child = False
+        elif instruction.isMoveInstruction():
+            yield instruction.asMoveInstruction(), starts_child
+            starts_child = False
+
+
+def _elapsed_times(
+    times_s: list[float], child_starts: list[bool], rows: list[NDArray[np.float64]]
+) -> list[float]:
+    elapsed_times_s: list[float] = []
+    offset_s = previous_s = 0.0
+    for index, (time_s, starts_child) in enumerate(zip(times_s, child_starts, strict=True)):
+        if time_s < previous_s:
+            if not starts_child or time_s != 0.0:
+                raise TrajectoryShapeError(
+                    f"move {index} time decreases from {previous_s} s to {time_s} s "
+                    "outside a child clock restart at zero"
+                )
+            if not np.array_equal(rows[index - 1], rows[index]):
+                raise TrajectoryShapeError(f"move {index} clock restart changes the boundary pose")
+            # As in toJointTrajectory, start the next segment at the elapsed boundary.
+            offset_s = elapsed_times_s[-1]
+        elapsed_s = offset_s + time_s
+        if not isfinite(elapsed_s):
+            raise TrajectoryShapeError(f"move {index} has nonfinite elapsed time {elapsed_s} s")
+        elapsed_times_s.append(elapsed_s)
+        previous_s = time_s
+    return elapsed_times_s
 
 
 @dataclass(frozen=True)
@@ -111,11 +155,11 @@ class Trajectory:
     ) -> Trajectory:
         """Build from a planned program, descending into child composites.
 
-        State waypoints keep their time. A program without times (joint waypoints, or
-        state waypoints that were never time-parameterized, all at zero) has no
-        duration of its own; it is placed on a clock only when the caller says how:
-        waypoint `i` at `i * untimed_step_s`. Columns follow the first waypoint's
-        joint order, whatever order later waypoints name them in.
+        State waypoints use elapsed seconds. A child can restart its clock at zero
+        when its first move repeats the preceding joint pose. Both boundary moves
+        are kept. A program of joint waypoints or position-only states at zero has
+        no clock of its own. With an explicit step, waypoint `i` is placed at
+        `i * untimed_step_s`. Columns follow the first waypoint's joint order.
 
         Args:
             composite: Planner output, e.g. `PlanningResult.raw_results`.
@@ -129,52 +173,82 @@ class Trajectory:
             EmptyTrajectoryError: no move instruction.
             UnplannedWaypointError: a move has a Cartesian waypoint.
             UntimedTrajectoryError: the program has no times and `untimed_step_s` is `None`.
-            TrajectoryShapeError: waypoints name different joints, times decrease, or
-                `untimed_step_s` is not positive.
+            TrajectoryShapeError: invalid joint state, time, clock restart or untimed step.
         """
-        if untimed_step_s is not None and not untimed_step_s > 0.0:
-            raise TrajectoryShapeError(f"untimed_step_s must be positive, got {untimed_step_s}")
+        if untimed_step_s is not None and (not isfinite(untimed_step_s) or untimed_step_s <= 0.0):
+            raise TrajectoryShapeError(
+                f"untimed_step_s must be finite and positive, got {untimed_step_s}"
+            )
         joint_names: list[str] | None = None
         rows: list[NDArray[np.float64]] = []
-        times: list[float | None] = []
+        times_s: list[float] = []
+        child_starts: list[bool] = []
         move_types: list[MoveInstructionType] = []
-        moves = [i for i in composite.flatten() if i.isMoveInstruction()]
-        for index, instruction in enumerate(moves):
-            move = instruction.asMoveInstruction()
+        has_timing = False
+        first_joint_move: int | None = None
+        for index, (move, starts_child) in enumerate(_composite_moves(composite)):
             wp = move.getWaypoint()
+            waypoint: StateWaypointPoly | JointWaypointPoly
             if wp.isStateWaypoint():
                 state = wp.asStateWaypoint()
-                names, q, t = _names(state), state.getPosition(), state.getTime()
+                waypoint = state
+                time_s = state.getTime()
+                if not isfinite(time_s) or time_s < 0.0:
+                    raise TrajectoryShapeError(f"move {index} has invalid time {time_s} s")
+                times_s.append(time_s)
+                child_starts.append(starts_child)
+                # Like planning, distinguish default zero from a state carrying timing data.
+                has_timing = (
+                    has_timing
+                    or time_s != 0.0
+                    or state.getVelocity().size != 0
+                    or state.getAcceleration().size != 0
+                )
             elif wp.isJointWaypoint():
-                joint = wp.asJointWaypoint()
-                names, q, t = _names(joint), joint.getPosition(), None
+                waypoint = wp.asJointWaypoint()
+                if first_joint_move is None:
+                    first_joint_move = index
             else:
                 raise UnplannedWaypointError(
                     f"move {index} has a Cartesian waypoint; plan it first"
                 )
-            if joint_names is None:
-                joint_names = list(names)
-            row = dict(zip(names, np.asarray(q, dtype=np.float64).ravel()))
-            if row.keys() != set(joint_names):
+            try:
+                names, columns = joint_order(waypoint.getJointIds(), joint_names)
+                row = joint_vector(waypoint.getPosition(), "positions", names, columns)
+            except (
+                DuplicateJointError,
+                JointCountMismatchError,
+                JointNamesRequiredError,
+                JointNamesTypeError,
+                JointNotFoundError,
+                NonFiniteJointValueError,
+            ) as error:
                 raise TrajectoryShapeError(
-                    f"move {index} names joints {sorted(row)}, the first names {joint_names}"
-                )
-            rows.append(np.array([row[name] for name in joint_names]))
-            times.append(t)
+                    f"move {index} has invalid joint state (expected joints {joint_names}): {error}"
+                ) from error
+            joint_names = names
+            rows.append(row)
             move_types.append(move.getMoveType())
         if joint_names is None:
             raise EmptyTrajectoryError("no state or joint waypoint in the program")
-        timed = [t for t in times if t is not None]
-        if len(timed) == len(times) and any(timed):
-            return cls.build(joint_names, np.stack(rows), timed, move_types)
-        if timed and any(timed):
-            raise TrajectoryShapeError("the program mixes timed state and untimed joint waypoints")
+        if has_timing:
+            if first_joint_move is not None:
+                raise TrajectoryShapeError(
+                    "the program mixes timed state and untimed joint waypoints "
+                    f"at move {first_joint_move}"
+                )
+            elapsed_times_s = _elapsed_times(times_s, child_starts, rows)
+            return cls.build(joint_names, np.stack(rows), elapsed_times_s, move_types)
         if untimed_step_s is None:
             raise UntimedTrajectoryError(
                 "the program carries no waypoint times (not time-parameterized); "
                 "time-parameterize it, or pass untimed_step_s to place waypoint i at i * step"
             )
-        steps = [index * untimed_step_s for index in range(len(times))]
+        steps = [index * untimed_step_s for index in range(len(rows))]
+        if not isfinite(steps[-1]):
+            raise TrajectoryShapeError(
+                f"untimed_step_s gives nonfinite time at move {len(rows) - 1}"
+            )
         return cls.build(joint_names, np.stack(rows), steps, move_types)
 
     @property

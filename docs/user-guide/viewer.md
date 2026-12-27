@@ -62,9 +62,12 @@ Waypoint times decide the playback speed:
 
 | Waypoints | Time used |
 |---|---|
-| State waypoints with times (time-parameterized) | their own times |
-| State waypoints all at `t = 0` (not time-parameterized) | their index, one waypoint per second |
-| Joint waypoints (they carry no time) | their index, one waypoint per second |
+| Timed state waypoints | Elapsed seconds, including child clocks that restart at zero at a repeated boundary pose |
+| Position-only state waypoints all at `t = 0` | `i * untimed_step_s` with an explicit step |
+| Joint waypoints | `i * untimed_step_s` with an explicit step |
+
+Pass `untimed_step_s` to `update_trajectory` for programs without timing data.
+Invalid times and discontinuous clock restarts raise `TrajectoryShapeError` with the move index.
 
 A trajectory you computed yourself goes through `Trajectory`:
 
