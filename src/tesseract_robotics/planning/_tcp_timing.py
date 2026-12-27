@@ -11,6 +11,7 @@ import numpy as np
 from tesseract_robotics import time_parameterization as tp
 from tesseract_robotics.common import AngleAxisd, ManipulatorInfo
 from tesseract_robotics.environment import Environment
+from tesseract_robotics.planning._tcp_offset import resolve_tcp_offset
 from tesseract_robotics.planning._timing_bounds import (
     InvalidTimingError,
     UnsupportedTimingError,
@@ -20,6 +21,7 @@ from tesseract_robotics.planning._timing_bounds import (
     _finite,
     _Sample,
 )
+from tesseract_robotics.planning.errors import TCPOffsetError
 
 
 @dataclass(slots=True)
@@ -49,13 +51,9 @@ def _relative_tcp(
     if not frame.working_frame.name() or not frame.tcp_frame.name():
         raise InvalidTimingError("TCP and working frame names are required")
     try:
-        offset = env.findTCPOffset(frame)
-    except RuntimeError as error:
-        raise InvalidTimingError(
-            f"Cannot resolve {frame.tcp_frame} offset {frame.tcp_offset}"
-        ) from error
-    if not np.isfinite(offset.matrix).all():
-        raise InvalidTimingError(f"Nonfinite TCP offset on {frame.tcp_frame}")
+        offset, _ = resolve_tcp_offset(env, frame)
+    except TCPOffsetError as error:
+        raise InvalidTimingError(str(error)) from error
     try:
         return tp.RelativeTCPKinematics.build(
             env, names, frame.working_frame, frame.tcp_frame, offset

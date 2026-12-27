@@ -5,6 +5,7 @@ from typing import cast
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from tesseract_robotics.common import GeneralResourceLocator
 from tesseract_robotics.environment import Environment
@@ -135,6 +136,25 @@ def test_invalid_types_do_not_turn_into_scalar_rates(robot: Robot) -> None:
         robot.check_timing([point(0, 0), point(0.5, 10**400)], limits)
     with pytest.raises(InvalidTimingError, match="wrist"):
         robot.check_timing([point(0, 0), point(0.5, 1)], {"wrist": JointRateLimits("rad", True, 2)})
+
+
+@pytest.mark.parametrize("field", ["positions", "velocities", "accelerations"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([True, 0.0], id="promoted-flag"),
+        pytest.param(np.ma.array([0.0, 0.0], mask=[True, False]), id="missing-coordinate"),
+    ],
+)
+def test_missing_or_boolean_samples_cannot_pass_as_numbers(
+    robot: Robot, field: str, values: NDArray[np.float64]
+) -> None:
+    limits = {"slide": JointRateLimits("m", 1, 2), "wrist": JointRateLimits("rad", 3, 5)}
+    a = TrajectoryPoint(["slide", "wrist"], np.zeros(2), time=0)
+    b = TrajectoryPoint(["slide", "wrist"], np.full(2, 0.5), time=2)
+    setattr(b, field, values)
+    with pytest.raises(JointValueTypeError, match=field + ".*sample 1"):
+        robot.check_timing([a, b], limits)
 
 
 def test_rest_to_rest_speed_and_acceleration_together(robot: Robot) -> None:
