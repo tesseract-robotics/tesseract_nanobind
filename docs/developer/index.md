@@ -14,7 +14,7 @@ This page covers setup, the pixi tasks, tests and the repository layout; the pag
 | [Binding conventions](binding-conventions.md) | binding authors | names, errors, lifetimes and the GIL, rule by rule |
 | [Binding API audit](binding-api-audit.md) | binding authors | generated diff of each binding against its C++ API |
 | [Binding audit coverage](binding-audit-coverage.md) | binding authors | which modules the audit covers and who owns each open row |
-| [Threading and the GIL](threading.md) | binding authors, users of threads | which calls release the GIL and why |
+| [Threading and the GIL](threading.md) | binding authors, users of threads | which calls release the GIL and when to [run ThreadSanitizer](threading.md#threadsanitizer-on-demand) |
 | [TrajOpt-Ifopt constraints](trajopt_ifopt_missing_constraints.md) | binding authors | what the constraint bindings do beyond a one-to-one wrap |
 | [TrajOpt collision memory](trajopt-collision-memory.md) | anyone planning long trajectories | the per-waypoint contact manager copies and their memory cost |
 | [SWIG to nanobind](migration.md) | users of the SWIG `tesseract_python` | what changed from the SWIG bindings |
