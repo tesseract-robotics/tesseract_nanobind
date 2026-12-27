@@ -67,7 +67,10 @@ Waypoint times decide the playback speed:
 | Joint waypoints | `i * untimed_step_s` with an explicit step |
 
 Pass `untimed_step_s` to `update_trajectory` for programs without timing data.
-Invalid times and discontinuous clock restarts raise `TrajectoryShapeError` with the move index.
+Velocity or acceleration data make a state timed, even at zero seconds.
+After a child finishes, the parent resumes on its own clock. A pose change
+at the same instant, a clock that goes backwards, or a discontinuous restart
+raises `TrajectoryShapeError` with the move index.
 
 A trajectory you computed yourself goes through `Trajectory`:
 

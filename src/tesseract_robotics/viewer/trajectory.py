@@ -34,41 +34,67 @@ from .errors import (
 )
 
 
+@dataclass
+class _CompositeClock:
+    offset_s: float | None = None
+    previous_s: float = 0.0
+
+
 def _composite_moves(
-    composite: CompositeInstruction, *, starts_child: bool = False
-) -> Iterator[tuple[MoveInstructionPoly, bool]]:
-    """Yield moves in execution order with the start of each child marked."""
+    composite: CompositeInstruction, parent_clocks: tuple[_CompositeClock, ...] = ()
+) -> Iterator[tuple[MoveInstructionPoly, tuple[_CompositeClock, ...]]]:
+    """Yield moves in execution order with their enclosing clocks."""
+    clocks = (*parent_clocks, _CompositeClock(offset_s=None if parent_clocks else 0.0))
     for instruction in composite:
         if instruction.isCompositeInstruction():
-            for entry in _composite_moves(instruction.asCompositeInstruction(), starts_child=True):
-                yield entry
-                starts_child = False
+            yield from _composite_moves(instruction.asCompositeInstruction(), clocks)
         elif instruction.isMoveInstruction():
-            yield instruction.asMoveInstruction(), starts_child
-            starts_child = False
+            yield instruction.asMoveInstruction(), clocks
 
 
 def _elapsed_times(
-    times_s: list[float], child_starts: list[bool], rows: list[NDArray[np.float64]]
+    times_s: list[float],
+    move_clocks: list[tuple[_CompositeClock, ...]],
+    rows: list[NDArray[np.float64]],
 ) -> list[float]:
     elapsed_times_s: list[float] = []
-    offset_s = previous_s = 0.0
-    for index, (time_s, starts_child) in enumerate(zip(times_s, child_starts, strict=True)):
-        if time_s < previous_s:
-            if not starts_child or time_s != 0.0:
-                raise TrajectoryShapeError(
-                    f"move {index} time decreases from {previous_s} s to {time_s} s "
-                    "outside a child clock restart at zero"
-                )
-            if not np.array_equal(rows[index - 1], rows[index]):
-                raise TrajectoryShapeError(f"move {index} clock restart changes the boundary pose")
-            # As in toJointTrajectory, start the next segment at the elapsed boundary.
-            offset_s = elapsed_times_s[-1]
+    for index, (time_s, clocks) in enumerate(zip(times_s, move_clocks, strict=True)):
+        previous_elapsed_s = elapsed_times_s[-1] if elapsed_times_s else 0.0
+        offset_s = 0.0
+        # A child inherits its parent's clock unless it starts over at the boundary.
+        for scope in clocks:
+            if scope.offset_s is None:
+                if time_s == 0.0 and offset_s < previous_elapsed_s:
+                    if not np.array_equal(rows[index - 1], rows[index]):
+                        raise TrajectoryShapeError(
+                            f"move {index} clock restart changes the boundary pose"
+                        )
+                    offset_s = previous_elapsed_s
+                scope.offset_s = offset_s
+            offset_s = scope.offset_s
+
+        clock = clocks[-1]
+        if time_s < clock.previous_s:
+            raise TrajectoryShapeError(
+                f"move {index} time decreases from {clock.previous_s} s to {time_s} s"
+            )
         elapsed_s = offset_s + time_s
         if not isfinite(elapsed_s):
             raise TrajectoryShapeError(f"move {index} has nonfinite elapsed time {elapsed_s} s")
+        if elapsed_s < previous_elapsed_s:
+            raise TrajectoryShapeError(
+                f"move {index} elapsed time decreases from {previous_elapsed_s} s to {elapsed_s} s"
+            )
+        if (
+            elapsed_times_s
+            and elapsed_s == previous_elapsed_s
+            and not np.array_equal(rows[index - 1], rows[index])
+        ):
+            raise TrajectoryShapeError(
+                f"move {index} changes pose without advancing elapsed time ({elapsed_s} s)"
+            )
         elapsed_times_s.append(elapsed_s)
-        previous_s = time_s
+        clock.previous_s = time_s
     return elapsed_times_s
 
 
@@ -156,10 +182,13 @@ class Trajectory:
         """Build from a planned program, descending into child composites.
 
         State waypoints use elapsed seconds. A child can restart its clock at zero
-        when its first move repeats the preceding joint pose. Both boundary moves
-        are kept. A program of joint waypoints or position-only states at zero has
-        no clock of its own. With an explicit step, waypoint `i` is placed at
-        `i * untimed_step_s`. Columns follow the first waypoint's joint order.
+        when its first move repeats the preceding joint pose. Its parent resumes
+        on its own clock, at or after the child's elapsed end. Both boundary moves
+        are kept. Consecutive states at the same elapsed time must have the same
+        joint pose. States with velocity or acceleration data carry timing even
+        when their times are all zero. Joint waypoints and position-only states
+        at zero have no clock of their own. An explicit step places waypoint `i`
+        at `i * untimed_step_s`. Columns follow the first waypoint's joint order.
 
         Args:
             composite: Planner output, e.g. `PlanningResult.raw_results`.
@@ -182,11 +211,11 @@ class Trajectory:
         joint_names: list[str] | None = None
         rows: list[NDArray[np.float64]] = []
         times_s: list[float] = []
-        child_starts: list[bool] = []
+        move_clocks: list[tuple[_CompositeClock, ...]] = []
         move_types: list[MoveInstructionType] = []
         has_timing = False
         first_joint_move: int | None = None
-        for index, (move, starts_child) in enumerate(_composite_moves(composite)):
+        for index, (move, clocks) in enumerate(_composite_moves(composite)):
             wp = move.getWaypoint()
             waypoint: StateWaypointPoly | JointWaypointPoly
             if wp.isStateWaypoint():
@@ -196,7 +225,7 @@ class Trajectory:
                 if not isfinite(time_s) or time_s < 0.0:
                     raise TrajectoryShapeError(f"move {index} has invalid time {time_s} s")
                 times_s.append(time_s)
-                child_starts.append(starts_child)
+                move_clocks.append(clocks)
                 # Like planning, distinguish default zero from a state carrying timing data.
                 has_timing = (
                     has_timing
@@ -237,7 +266,7 @@ class Trajectory:
                     "the program mixes timed state and untimed joint waypoints "
                     f"at move {first_joint_move}"
                 )
-            elapsed_times_s = _elapsed_times(times_s, child_starts, rows)
+            elapsed_times_s = _elapsed_times(times_s, move_clocks, rows)
             return cls.build(joint_names, np.stack(rows), elapsed_times_s, move_types)
         if untimed_step_s is None:
             raise UntimedTrajectoryError(
