@@ -194,9 +194,9 @@ fov_rad = 0.7
 module = "diff_drive_mobile_manipulator_example"
 page = "examples/mobile-manipulation.md"
 title = "Mobile manipulation"
-blurb = "An iiwa on a differential-drive base drives between shelves and reaches over a table: one TrajOpt solve, no sideways slip, wheel speeds and accelerations within limits."
+blurb = "An iiwa on a differential-drive base drives around a crate and reaches over a table: OMPL finds the route, one TrajOpt solve makes it drivable, with no sideways slip and wheel speeds and accelerations within limits."
 status = "published"
-anchor = "what-you-are-watching"
+anchor = "mobile-manipulation"
 floor_size_m = 10.0
 [example.camera]
 position = [1.2, -3.6, 5.6]
