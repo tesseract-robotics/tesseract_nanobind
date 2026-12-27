@@ -364,6 +364,11 @@ class ThreadCountError(ValueError):
     contactTest_each or ContactTestEach got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
     """
 
+class UnregisteredCollisionObjectError(KeyError):
+    """
+    A batch requested pose updates on a manager with no registered collision objects.
+    """
+
 class EmptyContactResultsError(ValueError):
     """A ContactResultMap vector overload got an empty ContactResultVector."""
 
@@ -889,7 +894,8 @@ class DiscreteContactManager:
         buffers between calls, keep a `ContactTestEach` handle.
 
         Args:
-            ids: K object ids (LinkId or str); an id this manager does not hold is skipped.
+            ids: K object ids (LinkId or str). A populated manager skips unknown ids. An empty
+                manager requires no ids and returns empty contacts with M + 1 zero offsets.
             transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose
                 in configuration m.
             request: The ContactRequest of every query.
@@ -906,6 +912,7 @@ class DiscreteContactManager:
         Raises:
             TransformCountMismatchError: len(ids) is not transforms.shape[1].
             NotRotationError: transforms[m, k] is not a rigid transform (named in the message).
+            UnregisteredCollisionObjectError: ids supplied to an empty manager.
             ThreadCountError: threads outside 1 to 1024.
         """
 
@@ -1123,7 +1130,8 @@ class ContinuousContactManager:
         the call returns. The GIL is released for the batch, except for Python callbacks.
 
         Args:
-            ids: K moving object IDs (LinkId or str), in column order.
+            ids: K moving object IDs (LinkId or str), in column order. An empty manager requires
+                no ids and returns empty contacts with M + 1 zero offsets.
             starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.
             ends: (M, K, 4, 4) float64 end poses in the same frame and order.
             request: ContactRequest used for every sweep.
@@ -1138,6 +1146,7 @@ class ContinuousContactManager:
         Raises:
             TransformCountMismatchError: The sweep counts differ or either width differs from len(ids).
             NotRotationError: A start or end pose is invalid. The message names its indices.
+            UnregisteredCollisionObjectError: ids supplied to an empty manager.
             ThreadCountError: threads outside 1 to 1024.
         """
 

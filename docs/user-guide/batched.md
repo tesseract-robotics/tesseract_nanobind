@@ -182,6 +182,12 @@ row holds the world poses of `K` collision objects in the order of `link_ids`. U
 `Environment.link_transforms_batch` to get those poses from joint states. A group can have a
 base frame different from the world frame.
 
+With no collision objects registered, use `ids=[]` and arrays of shape `(M, 0, 4, 4)`.
+Discrete batches, reusable `ContactTestEach` handles and continuous sweeps return empty
+contact arrays and `M + 1` zero offsets. One sample gives `[0, 0]` and zero samples give
+`[0]`. Supplying object IDs to an empty manager raises `UnregisteredCollisionObjectError`
+(a `KeyError`). On a populated manager, an empty update list checks the current poses.
+
 **Only the supplied configurations are checked.** Two clear endpoints can straddle an
 obstacle. For casts between successive states, see [independent sweeps](#independent-sweeps)
 and [`checkTrajectory`](collision.md#check-a-trajectory).
@@ -301,7 +307,7 @@ How it works, and the rules it keeps:
   Use `ALL` when you need every reported contact.
 - **Errors.** K ids against another axis-1 length raises `TransformCountMismatchError`, a pose
   that is not rigid raises `NotRotationError` naming `[m, k]`, `threads` outside 1 to 1024 raises
-  `ThreadCountError`, all before any work. An id the manager does not hold is skipped, as in
+  `ThreadCountError`, all before any work. A populated manager skips unknown IDs, as in
   `setCollisionObjectsTransform`.
 
 A Python `ContactResultValidator` on the request still works, but it takes the GIL for every

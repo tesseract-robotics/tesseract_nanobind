@@ -309,7 +309,8 @@ template <class Manager>
 void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::ContactRequest& request) {
     const tc::ContactRequest held = request;
     nb::gil_scoped_release release;
-    manager.contactTest(collisions, held);
+    if (!contact_test_each::empty_scene(manager.getCollisionObjects()))
+        manager.contactTest(collisions, held);
 }
 
 // The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
@@ -541,6 +542,8 @@ NB_MODULE(collision, m) {
     nb::exception<contact_test_each::ThreadCountError>(m, "ThreadCountError", PyExc_ValueError)
         .attr("__doc__") = "contactTest_each or ContactTestEach got threads outside 1 to 1024, or "
                            "ContactTestEach found no usable CPU count to default to.";
+    nb::exception<contact_test_each::UnregisteredCollisionObjectError>(m, "UnregisteredCollisionObjectError", PyExc_KeyError)
+        .attr("__doc__") = "A batch requested pose updates on a manager with no registered collision objects.";
     nb::exception<EmptyContactResultsError>(m, "EmptyContactResultsError", PyExc_ValueError)
         .attr("__doc__") = "A ContactResultMap vector overload got an empty ContactResultVector.";
 
