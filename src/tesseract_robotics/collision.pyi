@@ -355,7 +355,7 @@ class ContactResultVector:
 
 class TransformCountMismatchError(ValueError):
     """
-    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) transforms have per configuration.
+    setCollisionObjectsTransform(ids, transforms) got a different number of ids than (K, 4, 4) transforms, or contactTest_each(ids, transforms) than (M, K, 4, 4) transforms have per configuration, or the start and end batches differ in size.
     """
 
 class ThreadCountError(ValueError):
@@ -1110,6 +1110,35 @@ class ContinuousContactManager:
     def applyContactManagerConfig(self, config: ContactManagerConfig) -> None: ...
 
     def contactTest(self, collisions: ContactResultMap, request: ContactRequest) -> None: ...
+
+    def contactTest_each(self, ids: Sequence[tesseract_robotics.common.LinkId | str], starts: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], ends: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int = 1) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+        """
+        Check M independent sweeps of K collision objects in input order.
+
+        Sweep m sets the objects to starts[m] and ends[m] with the two-pose overload of
+        setCollisionObjectsTransform and calls contactTest once. No sweep joins adjacent rows.
+        The manager stays unchanged. Workers use private clones and the same dynamic scheduling
+        as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until
+        the call returns. The GIL is released for the batch, except for Python callbacks.
+
+        Args:
+            ids: K moving object IDs (LinkId or str), in column order.
+            starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.
+            ends: (M, K, 4, 4) float64 end poses in the same frame and order.
+            request: ContactRequest used for every sweep.
+            threads: Maximum workers, 1 to 1024. Defaults to 1. Small batches run inline.
+
+        Returns:
+            (arrays, offsets) with all ContactArrays fields and (M + 1,) int64 offsets. Sweep m
+            occupies rows offsets[m]:offsets[m + 1]. Each pair is ordered by link name, including
+            both slots of transform, cc_time, cc_type and cc_transform. The normal points from
+            slot 0 to slot 1. A free sweep repeats the preceding offset.
+
+        Raises:
+            TransformCountMismatchError: The sweep counts differ or either width differs from len(ids).
+            NotRotationError: A start or end pose is invalid. The message names its indices.
+            ThreadCountError: threads outside 1 to 1024.
+        """
 
     def clone(self) -> ContinuousContactManager:
         """An independent copy; it keeps this object alive (gh-72)."""

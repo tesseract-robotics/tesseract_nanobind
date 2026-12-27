@@ -1,13 +1,13 @@
 #pragma once
 
-// The machinery of DiscreteContactManager.contactTest_each and ContactTestEach: M configurations
-// of K objects' poses checked in one call (docs/user-guide/batched.md, "Contact queries").
+// Both contact managers' contactTest_each and the discrete ContactTestEach handle: M independent
+// configurations or sweeps of K objects in one call (docs/user-guide/batched.md, "Contact queries").
 // Everything here is pure C++ and runs without the GIL: the clones, the transform updates, the
 // queries, the canonical form and the copy into the result buffers. The binding (collision.cpp)
 // checks the arguments and releases the GIL around Engine::run, so that scripts/audit_gil.py,
 // which reads the binding TU, sees the release.
 //
-// One engine serves both entry points. ContactTestEach keeps one Engine between calls (its own
+// ContactTestEach keeps one Engine between calls (its own
 // executor, its clones and their scratch); contactTest_each builds one for the call (its clones)
 // and runs it on the process-wide executor (shared_executor). An executor is started at the first
 // call of INLINE_BELOW_CONFIGURATIONS or more on two or more lanes: a smaller call, or a one-lane
@@ -25,7 +25,9 @@
 // starts are built with the geometry, GJK/EPA state lives in each manager, scratch is
 // thread_local, and the lazily built SDF data is behind std::call_once. Bullet and FCL: the same
 // shape (docs/user-guide/batched.md, "Contact queries"). So no geometry is copied per lane and the
-// query path takes no lock.
+// query path takes no lock. For continuous queries, each Bullet clone builds its own cast shapes
+// (makeCastCollisionObject) and each Coal clone builds its own cast objects. The mutable relative
+// motion belongs to these wrappers, not the underlying geometry.
 
 #include "contact_arrays.h"
 #include "tesseract_nb.h"
@@ -36,6 +38,7 @@
 #include <taskflow/algorithm/for_each.hpp>
 #include <taskflow/taskflow.hpp>
 
+#include <tesseract/collision/continuous_contact_manager.h>
 #include <tesseract/collision/discrete_contact_manager.h>
 #include <tesseract/collision/types.h>
 #include <tesseract/common/collision_margin_data.h>
@@ -59,6 +62,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -210,6 +214,9 @@ public:
         STRUCTURE,  // anything else: the clones are rebuilt
     };
 
+    // A continuous batch never keeps clones between calls. It needs only the link table.
+    void take(const tc::ContinuousContactManager& manager) { objects_ = manager.getCollisionObjects(); }
+
     void take(const tc::DiscreteContactManager& manager) {
         objects_ = manager.getCollisionObjects();
         state_.clear();
@@ -320,7 +327,7 @@ struct Stats {
     std::vector<std::int64_t> lane_busy_ns;    // in the last call: per used lane, time inside its chunks
 };
 
-// The process-wide executor of DiscreteContactManager.contactTest_each, built at the first call
+// The process-wide executor of both contactTest_each methods, built at the first call
 // that runs on more than one thread, with one worker per usable CPU; a call's `threads` bounds its
 // lanes, not this pool. Never destroyed: a child of os.fork() inherits the object but not its
 // threads, so destroying it there would wait on threads that do not exist; the child builds its
@@ -408,16 +415,22 @@ inline tf::Executor& shared_executor() {
 //
 // Calls are serialized: one at a time per engine (a mutex), so several Python threads may share
 // a handle. Different engines run at once, on the process-wide executor too.
-class Engine {
+template <class Manager>
+class BatchEngine {
+    static constexpr bool SWEEP = std::is_same_v<Manager, tc::ContinuousContactManager>;
+    static constexpr std::size_t ENDPOINTS = SWEEP ? 2 : 1;
+
 public:
+    using Transforms = std::array<const double*, ENDPOINTS>;
+
     // Where the lanes run when a call runs more than one.
     enum class Pool : std::uint8_t {
         OWN,     // the engine's own executor of `lanes` workers, built at the first such call (ContactTestEach)
         SHARED,  // shared_executor() (contactTest_each)
     };
 
-    Engine(const tc::DiscreteContactManager& source, std::size_t lanes,
-           std::size_t retained_rows = RETAINED_ROWS_PER_WORKER, Pool pool = Pool::OWN)
+    BatchEngine(const Manager& source, std::size_t lanes,
+                std::size_t retained_rows = RETAINED_ROWS_PER_WORKER, Pool pool = Pool::OWN)
       : source_(source), lanes_(lanes), retained_rows_(retained_rows), pool_(pool) {
         lane_state_.reserve(lanes_);
         for (std::size_t l = 0; l < lanes_; ++l) lane_state_.push_back(std::make_unique<Lane>());
@@ -446,8 +459,8 @@ public:
     }
 
     // Every configuration, then every row into new buffers. ids and request are the caller's and
-    // outlive the call; transforms points at configurations * ids.size() row-major 4x4 matrices.
-    Collected run(const std::vector<tcommon::LinkId>& ids, const double* transforms, std::size_t configurations,
+    // outlive the call. Each endpoint has configurations * ids.size() row-major 4x4 matrices.
+    Collected run(const std::vector<tcommon::LinkId>& ids, Transforms transforms, std::size_t configurations,
                   const tc::ContactRequest& request, contact_arrays::RowFields fields) {
         const std::scoped_lock lock(mutex_);
         synchronize(ids);
@@ -505,9 +518,9 @@ private:
 
     // One lane's state, one cache line apart from the next lane's.
     struct alignas(WORKER_STRIDE_BYTES) Lane {
-        std::unique_ptr<tc::DiscreteContactManager> clone;
+        std::unique_ptr<Manager> clone;
         std::uint64_t generation = 0;  // the engine's generation_ the clone's poses are at
-        tcommon::VectorIsometry3d poses;
+        std::array<tcommon::VectorIsometry3d, ENDPOINTS> poses;
         tc::ContactResultMap results;
         tc::ContactResultVector staging;  // one configuration's rows, moved out of results
         tc::ContactResultVector rows;  // every configuration's rows of this call, appended
@@ -583,8 +596,11 @@ private:
     // The first call takes the record (no clone exists yet: each is cloned from the manager as it
     // is then); a later call compares the manager with it. One O(objects) pass per call.
     void synchronize(const std::vector<tcommon::LinkId>& ids) {
-        const auto change = recorded_ ? record_.compare(source_) : ManagerRecord::Change::STRUCTURE;
-        recorded_ = true;
+        auto change = ManagerRecord::Change::STRUCTURE;
+        if constexpr (!SWEEP) {
+            if (recorded_) change = record_.compare(source_);
+            recorded_ = true;
+        }
         switch (change) {
             case ManagerRecord::Change::STRUCTURE:
                 record_.take(source_);
@@ -691,9 +707,10 @@ private:
             lane.generation = generation_;
         }
         const std::size_t k_count = ids_->size();
-        if (lane.poses.size() != k_count) {
-            reserve_counted(lane.poses, k_count, lane.growths);
-            lane.poses.resize(k_count);
+        for (auto& poses : lane.poses) {
+            if (poses.size() == k_count) continue;
+            reserve_counted(poses, k_count, lane.growths);
+            poses.resize(k_count);
         }
         const std::size_t object_count = record_.objects().size();
         reserve_counted(lane.first_seen, object_count, lane.growths);
@@ -703,10 +720,13 @@ private:
     // Configuration m on `lane` (number l). No allocation here once the buffers are warm.
     void test(Lane& lane, std::size_t l, std::size_t m) {
         const std::size_t k_count = ids_->size();
-        const double* configuration = transforms_ + 16 * k_count * m;
-        for (std::size_t k = 0; k < k_count; ++k)
-            lane.poses[k].matrix() = Eigen::Map<const RowMajor4d>(configuration + 16 * k);
-        lane.clone->setCollisionObjectsTransform(*ids_, lane.poses);
+        for (std::size_t e = 0; e < ENDPOINTS; ++e)
+            for (std::size_t k = 0; k < k_count; ++k)
+                lane.poses[e][k].matrix() = Eigen::Map<const RowMajor4d>(transforms_[e] + 16 * (m * k_count + k));
+        if constexpr (SWEEP)
+            lane.clone->setCollisionObjectsTransform(*ids_, lane.poses[0], lane.poses[1]);
+        else
+            lane.clone->setCollisionObjectsTransform(*ids_, lane.poses[0]);
         lane.clone->contactTest(lane.results, *request_);
         const auto count = static_cast<std::size_t>(lane.results.count());
         reserve_counted(lane.staging, count, lane.growths);
@@ -829,7 +849,7 @@ private:
         }
     }
 
-    const tc::DiscreteContactManager& source_;
+    const Manager& source_;
     std::size_t lanes_;
     std::size_t retained_rows_;  // a lane that held more rows in a call frees them after it
     Pool pool_;
@@ -850,7 +870,7 @@ private:
 
     // The current call's: set before the lanes start, read by them
     const std::vector<tcommon::LinkId>* ids_ = nullptr;
-    const double* transforms_ = nullptr;
+    Transforms transforms_{};
     const tc::ContactRequest* request_ = nullptr;
     std::size_t configurations_ = 0;
     std::size_t active_lanes_ = 0;  // lanes [0, active_lanes_) have a clone and may claim work
@@ -868,6 +888,9 @@ private:
     std::mutex error_mutex_;
     std::exception_ptr error_;
 };
+
+using Engine = BatchEngine<tc::DiscreteContactManager>;
+using SweepEngine = BatchEngine<tc::ContinuousContactManager>;
 
 constexpr const char* CONTACT_TEST_EACH_DOC =
     "Check M discrete configurations of the same scene in one call.\n\n"
@@ -902,6 +925,29 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "Raises:\n"
     "    TransformCountMismatchError: len(ids) is not transforms.shape[1].\n"
     "    NotRotationError: transforms[m, k] is not a rigid transform (named in the message).\n"
+    "    ThreadCountError: threads outside 1 to 1024.";
+
+constexpr const char* SWEEP_TEST_EACH_DOC =
+    "Check M independent sweeps of K collision objects in input order.\n\n"
+    "Sweep m sets the objects to starts[m] and ends[m] with the two-pose overload of\n"
+    "setCollisionObjectsTransform and calls contactTest once. No sweep joins adjacent rows.\n"
+    "The manager stays unchanged. Workers use private clones and the same dynamic scheduling\n"
+    "as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until\n"
+    "the call returns. The GIL is released for the batch, except for Python callbacks.\n\n"
+    "Args:\n"
+    "    ids: K moving object IDs (LinkId or str), in column order.\n"
+    "    starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.\n"
+    "    ends: (M, K, 4, 4) float64 end poses in the same frame and order.\n"
+    "    request: ContactRequest used for every sweep.\n"
+    "    threads: Maximum workers, 1 to 1024. Defaults to 1. Small batches run inline.\n\n"
+    "Returns:\n"
+    "    (arrays, offsets) with all ContactArrays fields and (M + 1,) int64 offsets. Sweep m\n"
+    "    occupies rows offsets[m]:offsets[m + 1]. Each pair is ordered by link name, including\n"
+    "    both slots of transform, cc_time, cc_type and cc_transform. The normal points from\n"
+    "    slot 0 to slot 1. A free sweep repeats the preceding offset.\n\n"
+    "Raises:\n"
+    "    TransformCountMismatchError: The sweep counts differ or either width differs from len(ids).\n"
+    "    NotRotationError: A start or end pose is invalid. The message names its indices.\n"
     "    ThreadCountError: threads outside 1 to 1024.";
 
 constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =

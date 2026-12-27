@@ -2,7 +2,7 @@ name: ThreadSanitizer
 
 # contactTest_each runs its configurations on worker threads with the GIL released, each on its
 # own clone of the manager. This job builds the bindings with clang and -fsanitize=thread and
-# runs tests/tesseract_collision/test_contact_test_each{,_handle}.py, so a data race in the batched path
+# runs the discrete, handle and continuous batch tests, so a data race in the batched path
 # (shared scratch, a clone read while another thread writes it, the row gather) fails the run.
 #
 # Only the bindings are instrumented. The native stack (tesseract, Coal, Bullet, FCL) and CPython
@@ -19,6 +19,7 @@ on:
       - 'src/bindings/contact_test_each.h'
       - 'tests/tesseract_collision/test_contact_test_each.py'
       - 'tests/tesseract_collision/test_contact_test_each_handle.py'
+      - 'tests/tesseract_collision/test_continuous_contact_test_each.py'
       - '.github/workflows/tsan.yml'
   push:
     branches: [main]
@@ -158,7 +159,8 @@ jobs:
         import pytest
         rc = pytest.main(["-p", "no:cacheprovider",
                           "tests/tesseract_collision/test_contact_test_each.py",
-                          "tests/tesseract_collision/test_contact_test_each_handle.py"])
+                          "tests/tesseract_collision/test_contact_test_each_handle.py",
+                          "tests/tesseract_collision/test_continuous_contact_test_each.py"])
         maps = {line.split()[-1] for line in Path("/proc/self/maps").read_text().splitlines() if "/" in line}
         runtimes = sorted(m for m in maps if any(k in Path(m).name for k in ("libomp", "libgomp", "libiomp", "libarcher")))
         print("OpenMP runtimes in the test process:", *runtimes, sep="\n  ")
