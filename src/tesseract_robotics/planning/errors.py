@@ -67,6 +67,10 @@ class EmptyProgramError(ValueError):
     """A motion program has no targets."""
 
 
+class UnsupportedTrajectoryWaypointError(RuntimeError):
+    """A pipeline returned a move without a planned joint state."""
+
+
 class InvalidTargetError(ValueError):
     """A motion target is built from inconsistent or missing fields."""
 

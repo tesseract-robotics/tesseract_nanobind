@@ -145,6 +145,14 @@ if result.successful:
 | `task_infos` | one `TaskComposerNodeInfo` per node that ran (`name`, `status_message`, `elapsed_time`) |
 | `data_storage` | the run's data storage, with each nested pipeline's own storage under its uuid |
 
+Each planned move contributes one state, including moves inside nested programs and repeated
+states at segment boundaries. Non-motion instructions stay in `raw_results`. When a segment
+clock restarts, its times accumulate from the preceding segment's end. A zero timestamp with
+no derivatives is indistinguishable from an untimed native state and reads as `None`.
+A move without a valid `StateWaypoint` raises `UnsupportedTrajectoryWaypointError` with its
+zero-based move index. `result.to_numpy()` orders every row by the first point's joint names
+and rejects a different set of joints.
+
 The time stamps come from the pipeline's time parameterization task, which moves along the
 planned path as fast as the joint limits allow. The shipped pipelines run iterative spline
 parameterization; the figure shows TOTG:
@@ -179,6 +187,12 @@ moves = (
 A target is a `JointTarget`, a `StateTarget` or a `CartesianTarget`, and may name a `profile`;
 without one it takes the program's. A raster combines the move types: a freespace approach, then
 linear strokes joined by linear step-overs.
+
+For joint and state targets, `names=` gives the order of the input vectors. A target that omits
+it uses `program.set_joint_names(...)`, then the robot group's order if neither supplied names.
+When planning, positions, velocities and accelerations move together into group order.
+The names must cover every joint in the group exactly once. Calling
+`program.to_composite_instruction()` without a group order preserves each target's input order.
 
 <figure markdown>
 ![Left, the IRB2400 over a plate with the raster drawn on it and a dashed arc from above for the approach. Right, the plate zoomed: five parallel blue strokes joined by short orange step-overs, with a blue downward tick and a short red tick at each waypoint; "start" and "end" labels.](../assets/figures/raster_toolpath.svg#only-light)
