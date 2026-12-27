@@ -155,6 +155,7 @@ nav:
   - Examples:
     - examples/index.md
     - Planning: examples/planning.md
+    - Check trajectory timing: examples/check-timing.md
     - OMPL: examples/ompl.md
     - Online planning: examples/online-planning.md
     - Python constraints: examples/python-constraints.md
