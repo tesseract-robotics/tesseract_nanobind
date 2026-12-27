@@ -24,11 +24,11 @@ from tesseract_robotics.environment import Environment
 from tesseract_robotics.geometry import Sphere
 from tesseract_robotics.kinematics import NonFiniteJacobianError, calcManipulabilityVolume_each
 
-from .contact_manager_backends import COAL_DISCRETE_BVH, create_manager
 from .tesseract_collision.test_contact_test_each import (
     CONFIGS,
     FIELDS_FLOAT,
     MOVING,
+    _assert_matches_loop,
     _configurations,
     _loop,
     _scene,
@@ -185,10 +185,10 @@ def test_handle_limit_applies_to_one_call(discrete_manager):
         handle.run(*batch, threads=0)
 
 
-def test_coal_repeated_pose_is_independent_of_previous_row(contact_manager_factory):
+def test_repeated_pose_is_independent_of_previous_row(discrete_manager):
     """A lane can finish one batch on the very pose it starts on next."""
-    scene = _scene(create_manager(contact_manager_factory, COAL_DISCRETE_BVH))
-    # At configuration 2 the rotated boxes overlap. A warm GJK guess changes the witness.
+    scene = _scene(discrete_manager)
+    # At configuration 2 the rotated boxes overlap. A warm GJK guess changes Coal's witness (#567).
     pose = _configurations(CONFIGS)[2:3]
     request = ContactRequest(ContactTestType.ALL)
     cold = _loop(scene.clone(), MOVING, pose, request)[0]
@@ -199,7 +199,11 @@ def test_coal_repeated_pose_is_independent_of_previous_row(contact_manager_facto
             list(MOVING), np.repeat(pose, count, axis=0), request, threads=threads, full=True
         )
         np.testing.assert_array_equal(offsets, np.arange(count + 1) * len(cold["pairs"]))
-        for field in FIELDS_FLOAT:
-            np.testing.assert_array_equal(
-                getattr(rows, field), np.concatenate([cold[field]] * count)
-            )
+        # FCL's independent clones have a measured spread. Bullet and Coal agree exactly.
+        if scene.getName().startswith("FCL"):
+            _assert_matches_loop(rows, offsets, [cold] * count)
+        else:
+            for field in FIELDS_FLOAT:
+                np.testing.assert_array_equal(
+                    getattr(rows, field), np.concatenate([cold[field]] * count)
+                )
