@@ -27,8 +27,9 @@ acm.addAllowedCollision("link_1", "link_2", "adjacent")
 
 Save programs, environments and scene states to XML or binary, and load them back in another
 process. Use it to cache a planned trajectory, to ship a scene to a worker, or to reproduce a
-failed plan exactly. The archives are tesseract's own (cereal), so a C++ program built on the
-same tesseract version reads what Python writes.
+failed plan exactly. The archives use Tesseract's native cereal representation. For programs,
+the archive root is a concrete `tesseract::command_language::CompositeInstruction`. A C++
+reader should use the native stack that matches the wheel.
 
 ## Overview
 
@@ -72,6 +73,25 @@ program = composite_instruction_from_file("trajectory.xml")
 binary = composite_instruction_to_binary(result.raw_results)
 program = composite_instruction_from_binary(binary)
 ```
+
+### Exercise the C++ reader and writer
+
+From a repository checkout, install the matching binding and support wheels in the Pixi
+`py312` environment. Have CMake 3.15 or newer, a C++17-capable compiler compatible with the
+wheel's native stack, and that stack's development packages available. Set
+`CMAKE_PREFIX_PATH` to include the native install and its dependency prefixes, and make
+their shared libraries available on the platform's runtime library search path. The
+installed wheel records the upstream revisions in its build metadata.
+
+```sh
+pixi run -e py312 native-serialization-test
+```
+
+The exercise writes a timed, nested ABB motion from the installed wheel and compares
+the standalone C++ traversal for XML and binary. It also opens independently generated
+C++ archives in fresh Python processes and checks native traversal and viewer input.
+The controls preserve the endpoints while removing the turn or permuting its joint
+columns. Run this exercise explicitly when the matching C++ development stack is available.
 
 ## Environment
 
