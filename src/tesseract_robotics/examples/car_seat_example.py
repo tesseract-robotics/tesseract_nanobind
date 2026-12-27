@@ -73,6 +73,7 @@ from tesseract_robotics.environment import (
     MoveLinkCommand,
 )
 from tesseract_robotics.examples.failures import require_success
+from tesseract_robotics.examples.rail_start import rail_start_profile
 from tesseract_robotics.geometry import createMeshFromResource
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptDefaultCompositeProfile,
@@ -400,12 +401,14 @@ def plan_motion(
     phase_name,
     pipeline="TrajOptPipeline",
     profiles=None,
+    *,
+    start_profile: str = "FREESPACE",
 ):
     """Plan a motion from start to end position."""
     program = (
         MotionProgram("manipulator", tcp_frame="end_effector", working_frame="base_link")
         .set_joint_names(joint_names)
-        .move_to(StateTarget(start_pos, names=joint_names, profile="FREESPACE"))
+        .move_to(StateTarget(start_pos, names=joint_names, profile=start_profile))
         .move_to(StateTarget(end_pos, names=joint_names, profile="FREESPACE"))
     )
 
@@ -471,11 +474,26 @@ def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer
     else:
         profiles = create_car_seat_profiles()
 
+    home_profile = "FREESPACE"
+    if pipeline == "TrajOptPipeline":
+        home_profile = "HOME"
+        profiles.addProfile(
+            TRAJOPT_NS, home_profile, rail_start_profile(joint_names, "carriage_rail")
+        )
+
     # --8<-- [start:multi_step]
     # === PHASE 2: PICK MOTION ===
     # Plan freespace motion from Home to Pick1 (above seat_1)
     pick_result = plan_motion(
-        robot, composer, joint_names, home_pos, pick_pos, "PICK", pipeline, profiles
+        robot,
+        composer,
+        joint_names,
+        home_pos,
+        pick_pos,
+        "PICK",
+        pipeline,
+        profiles,
+        start_profile=home_profile,
     )
 
     # === PHASE 3: ATTACH SEAT ===
