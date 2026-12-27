@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from tesseract_robotics.common import GeneralResourceLocator, Isometry3d
+from tesseract_robotics.common import GeneralResourceLocator, Isometry3d, ManipulatorInfo
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.planning import Robot, TrajectoryPoint
 from tesseract_robotics.planning.timing import (
@@ -186,6 +186,20 @@ def test_bad_tcp_context_is_explicit() -> None:
     ):
         with pytest.raises(InvalidTimingError, match="absent"):
             robot.check_timing(path, limits, tcp=TCPLimits(frame, speed_m_s=1))
+
+
+def test_callback_cannot_supply_a_left_handed_tool() -> None:
+    robot = cell()
+
+    def mirror(_: ManipulatorInfo) -> Isometry3d:
+        return Isometry3d(np.diag([-1.0, 1.0, 1.0, 1.0]))
+
+    robot.env.addFindTCPOffsetCallback(mirror)
+    frame = robot.get_manipulator_info("cell", "flange", "part", tcp_offset="mirror")
+    limits = {"wrist": JointRateLimits("rad", 3, 10)}
+    path = [turn(0, 0, 2, 0), turn(1, 0.5, 2, 0)]
+    with pytest.raises(InvalidTimingError, match="mirror"):
+        robot.check_timing(path, limits, tcp=TCPLimits(frame, speed_m_s=1))
 
 
 def test_common_motion_and_part_only_motion() -> None:
