@@ -208,13 +208,18 @@ Dispatch needs no Python lookup. Keep the pointer local to each extension with
 static across extensions while keeping the pointer separate. A second extension
 then skips the lookup and sees a null pointer.
 
-- Kinematics, environment and Eigen computations give each task a contiguous range.
+- FK, Jacobians, manipulability and Eigen computations give each task a contiguous range.
   The caller waits for every task before reading the error slots in input order.
   Keeping workers alive bounds the worker IDs seen by KDL, which retains a Jacobian
   solver and a tree per distinct thread ID for the lifetime of the state solver.
-  Parallel IK copies the kinematic group once per range. The copy clones the IK
-  plugin, so KDL workers never queue on one solver's iteration lock. Large environment
-  FK calls use a state solver and a reusable link transform map per range.
+  Large environment FK calls use a state solver and a reusable link transform map per range.
+- Parallel IK copies the kinematic group once per lane. The copy clones the IK
+  plugin, so KDL workers never queue on one solver's iteration lock. As in collision
+  queries, a bounded number of tasks claim chunks dynamically. A run of difficult
+  poses can then use multiple workers. Taskflow's `for_each_index` uses the full
+  executor width, which can exceed this call's `threads` limit. Each pose writes
+  only its own solutions. On failure, stop new claims and join the earlier chunks
+  before choosing the first error in pose order.
 - One-shot collision queries submit their existing graph of tests, numbering and copies.
   A `ContactTestEach` handle keeps its private executor, clones and scratch.
 - A worker entering another one-shot batch uses [Taskflow's cooperative execution](https://taskflow.github.io/taskflow/classtf_1_1Executor.html)

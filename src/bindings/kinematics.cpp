@@ -44,8 +44,11 @@
 #include <boost_plugin_loader/utils.h>
 #include <filesystem>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <exception>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <yaml-cpp/yaml.h>
 
@@ -200,6 +203,43 @@ JacobianStack jacobian_each(const tk::JointGroup& group, const Eigen::Ref<const 
 using SolutionRows = nb::ndarray<nb::numpy, double, nb::shape<-1, -1>, nb::c_contig>;
 using SolutionOffsets = nb::ndarray<nb::numpy, std::int64_t, nb::shape<-1>, nb::c_contig>;
 
+// Eight poses amortize one claim even for analytic IK, with 32 claims per lane
+// at the parallel threshold. A run of slow numerical solves can use every lane.
+constexpr std::size_t IK_POSES_PER_CLAIM = 8;
+
+template <class Visit>
+void visit_ik_chunks(const tk::KinematicGroup& group, std::size_t count, std::size_t workers, const Visit& visit) {
+    std::atomic<std::size_t> next{0};
+    std::mutex failure_mutex;
+    std::exception_ptr failure;
+    std::size_t earliest = count;
+    batch::ranges(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
+        if (end - begin == count) return visit(group, begin, end);
+
+        // KDL locks its solver for the whole iteration. The group's copy constructor
+        // clones the IK plugin, preserving its joint remapping and working frames.
+        const tk::KinematicGroup local(group);
+        for (;;) {
+            const auto first = next.fetch_add(IK_POSES_PER_CLAIM, std::memory_order_relaxed);
+            if (first >= count) return;
+            try {
+                visit(local, first, (std::min)(count, first + IK_POSES_PER_CLAIM));
+            } catch (...) {
+                // Every earlier claim is already in flight or done. Let those finish
+                // and report the earliest failure, independent of completion order.
+                next.store(count, std::memory_order_relaxed);
+                const std::scoped_lock lock(failure_mutex);
+                if (first < earliest) {
+                    earliest = first;
+                    failure = std::current_exception();
+                }
+                return;
+            }
+        }
+    });
+    if (failure) std::rethrow_exception(failure);
+}
+
 // calcInvKin_each: pose i solved from seed `seed_of(i)`. All solutions in one (S, N) array, pose
 // i's in rows offsets[i]:offsets[i + 1].
 template <class Seed>
@@ -227,17 +267,9 @@ std::pair<SolutionRows, SolutionOffsets> inv_kin_each(const tk::KinematicGroup& 
         nb::gil_scoped_release nogil;
         // A pose owns all its solutions. Compute offsets only after every pose has finished.
         std::vector<tk::IKSolutions> solutions(count);
-        batch::ranges(count, workers, batch::KINEMATICS_ROWS_PER_WORKER, [&](std::size_t begin, std::size_t end) {
-            const auto solve = [&](const tk::KinematicGroup& local) {
-                for (std::size_t i = begin; i < end; ++i)
-                    solutions[i] = local.calcInvKin(inputs[i], seed_of(i));
-            };
-            // KDL locks its solver for the whole iteration. The group's copy constructor
-            // clones the IK plugin, preserving its joint remapping and working frames.
-            if (end - begin == count)
-                solve(group);
-            else
-                solve(tk::KinematicGroup(group));
+        visit_ik_chunks(group, count, workers, [&](const tk::KinematicGroup& local, std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i)
+                solutions[i] = local.calcInvKin(inputs[i], seed_of(i));
         });
         for (std::size_t i = 0; i < count; ++i) {
             total += solutions[i].size();
@@ -614,6 +646,18 @@ NB_MODULE(kinematics, m) {
             });
         }, "tip_link_poses"_a, "working_frame"_a, "tip_link_id"_a, "seed"_a,
            nb::kw_only(), "threads"_a = 1, INV_KIN_EACH_DOC);
+
+    // Exercise the same solver copies and claims as calcInvKin_each with controlled
+    // delays and exceptions. No timing threshold or per-pose hooks in the real solve.
+    m.def("_visit_ik_chunks", [](const tk::KinematicGroup& group, std::size_t count, long threads,
+                                  const nb::callable& visit) {
+        const auto limit = batch::checked_threads(threads, "_visit_ik_chunks");
+        nb::gil_scoped_release release;
+        visit_ik_chunks(group, count, limit, [&](const tk::KinematicGroup&, std::size_t begin, std::size_t end) {
+            nb::gil_scoped_acquire acquire;
+            visit(begin, end);
+        });
+    });
 
     // ========== KinematicsPluginFactory ==========
     nb::class_<tk::KinematicsPluginFactory>(m, "KinematicsPluginFactory")

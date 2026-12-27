@@ -150,6 +150,7 @@ kinematics:
       release, the output arrays built after it.
   module:
     _visit_batch_ranges: A test rendezvous takes the GIL inside each range while the caller waits.
+    _visit_ik_chunks: A test visitor takes the GIL on a solver lane while the caller waits.
     checkKinematics: FK then IK for every working frame and tip link.
     calcManipulabilityVolume_each: One JacobiSVD per jacobian of an (M, 6, n) stack.
 

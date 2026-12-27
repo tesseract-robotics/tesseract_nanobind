@@ -545,9 +545,11 @@ usable CPU. `threads` limits how many can work on **this call**. Concurrent call
 different workers. [`ContactTestEach`](#keeping-the-workers-contacttesteach) retains its
 own pool and clones. [Task Composer](task-composer.md#run-a-pipeline) has its own executor.
 
-Kinematics and vector calls divide the input into contiguous ranges. They wait for every
-range and report the first failing range in input order. Contact queries use
-[dynamic scheduling](#contact-queries) because the cost varies by configuration.
+Forward kinematics, Jacobians and vector operations split the input into contiguous
+ranges. Inverse kinematics and [contact queries](#contact-queries) use dynamic
+scheduling because some configurations take longer than others. IK still returns
+solutions and offsets in pose order. If several poses fail, the call waits for
+work in progress and raises the first error in input order.
 Keep input arrays and the scene unchanged until the call returns. Other Python threads
 can run while the caller waits. More workers can cost more time on a busy machine.
 

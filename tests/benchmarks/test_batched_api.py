@@ -200,7 +200,8 @@ def test_native_batch_threads(benchmark, env, group, qs, name, threads):
 
 
 @pytest.mark.parametrize("threads", [1, 2, 4])
-def test_native_kdl_threads(benchmark, threads):
+@pytest.mark.parametrize("layout", ["uniform", "clustered"])
+def test_native_kdl_threads(benchmark, threads, layout):
     """Include cloning in the timed call. One shared KDL solver serializes its iterations."""
     env = Environment()
     root = get_tesseract_support_path() / "urdf"
@@ -210,13 +211,17 @@ def test_native_kdl_threads(benchmark, threads):
         TesseractSupportResourceLocator(),
     )
     group = env.getKinematicGroup("manipulator", "KDLInvKinChainLMA")
-    # At least 256 poses per worker so four workers get independent ranges.
+    # At least 256 poses per worker so all four lanes are active.
     count = 1024
     limits = group.getLimits().joint_limits
     joints = np.random.default_rng(563).uniform(*limits.T, size=(count, group.numJoints()))
     poses = group.calcFwdKin_each(joints, [TIP])[:, 0]
     seeds = joints * 0.9  # Close to the target, but still requires numerical iteration.
-    benchmark.group = f"IK with KDL LMA ({count} rows)"
+    if layout == "clustered":
+        # With a static four-way split only the first worker would need to iterate.
+        first_converged = count // 4
+        seeds[first_converged:] = joints[first_converged:]
+    benchmark.group = f"IK with KDL LMA ({layout}, {count} rows)"
     benchmark.extra_info.update(rows=count, threads=threads)
     benchmark(group.calcInvKin_each, poses, WORKING_FRAME, TIP, seeds, threads=threads)
 

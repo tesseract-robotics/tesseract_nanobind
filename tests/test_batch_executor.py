@@ -15,6 +15,7 @@ from tesseract_robotics.common import norm_each
 
 from .tesseract_collision.test_contact_test_each import CONFIGS, MOVING, _configurations, _scene
 from .tesseract_collision.test_contact_test_each_handle import _RecordThreads, _usable_cpus
+from .tesseract_environment.test_tesseract_environment import _fresh_env
 
 # Give each requested lane work, including a remainder to distribute.
 ROWS_PER_LANE = 1024
@@ -82,6 +83,39 @@ def test_range_errors_drain_all_work_and_raise_in_input_order() -> None:
         assert completed[0] != 0
     kinematics._visit_batch_ranges(ROWS, REQUESTED, lambda a, b: completed.remove(a))
     assert not completed
+
+
+def test_ik_balances_slow_poses_and_reports_the_first_failing_chunk() -> None:
+    """Hold the first chunk until a peer has reached the end of the stack."""
+    group = _fresh_env().getKinematicGroup("manipulator")
+    workers = min(REQUESTED, _usable_cpus())
+    last = threading.Event()
+    seen: list[tuple[int, int, int]] = []
+
+    def fail(begin: int, end: int) -> None:
+        if begin == 0 and workers > 1:
+            assert last.wait(RENDEZVOUS_SECONDS)
+        seen.append((begin, end, threading.get_native_id()))
+        if end == ROWS:
+            last.set()
+        if begin == 0 or end == ROWS:
+            raise ArithmeticError(f"pose {begin}")
+
+    with pytest.raises(ArithmeticError, match="^pose 0$"):
+        kinematics._visit_ik_chunks(group, ROWS, REQUESTED, fail)
+    ordered = sorted(seen)
+    assert ordered[0][0] == 0 and ordered[-1][1] == ROWS
+    assert [b for _, b, _ in ordered[:-1]] == [a for a, _, _ in ordered[1:]]
+    assert len({worker for _, _, worker in ordered}) <= workers
+    if workers > 1:
+        assert len(ordered) > workers
+        assert ordered[0][2] != ordered[-1][2]
+    else:
+        assert len(ordered) == 1
+
+    visited: list[int] = []
+    kinematics._visit_ik_chunks(group, ROWS, REQUESTED, lambda a, b: visited.extend(range(a, b)))
+    assert sorted(visited) == list(range(ROWS))
 
 
 @pytest.mark.timeout(60)
