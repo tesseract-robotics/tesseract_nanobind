@@ -137,6 +137,21 @@ struct ThreadCountError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
+struct UnregisteredCollisionObjectError : std::out_of_range {
+    using std::out_of_range::out_of_range;
+};
+
+// Bullet's Simple managers crash when asked to test a scene with no objects (#615).
+// An empty set of pose updates alone says nothing about contacts in the scene.
+inline bool empty_scene(const std::vector<tcommon::LinkId>& objects,
+                        const std::vector<tcommon::LinkId>& updates = {}) {
+    if (!objects.empty()) return false;
+    if (!updates.empty())
+        throw UnregisteredCollisionObjectError("Cannot update '" + updates.front().name() +
+                                               "': the contact manager has no registered collision objects");
+    return true;
+}
+
 // Puts link slot 1 in slot 0 and back: every two-slot field swaps, and the normal, which points
 // from slot 0 towards slot 1, is negated (exact). The same contact, described from the other body.
 inline void swap_slots(tc::ContactResult& c) {
@@ -465,6 +480,14 @@ public:
                   const tc::ContactRequest& request, contact_arrays::RowFields fields) {
         const std::scoped_lock lock(mutex_);
         synchronize(ids);
+        // Synchronize first so a handle drops its old clones when the last object disappears.
+        if (empty_scene(record_.objects(), ids)) {
+            stats_ = Stats{};
+            stats_.clones_built = clones_built_;
+            // Value initialization gives one zero offset per boundary, even for zero samples.
+            return { contact_arrays::ContactBuffers(0, fields),
+                     std::make_unique<std::int64_t[]>(configurations + 1), {} };
+        }
         ids_ = &ids;
         transforms_ = transforms;
         request_ = &request;
@@ -923,7 +946,8 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "copy. A Python validator reacquires it for each callback. To reuse clones and\n"
     "buffers between calls, keep a `ContactTestEach` handle.\n\n"
     "Args:\n"
-    "    ids: K object ids (LinkId or str); an id this manager does not hold is skipped.\n"
+    "    ids: K object ids (LinkId or str). A populated manager skips unknown ids. An empty\n"
+    "        manager requires no ids and returns empty contacts with M + 1 zero offsets.\n"
     "    transforms: (M, K, 4, 4) float64 world poses, translation in m; [m, k] is ids[k]'s pose\n"
     "        in configuration m.\n"
     "    request: The ContactRequest of every query.\n"
@@ -938,6 +962,7 @@ constexpr const char* CONTACT_TEST_EACH_DOC =
     "Raises:\n"
     "    TransformCountMismatchError: len(ids) is not transforms.shape[1].\n"
     "    NotRotationError: transforms[m, k] is not a rigid transform (named in the message).\n"
+    "    UnregisteredCollisionObjectError: ids supplied to an empty manager.\n"
     "    ThreadCountError: threads outside 1 to 1024.";
 
 constexpr const char* SWEEP_TEST_EACH_DOC =
@@ -948,7 +973,8 @@ constexpr const char* SWEEP_TEST_EACH_DOC =
     "as DiscreteContactManager.contactTest_each. Keep the manager and inputs unchanged until\n"
     "the call returns. The GIL is released for the batch, except for Python callbacks.\n\n"
     "Args:\n"
-    "    ids: K moving object IDs (LinkId or str), in column order.\n"
+    "    ids: K moving object IDs (LinkId or str), in column order. An empty manager requires\n"
+    "        no ids and returns empty contacts with M + 1 zero offsets.\n"
     "    starts: (M, K, 4, 4) float64 start poses in the world frame, translation in metres.\n"
     "    ends: (M, K, 4, 4) float64 end poses in the same frame and order.\n"
     "    request: ContactRequest used for every sweep.\n"
@@ -961,6 +987,7 @@ constexpr const char* SWEEP_TEST_EACH_DOC =
     "Raises:\n"
     "    TransformCountMismatchError: The sweep counts differ or either width differs from len(ids).\n"
     "    NotRotationError: A start or end pose is invalid. The message names its indices.\n"
+    "    UnregisteredCollisionObjectError: ids supplied to an empty manager.\n"
     "    ThreadCountError: threads outside 1 to 1024.";
 
 constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =

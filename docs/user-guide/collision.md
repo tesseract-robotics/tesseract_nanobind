@@ -156,6 +156,10 @@ for i in range(len(results)):
     print(f"{r.link_ids[0]} <-> {r.link_ids[1]}: distance = {r.distance:.4f} m")
 ```
 
+A discrete or continuous manager with no registered collision objects adds no contacts
+to the supplied `ContactResultMap`. Use a fresh map for each query. The [batched
+calls](batched.md#contact-queries) preserve the number of input rows even for an empty scene.
+
 ### Holding a `ContactResultVector` element
 
 `results[i]` is a reference into the vector, not a copy: `results[i].distance = d` changes
