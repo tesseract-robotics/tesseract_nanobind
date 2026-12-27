@@ -48,3 +48,5 @@ query again after moving a parked axis.
 
 `path.tcp_offset` is the resolved transform from `path.tcp_frame` to the tool.
 For a named offset, `path.tcp_offset_name` also records the requested name.
+For timed samples, [check joint and TCP rates](check-timing.md) on the
+original trajectory with the same working frame and tool.

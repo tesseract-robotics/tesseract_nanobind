@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NewType
@@ -13,6 +12,8 @@ from tesseract_robotics.common import LinkId, ManipulatorInfo
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector, real_joint_values
 from tesseract_robotics.planning._tcp_offset import resolve_tcp_offset
+from tesseract_robotics.planning._trajectory_time import Seconds as Seconds
+from tesseract_robotics.planning._trajectory_time import trajectory_time
 from tesseract_robotics.planning.composer import TrajectoryPoint
 from tesseract_robotics.planning.errors import (
     InvalidTrajectoryPointError,
@@ -24,7 +25,6 @@ from tesseract_robotics.planning.errors import (
 from tesseract_robotics.planning.transforms import Pose
 from tesseract_robotics.time_parameterization import RelativeTCPKinematics
 
-Seconds = NewType("Seconds", float)
 WorkingFramePose = NewType("WorkingFramePose", Pose)
 LinkToTCP = NewType("LinkToTCP", Pose)
 
@@ -53,20 +53,6 @@ class TCPPath:
     points: Sequence[TCPPathPoint]
 
 
-def _time(time: float | None, index: int) -> Seconds | None:
-    if time is None:
-        return None
-    if isinstance(time, bool) or not isinstance(time, (float, int, np.floating, np.integer)):
-        raise InvalidTrajectoryPointError(f"Expected a real time at index {index}")
-    try:
-        seconds = float(time)
-    except OverflowError as error:
-        raise InvalidTrajectoryPointError(f"Unrepresentable time at index {index}") from error
-    if not math.isfinite(seconds) or time < 0:
-        raise InvalidTrajectoryPointError(f"Invalid time at index {index}: {time!r} s")
-    return Seconds(seconds)
-
-
 def _sample(
     kin: RelativeTCPKinematics, names: list[str], state: TrajectoryPoint, index: int
 ) -> TCPPathPoint:
@@ -78,7 +64,7 @@ def _sample(
     except JointValueTypeError as error:
         raise JointValueTypeError(f"Invalid joint positions at index {index}: {error}") from error
     q = joint_vector(values, f"positions at index {index}", names, columns)
-    time = _time(state.time, index)
+    time = trajectory_time(state.time, index)
 
     pose = Pose(kin.calcPose(q))
     # A nonfinite parked axis can invalidate a pose even with finite group coordinates.
