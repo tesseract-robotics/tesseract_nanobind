@@ -2,6 +2,7 @@
 
 import math
 import sys
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -132,3 +133,35 @@ def test_calibration_rejects_keys_in_place_of_axis_values(entries: Any) -> None:
         JbiPulseCalibration.build(pulses_per_rad=entries, zero_pulses=[0] * 6)
     with pytest.raises(core.InvalidCalibrationError, match="ordered"):
         JbiPulseCalibration.build(pulses_per_rad=[1.0] * 6, zero_pulses=entries)
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize(
+    "ratio",
+    [Fraction(1, 10**400), 10**400, math.inf, math.nan, -0.0, "1"],
+    ids=["underflow", "overflow", "infinity", "nan", "zero", "string"],
+)
+def test_invalid_pulse_ratio_rejected_at_construction(direct: bool, ratio: Any) -> None:
+    make = JbiPulseCalibration if direct else JbiPulseCalibration.build
+    with pytest.raises(core.InvalidCalibrationError, match="pulses_per_rad"):
+        make(pulses_per_rad=(ratio, 1.0, 1.0, 1.0, 1.0, 1.0), zero_pulses=(0, 0, 0, 0, 0, 0))
+
+
+@pytest.mark.parametrize(
+    ("ratios", "zeros"),
+    [([1000.0] * 6, (0,) * 6), ((1000.0,) * 6, [0] * 6)],
+)
+def test_direct_calibration_rejects_mutable_columns(ratios: Any, zeros: Any) -> None:
+    with pytest.raises(core.InvalidCalibrationError, match="tuple"):
+        JbiPulseCalibration(ratios, zeros)
+
+
+def test_build_copies_calibration_before_emitting() -> None:
+    ratios = [1000.0] * 6
+    zeros = [0] * 6
+    calibration = JbiPulseCalibration.build(pulses_per_rad=ratios, zero_pulses=zeros)
+    ratios[0] = True
+    zeros[1] = 50
+    program = composite(joint_instruction([1.0] * 6, profile="DEFAULT"))
+    text = EMIT["jbi"](program, calibration=calibration).text
+    assert "C00000=1000,1000,1000,1000,1000,1000" in text.splitlines()
