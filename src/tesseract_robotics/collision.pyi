@@ -222,8 +222,9 @@ class ContactArrays:
 
     `ContactResultMap.to_arrays()` and `ContactResultVector.to_arrays()` preserve the
     container's order and the manager's choice of slot 0. `contactTest_each` and
-    `ContactTestEach.run` group rows by configuration and put the link whose name
-    sorts first in slot 0. Pass `full=True` to populate the optional batch fields.
+    `ContactTestEach.run` group rows by input sample and put the link whose name
+    sorts first in slot 0. Discrete queries populate the optional fields with
+    `full=True`. Continuous sweeps always populate every field.
 
     For row r, column k of each two-slot field describes `links[link_index[r, k]]`.
     `normal[r]` points from slot 0 towards slot 1. Each array owns its buffer, so the

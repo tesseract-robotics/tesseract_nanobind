@@ -222,8 +222,9 @@ inline void bind(nb::module_& m) {
         "Contact results as NumPy arrays with one row per contact in each populated field.\n\n"
         "`ContactResultMap.to_arrays()` and `ContactResultVector.to_arrays()` preserve the\n"
         "container's order and the manager's choice of slot 0. `contactTest_each` and\n"
-        "`ContactTestEach.run` group rows by configuration and put the link whose name\n"
-        "sorts first in slot 0. Pass `full=True` to populate the optional batch fields.\n\n"
+        "`ContactTestEach.run` group rows by input sample and put the link whose name\n"
+        "sorts first in slot 0. Discrete queries populate the optional fields with\n"
+        "`full=True`. Continuous sweeps always populate every field.\n\n"
         "For row r, column k of each two-slot field describes `links[link_index[r, k]]`.\n"
         "`normal[r]` points from slot 0 towards slot 1. Each array owns its buffer, so the\n"
         "data remains valid independently of the source results.")
