@@ -53,6 +53,8 @@ def emit_urscript(
         MissingConfigurationError: a FREESPACE Cartesian move without seed joints.
         InvalidLayoutError: invalid controller order.
         UncoordinatedTargetError: a target or seed does not match the axis order.
+        NonFiniteAxisValueError: an axis value is NaN or infinite.
+        InvalidSeedFieldError: a seed field has an invalid length or time.
         UnsupportedInstructionError: state waypoints, CIRCULAR Cartesian moves,
             tool changes, named signals,
             analog values outside `set_standard_analog_out`'s range.

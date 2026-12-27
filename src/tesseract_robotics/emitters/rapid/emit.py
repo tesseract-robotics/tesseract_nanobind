@@ -69,6 +69,8 @@ def emit_rapid(
             a `posture` solver.
         SingularPostureError: a seed lies exactly on a posture boundary.
         UncoordinatedTargetError: a target or seed does not match the axis order.
+        NonFiniteAxisValueError: an axis value is NaN or infinite.
+        InvalidSeedFieldError: a seed field has an invalid length or time.
         IdentifierError: a module, procedure or signal name is not legal RAPID.
     """
     ir = lower(composite, joint_order=joint_order, external_axes=external_axes)

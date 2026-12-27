@@ -10,8 +10,10 @@ distinct from `Metres` while both stay plain floats (so f-strings work).
 
 from __future__ import annotations
 
-from math import pi
+from math import isfinite, pi
 from typing import Final, NewType
+
+from .errors import InvalidDeclarationError
 
 Metres = NewType("Metres", float)
 Millimetres = NewType("Millimetres", float)
@@ -31,12 +33,20 @@ _DEG_PER_HALF_TURN: Final[float] = 180.0
 
 def to_millimetres(v: Metres) -> Millimetres:
     """Metres to millimetres (the unit most controller position fields want)."""
-    return Millimetres(v * MM_PER_M)
+    mm = Millimetres(v * MM_PER_M)
+    if not isfinite(mm):
+        raise InvalidDeclarationError(f"Value in millimetres must be finite, got {mm} from {v} m")
+    return mm
 
 
 def to_degrees(v: Radians) -> Degrees:
     """Radians to degrees (joint/orientation fields on most controllers)."""
-    return Degrees(v * _DEG_PER_HALF_TURN / pi)
+    degrees = Degrees(v * _DEG_PER_HALF_TURN / pi)
+    if not isfinite(degrees):
+        raise InvalidDeclarationError(
+            f"Value in degrees must be finite, got {degrees} from {v} rad"
+        )
+    return degrees
 
 
 def to_mm_per_s(v: MPerSec) -> MmPerSec:
