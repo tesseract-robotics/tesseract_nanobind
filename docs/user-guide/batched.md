@@ -2,7 +2,8 @@
 
 Pass a stack of configurations, poses or transforms to C++ in one call. Forward kinematics and
 Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics) and
-[discrete contact queries](#contact-queries) can return zero or many results per input. They
+[discrete contact queries](#contact-queries) and [independent sweeps](#independent-sweeps)
+can return zero or many results per input. They
 pack the results together and return `M + 1` offsets for `M` inputs. For example, counts of
 `[2, 0, 3]` give offsets `[0, 2, 2, 5]`. The middle input keeps its place.
 
@@ -11,6 +12,10 @@ than a Python loop over `calcFwdKin` and inverse kinematics ran **5.1× faster**
 calls also release the GIL. With 8 threads on one group, forward kinematics cost **85 ns a row against
 2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
 2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
+
+**One rule for every call below** — pass `threads=t` as a keyword to limit the number of
+workers computing independent samples. Omit it for one worker, or for the configured limit
+on a reusable handle. The inputs, row order and output shapes stay the same.
 
 | Call | In | Out | Single-sample equivalent |
 |---|---|---|---|
@@ -23,11 +28,14 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 | `Isometry3d.apply_points(p)` / `apply_directions(v)` | `(M, 3)` | `(M, 3)` | `self * p[m]` / the rotation applied to `v[m]` |
 | `apply_directions_each(T, v)` | `(M, 4, 4)`, `(M, 3)` | `(M, 3)` | `T[m]`'s rotation applied to `v[m]` |
 | `orthonormality_residual_each(T)`, `rotation_determinant_each(T)`, `norm_each(v)` | `(M, 4, 4)` / `(M, 3)` | `(M,)` | the single readout of row `m` |
-| `manager.setCollisionObjectsTransform(ids, T)` | `K` ids, `(K, 4, 4)` | sets one pose per object | the `(ids, list[Isometry3d])` overload on a discrete or continuous manager |
-| `ContactResultMap.to_arrays()` / `ContactResultVector.to_arrays()` | stored contacts | `ContactArrays` | one row per contact ([Collision](collision.md#reading-every-result-as-arrays)) |
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
 | `ContinuousContactManager.contactTest_each(ids, starts, ends, request, threads=t)` | `K` ids, two `(M, K, 4, 4)` arrays | full `ContactArrays` and `(M + 1,)` offsets | one [independent sweep](#independent-sweeps) from `starts[m]` to `ends[m]` |
-| `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+| `ContactTestEach.run(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+
+Two related calls operate on **one scene or result**. Neither takes `threads=`.
+`manager.setCollisionObjectsTransform(ids, T)` sets K objects in one scene from a
+`(K, 4, 4)` stack. [`results.to_arrays()`](collision.md#reading-every-result-as-arrays)
+converts one contact map or vector to `ContactArrays`.
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
 in the group calls. FK and Jacobians raise `KeyError` for links outside the group. IK and
@@ -333,9 +341,12 @@ for batch in batches:
 np.testing.assert_array_equal(np.concatenate(batch_counts), contact_counts)
 ```
 
-`run()` accepts the same inputs and `full` option as `contactTest_each`. Choose `threads`
-when constructing the handle. The handle keeps its manager alive. Each call checks for changes
-to the scene before workers start.
+`run()` accepts the same inputs and `full` option as `DiscreteContactManager.contactTest_each`.
+`checker.run(..., threads=t)` uses at most `min(t, checker.threads)` workers for both the
+queries and the copies. Passing 1 runs on the caller. Omitting `threads` or passing `None`
+uses the configured limit, even after a call with a different value.
+
+The handle keeps its manager alive and checks for scene changes before workers start.
 
 - If only world poses changed, the handle updates the existing clones. When `ids` changes,
   objects omitted from the new call return to their poses in the manager.
@@ -349,12 +360,13 @@ Keep the manager unchanged during a call. Calls on one handle run one at a time.
 different handles can run concurrently. A Python validator must never call `run()` on the
 handle that invoked it, because each call would wait for the other.
 
-`threads=None` is the CPUs the process may run on: its affinity mask on Linux (`taskset`, a
+At construction, `threads=None` uses the CPUs the process may run on. This is the affinity
+mask on Linux (`taskset`, a
 container's cpuset), the hardware concurrency elsewhere. CPU quotas (cgroup `cpu.max`,
 `docker --cpus`) are not seen; under one, pass `threads`. The one-shot `contactTest_each`
 defaults to `threads=1` and parallelises only when asked.
 
-When a handle runs a parallel batch with at least two chunks, two different workers take the
+When a handle uses at least two workers for two or more chunks, different workers take the
 first two chunks. The first worker starts immediately. If it finishes its chunk before a peer
 has claimed the second, it waits for that claim. All remaining chunks are scheduled dynamically.
 The one-shot call shares its pool with other calls, including nested calls, so its workers
@@ -508,8 +520,31 @@ one-shot call, 1.5× over the threaded loop and 2.5× over one thread, scaled do
 
 ## Split rows across threads
 
-The kinematics calls run their rows with the GIL released, so a thread pool that splits the rows
-into chunks runs them in parallel on the same group:
+Pass the same budget through the pipeline. Every overload takes `threads` as its first
+keyword-only argument. The range is 1 through 1024. An out-of-range value raises
+`tesseract_robotics.collision.ThreadCountError`, including for empty input.
+
+```python
+threads = 4
+jacobians = manip.calcJacobian_each(qs, "tool0", threads=threads)
+scores = calcManipulabilityVolume_each(jacobians, threads=threads)
+assert np.array_equal(scores, volumes)
+
+world = env.link_transforms_batch(manip.getJointIds(), qs, link_ids, threads=threads)
+_, direct = manager.contactTest_each(link_ids, world, request, threads=threads)
+_, reused = checker.run(link_ids, world, request, threads=threads)
+assert np.array_equal(direct, reused)
+```
+
+The limit includes the calling thread when it computes rows. Kinematics and vector calls
+divide the input into contiguous ranges. Small inputs run inline, with a higher threshold
+for inexpensive operations such as `norm_each`. Contact queries use the dynamic scheduling
+described [above](#contact-queries). More workers can cost more time on small inputs or a
+busy machine.
+
+If you already split the input in a Python thread pool, keep the inner calls at their default
+of one worker to avoid multiplying the worker counts. Kinematics releases the GIL, so the
+chunks can run in parallel on the same group.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor

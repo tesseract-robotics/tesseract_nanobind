@@ -182,7 +182,7 @@ class JointGroup:
 
     def checkJoints(self, vec: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> bool: ...
 
-    def calcFwdKin_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_ids: Sequence[tesseract_robotics.common.LinkId | str]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C')]:
+    def calcFwdKin_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_ids: Sequence[tesseract_robotics.common.LinkId | str], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C')]:
         """
         Forward kinematics at each row of joint_angles: the poses of link_ids, stacked.
 
@@ -192,6 +192,7 @@ class JointGroup:
         Args:
             joint_angles: (M, N) float64, one configuration per row in group joint order.
             link_ids: The L links to report (LinkId or str).
+            threads: Maximum workers, 1 to 1024. Defaults to 1.
 
         Returns:
             (M, L, 4, 4) float64 poses in the group's base frame (translation in m).
@@ -202,16 +203,16 @@ class JointGroup:
         """
 
     @overload
-    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str, *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
 
     @overload
-    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
 
     @overload
-    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str, *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]: ...
 
     @overload
-    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]:
+    def calcJacobian_each(self, joint_angles: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], base_link_id: tesseract_robotics.common.LinkId | str, link_id: tesseract_robotics.common.LinkId | str, link_point: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C')]:
         """
         Jacobian at each row of joint_angles, stacked.
 
@@ -221,6 +222,7 @@ class JointGroup:
 
         Args:
             joint_angles: (M, N) float64, one configuration per row in group joint order.
+            threads: Maximum workers, 1 to 1024. Defaults to 1.
 
         Returns:
             (M, 6, N) float64 jacobians, linear rows 0-2 over angular rows 3-5.
@@ -249,10 +251,10 @@ class KinematicGroup(JointGroup):
     def getInverseKinematics(self) -> InverseKinematics: ...
 
     @overload
-    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]: ...
+    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float], *, threads: int = 1) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]: ...
 
     @overload
-    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]]) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+    def calcInvKin_each(self, tip_link_poses: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], working_frame: tesseract_robotics.common.LinkId | str, tip_link_id: tesseract_robotics.common.LinkId | str, seed: Annotated[NDArray[numpy.float64], dict(shape=(None, None), writable=False)] | Sequence[Sequence[float]], *, threads: int = 1) -> tuple[Annotated[NDArray[numpy.float64], dict(shape=(None, None), order='C')], Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """
         Inverse kinematics of each pose of a stack, all solutions in one array.
 
@@ -268,6 +270,7 @@ class KinematicGroup(JointGroup):
             working_frame: The frame the poses are given in (LinkId or str).
             tip_link_id: The link the poses place (LinkId or str).
             seed: (N,) seed for every pose, or (M, N) one seed per pose.
+            threads: Maximum workers, 1 to 1024. Defaults to 1.
 
         Returns:
             (solutions, offsets): the (S, N) solutions in group joint order and the (M + 1,) int64
@@ -488,7 +491,7 @@ def calcManipulabilityVolume(jacobian: Annotated[NDArray[numpy.float64], dict(sh
         NonFiniteJacobianError: jacobian has a NaN or infinite entry.
     """
 
-def calcManipulabilityVolume_each(jacobians: Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C', writable=False)]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+def calcManipulabilityVolume_each(jacobians: Annotated[NDArray[numpy.float64], dict(shape=(None, 6, None), order='C', writable=False)], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
     """
     Yoshikawa manipulability of each jacobian of a stack.
 
@@ -497,6 +500,7 @@ def calcManipulabilityVolume_each(jacobians: Annotated[NDArray[numpy.float64], d
     Args:
         jacobians: (M, 6, n) stack. A C-contiguous float64 array is read in place; any other
             layout or dtype is converted first.
+        threads: Maximum workers, 1 to 1024. Defaults to 1.
 
     Returns:
         The (M,) volumes.

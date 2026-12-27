@@ -160,13 +160,13 @@ class Isometry3d:
     @overload
     def __mul__(self, arg: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float], /) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')]: ...
 
-    def apply_points(self, points: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
+    def apply_points(self, points: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
 
-    def apply_directions(self, vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
+    def apply_directions(self, vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
 
-    def compose_each(self, transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C')]: ...
+    def compose_each(self, transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C')]: ...
 
-    def precompose_each(self, transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C')]: ...
+    def precompose_each(self, transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C')]: ...
 
     def translate(self, vec: Annotated[NDArray[numpy.float64], dict(shape=(3), order='C')] | Sequence[float]) -> Isometry3d: ...
 
@@ -352,7 +352,7 @@ class AngleAxisd:
 
     def __repr__(self) -> str: ...
 
-def apply_directions_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
+def apply_directions_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]: ...
 
 class NotRotationError(ValueError):
     """
@@ -385,17 +385,17 @@ def determinant(matrix: Annotated[NDArray[numpy.float64], dict(shape=(3, 3), ord
     The determinant of a 3x3 matrix: +1 for a rotation, -1 for a reflection.
     """
 
-def orthonormality_residual_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+def orthonormality_residual_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
     """
     max|RᵀR − I| of the rotation block of each transform of an (M, 4, 4) stack, (M,); row i is bitwise orthonormality_residual(stack[i, :3, :3]).
     """
 
-def rotation_determinant_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+def rotation_determinant_each(transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, 4, 4), order='C', writable=False)], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
     """
     The determinant of the rotation block of each transform of an (M, 4, 4) stack, (M,); row i is bitwise determinant(stack[i, :3, :3]).
     """
 
-def norm_each(vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]]) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
+def norm_each(vectors: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), writable=False)] | Sequence[Sequence[float]], *, threads: int = 1) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
     """The Euclidean norm of each row of an (N, 3) array, (N,)."""
 
 class Hyperplane3d:

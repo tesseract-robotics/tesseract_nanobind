@@ -29,6 +29,7 @@
 // (makeCastCollisionObject) and each Coal clone builds its own cast objects. The mutable relative
 // motion belongs to these wrappers, not the underlying geometry.
 
+#include "batch_threads.h"
 #include "contact_arrays.h"
 #include "tesseract_nb.h"
 #include "transform_stack.h"
@@ -68,9 +69,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(__linux__)
-#include <sched.h>
-#endif
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
@@ -118,19 +116,12 @@ constexpr std::size_t RETAINED_ROWS_PER_WORKER = std::size_t{ 1 } << 16;
 // two-socket servers have 512), and below where std::thread creation runs into default per-process
 // thread limits; a typo such as threads=100000 is refused instead of reaching tf::Executor, whose
 // constructor can terminate the process when a thread fails to start with others already running.
-constexpr long THREADS_MAX = 1024;
+using batch::THREADS_MAX;
 
 // The CPUs this process may run on: the affinity mask on Linux (taskset, cpusets, a container's
 // cpuset), else the hardware concurrency; 0 where neither is known. CPU quotas (cgroup cpu.max,
 // docker --cpus) are not seen: under a quota pass threads explicitly.
-inline std::size_t usable_cpus() {
-#if defined(__linux__)
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    if (sched_getaffinity(0, sizeof(set), &set) == 0) return static_cast<std::size_t>(CPU_COUNT(&set));
-#endif
-    return std::thread::hardware_concurrency();
-}
+using batch::usable_cpus;
 
 // contactTest_each or ContactTestEach got threads < 1.
 struct ThreadCountError : std::invalid_argument {
@@ -462,7 +453,7 @@ public:
     // Every configuration, then every row into new buffers. ids and request are the caller's and
     // outlive the call. Each endpoint has configurations * ids.size() row-major 4x4 matrices.
     Collected run(const std::vector<tcommon::LinkId>& ids, Transforms transforms, std::size_t configurations,
-                  const tc::ContactRequest& request, contact_arrays::RowFields fields) {
+                  const tc::ContactRequest& request, contact_arrays::RowFields fields, std::size_t max_threads) {
         const std::scoped_lock lock(mutex_);
         synchronize(ids);
         ids_ = &ids;
@@ -477,12 +468,13 @@ public:
         failed_ = false;
         collected_.reset();
         tested_ = Clock::time_point{};
-        const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || lanes_ == 1;
+        const std::size_t call_lanes = (std::min)(lanes_, max_threads);
+        const bool inline_call = configurations < INLINE_BELOW_CONFIGURATIONS || call_lanes == 1;
         // Lanes that can get work: one per chunk at most (a guided claim is a chunk or more).
         // For a nonempty batch, count the first chunk separately so even SIZE_MAX cannot wrap the sum.
         active_lanes_ = configurations == 0 ? 0
                         : inline_call       ? 1
-                                            : (std::min)(lanes_, 1 + (configurations - 1) / chunk_);
+                                            : (std::min)(call_lanes, 1 + (configurations - 1) / chunk_);
         build_clones();
         started_ = Clock::now();
         if (inline_call) {
@@ -600,7 +592,9 @@ private:
         tf::Task numbering = flow_->emplace([this] { number(); });
         for (std::size_t l = 0; l < lanes_; ++l) {
             tf::Task tests = flow_->emplace([this, l] { run_tests(l); });
-            tf::Task copies = flow_->emplace([this] { run_copies(); });
+            tf::Task copies = flow_->emplace([this, l] {
+                if (l < active_lanes_) run_copies();
+            });
             tests.precede(numbering);
             numbering.precede(copies);
         }
@@ -1000,7 +994,9 @@ constexpr const char* CONTACT_TEST_EACH_CLASS_DOC =
 
 constexpr const char* CONTACT_TEST_EACH_RUN_DOC =
     "Contact test at each of M configurations, on the kept workers and clones.\n\n"
-    "Same arguments, result and errors as DiscreteContactManager.contactTest_each, without\n"
-    "`threads` (the handle's).";
+    "Same arguments, result and errors as DiscreteContactManager.contactTest_each.\n"
+    "Omit `threads` or pass None to use the configured workers. A value from 1 to 1024\n"
+    "limits this call to at most that many workers. It cannot enlarge the pool or change\n"
+    "the default for later calls.";
 
 }  // namespace contact_test_each

@@ -2,8 +2,8 @@ name: ThreadSanitizer
 
 # contactTest_each runs its configurations on worker threads with the GIL released, each on its
 # own clone of the manager. This job builds the bindings with clang and -fsanitize=thread and
-# runs the discrete, handle and continuous batch tests, so a data race in the batched path
-# (shared scratch, a clone read while another thread writes it, the row gather) fails the run.
+# runs the batch tests, so a data race in the worker paths (shared scratch, a clone read while
+# another thread writes it, the row gather) fails the run.
 #
 # Only the bindings are instrumented. The native stack (tesseract, Coal, Bullet, FCL) and CPython
 # are not: a race inside them is not seen, and synchronisation they do (the GIL hand-over) is not
@@ -14,9 +14,14 @@ name: ThreadSanitizer
 on:
   pull_request:
     paths: &tsan-paths
+      - 'src/bindings/batch_threads.h'
+      - 'src/bindings/common_eigen.cpp'
+      - 'src/bindings/environment.cpp'
+      - 'src/bindings/kinematics.cpp'
       - 'src/bindings/collision.cpp'
       - 'src/bindings/contact_arrays.h'
       - 'src/bindings/contact_test_each.h'
+      - 'tests/test_batch_threads.py'
       - 'tests/tesseract_collision/test_contact_test_each.py'
       - 'tests/tesseract_collision/test_contact_test_each_handle.py'
       - 'tests/tesseract_collision/test_continuous_contact_test_each.py'
@@ -138,7 +143,7 @@ jobs:
     # log_path (tsan.<pid>), not stderr: pytest's fd capture holds stderr, and the abort comes
     # before pytest prints it. The runtime is found by name in clang's resource directory (its
     # two layouts: per-arch file or per-target dir).
-    - name: test_contact_test_each under TSAN
+    - name: Batched API under TSAN
       shell: bash
       working-directory: tesseract_nanobind
       env:
@@ -158,6 +163,7 @@ jobs:
         from pathlib import Path
         import pytest
         rc = pytest.main(["-p", "no:cacheprovider",
+                          "tests/test_batch_threads.py",
                           "tests/tesseract_collision/test_contact_test_each.py",
                           "tests/tesseract_collision/test_contact_test_each_handle.py",
                           "tests/tesseract_collision/test_continuous_contact_test_each.py"])

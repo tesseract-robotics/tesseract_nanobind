@@ -361,7 +361,7 @@ class TransformCountMismatchError(ValueError):
 
 class ThreadCountError(ValueError):
     """
-    contactTest_each or ContactTestEach got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
+    A batch got threads outside 1 to 1024, or ContactTestEach found no usable CPU count to default to.
     """
 
 class EmptyContactResultsError(ValueError):
@@ -988,12 +988,14 @@ class ContactTestEach:
     def retained_rows(self) -> int:
         """Rows a worker may hold in one call and keep reserved for the next."""
 
-    def run(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
+    def run(self, ids: Sequence[tesseract_robotics.common.LinkId | str], transforms: Annotated[NDArray[numpy.float64], dict(shape=(None, None, 4, 4), order='C', writable=False)], request: ContactRequest, *, threads: int | None = None, full: bool = False) -> tuple[ContactArrays, Annotated[NDArray[numpy.int64], dict(shape=(None,), order='C')]]:
         """
         Contact test at each of M configurations, on the kept workers and clones.
 
-        Same arguments, result and errors as DiscreteContactManager.contactTest_each, without
-        `threads` (the handle's).
+        Same arguments, result and errors as DiscreteContactManager.contactTest_each.
+        Omit `threads` or pass None to use the configured workers. A value from 1 to 1024
+        limits this call to at most that many workers. It cannot enlarge the pool or change
+        the default for later calls.
         """
 
     chunk: int = 8

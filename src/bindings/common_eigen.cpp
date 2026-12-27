@@ -4,6 +4,7 @@
  */
 
 #include "common_bindings.h"
+#include "batch_threads.h"
 #include "transform_stack.h"
 
 #include <cmath>
@@ -263,52 +264,56 @@ void bind_eigen_geometry(nb::module_& m) {
         // by nanobind first. The result is a new array. A (3,) input raises
         // TypeError: the single point is `iso * p`.
         .def("apply_points", [](const Eigen::Isometry3d& self,
-                                const Eigen::Ref<const PointsRowMajor>& points) -> PointsRowMajor {
+                                const Eigen::Ref<const PointsRowMajor>& points, long threads) -> PointsRowMajor {
+            const auto workers = batch::checked_threads(threads, "apply_points");
             const Eigen::Map<const Eigen::Matrix3Xd, 0, Eigen::OuterStride<>> columns(
                 points.data(), 3, points.rows(), Eigen::OuterStride<>(points.outerStride()));
             PointsRowMajor mapped(points.rows(), 3);
             Eigen::Map<Eigen::Matrix3Xd> out(mapped.data(), 3, mapped.rows());
-            for (Eigen::Index i = 0; i < out.cols(); ++i) {
+            batch::rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
                 out.col(i) = self * Eigen::Vector3d(columns.col(i));
-            }
+            });
             return mapped;
-        }, "points"_a)
+        }, "points"_a, nb::kw_only(), "threads"_a = 1)
         // Rotation only: the same isometry with its translation zeroed, so a
         // direction runs the scalar sequence a point does (Eigen fuses the
         // translation into the product; `linear() * v` alone rounds differently).
         .def("apply_directions", [](const Eigen::Isometry3d& self,
-                                    const Eigen::Ref<const PointsRowMajor>& vectors) -> PointsRowMajor {
+                                    const Eigen::Ref<const PointsRowMajor>& vectors, long threads) -> PointsRowMajor {
+            const auto workers = batch::checked_threads(threads, "apply_directions");
             const Eigen::Map<const Eigen::Matrix3Xd, 0, Eigen::OuterStride<>> columns(
                 vectors.data(), 3, vectors.rows(), Eigen::OuterStride<>(vectors.outerStride()));
             PointsRowMajor mapped(vectors.rows(), 3);
             Eigen::Isometry3d rotation = self;
             rotation.translation().setZero();
             Eigen::Map<Eigen::Matrix3Xd> out(mapped.data(), 3, mapped.rows());
-            for (Eigen::Index i = 0; i < out.cols(); ++i) {
+            batch::rows(out.cols(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index i) {
                 out.col(i) = rotation * Eigen::Vector3d(columns.col(i));
-            }
+            });
             return mapped;
-        }, "vectors"_a)
+        }, "vectors"_a, nb::kw_only(), "threads"_a = 1)
         // `self * Isometry3d(stack[i])` for every transform of an (M, 4, 4) stack, in one call:
         // row i is bitwise the single product.
-        .def("compose_each", [](const Eigen::Isometry3d& self, const TransformStackIn& stack) {
+        .def("compose_each", [](const Eigen::Isometry3d& self, const TransformStackIn& stack, long threads) {
+            const auto workers = batch::checked_threads(threads, "compose_each");
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
-            for (std::size_t i = 0; i < m; ++i) {
+            batch::rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
                 Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (self * stack_isometry(stack, i)).matrix();
-            }
+            });
             return out;
-        }, "transforms"_a)
+        }, "transforms"_a, nb::kw_only(), "threads"_a = 1)
         // `Isometry3d(stack[i]) * self` for every transform of an (M, 4, 4) stack: `compose_each`
         // with self on the right ("pre" as in `pretranslate`); row i is bitwise the single product.
-        .def("precompose_each", [](const Eigen::Isometry3d& self, const TransformStackIn& stack) {
+        .def("precompose_each", [](const Eigen::Isometry3d& self, const TransformStackIn& stack, long threads) {
+            const auto workers = batch::checked_threads(threads, "precompose_each");
             const std::size_t m = stack.shape(0);
             TransformStackOut out = new_transform_stack(m);
-            for (std::size_t i = 0; i < m; ++i) {
+            batch::rows(m, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
                 Eigen::Map<RowMajor4d>(out.data() + 16 * i) = (stack_isometry(stack, i) * self).matrix();
-            }
+            });
             return out;
-        }, "transforms"_a)
+        }, "transforms"_a, nb::kw_only(), "threads"_a = 1)
         // In-place composition mutators. Return self so callers can chain
         // (`iso.translate(v).rotate(q)`), matching Eigen's fluent C++ API.
         //
@@ -669,20 +674,21 @@ void bind_eigen_geometry(nb::module_& m) {
     // Row i of an (M, 3) array rotated by transform i of an (M, 4, 4) stack: bitwise
     // `Isometry3d(stack[i]).apply_directions(vectors[i:i + 1])[0]`, without M Python calls.
     m.def("apply_directions_each", [](const TransformStackIn& stack,
-                                      const Eigen::Ref<const PointsRowMajor>& vectors) -> PointsRowMajor {
+                                      const Eigen::Ref<const PointsRowMajor>& vectors, long threads) -> PointsRowMajor {
+        const auto workers = batch::checked_threads(threads, "apply_directions_each");
         const std::size_t count = stack.shape(0);
         if (static_cast<Eigen::Index>(count) != vectors.rows())
             throw std::invalid_argument("apply_directions_each: " + std::to_string(count) + " transforms but " +
                                         std::to_string(vectors.rows()) + " vector rows");
         PointsRowMajor rotated(vectors.rows(), 3);
-        for (std::size_t i = 0; i < count; ++i) {
+        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             Eigen::Isometry3d rotation = stack_isometry(stack, i);
             rotation.translation().setZero();
             rotated.row(static_cast<Eigen::Index>(i)) =
                 (rotation * Eigen::Vector3d(vectors.row(static_cast<Eigen::Index>(i)).transpose())).transpose();
-        }
+        });
         return rotated;
-    }, "transforms"_a, "vectors"_a);
+    }, "transforms"_a, "vectors"_a, nb::kw_only(), "threads"_a = 1);
 
     // ========== nearest_rotation ==========
     nb::exception<NotRotationError>(m, "NotRotationError", PyExc_ValueError)
@@ -704,27 +710,36 @@ void bind_eigen_geometry(nb::module_& m) {
           "max|RᵀR − I| of a 3x3 matrix, dimensionless: 0 for an exact rotation.");
     m.def("determinant", [](const Eigen::Matrix3d& r) { return r.determinant(); }, "matrix"_a,
           "The determinant of a 3x3 matrix: +1 for a rotation, -1 for a reflection.");
-    m.def("orthonormality_residual_each", [](const TransformStackIn& stack) {
+    m.def("orthonormality_residual_each", [](const TransformStackIn& stack, long threads) {
+        const auto workers = batch::checked_threads(threads, "orthonormality_residual_each");
         const std::size_t count = stack.shape(0);
         Eigen::VectorXd residual(static_cast<Eigen::Index>(count));
-        for (std::size_t i = 0; i < count; ++i)
+        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             residual(static_cast<Eigen::Index>(i)) = orthonormality_residual(stack_rotation(stack, i));
+        });
         return residual;
-    }, "transforms"_a,
+    }, "transforms"_a, nb::kw_only(), "threads"_a = 1,
           "max|RᵀR − I| of the rotation block of each transform of an (M, 4, 4) stack, (M,); row i is "
           "bitwise orthonormality_residual(stack[i, :3, :3]).");
-    m.def("rotation_determinant_each", [](const TransformStackIn& stack) {
+    m.def("rotation_determinant_each", [](const TransformStackIn& stack, long threads) {
+        const auto workers = batch::checked_threads(threads, "rotation_determinant_each");
         const std::size_t count = stack.shape(0);
         Eigen::VectorXd det(static_cast<Eigen::Index>(count));
-        for (std::size_t i = 0; i < count; ++i)
+        batch::rows(count, workers, batch::TRANSFORM_ROWS_PER_WORKER, [&](std::size_t i) {
             det(static_cast<Eigen::Index>(i)) = stack_rotation(stack, i).determinant();
+        });
         return det;
-    }, "transforms"_a,
+    }, "transforms"_a, nb::kw_only(), "threads"_a = 1,
           "The determinant of the rotation block of each transform of an (M, 4, 4) stack, (M,); row i "
           "is bitwise determinant(stack[i, :3, :3]).");
-    m.def("norm_each", [](const Eigen::Ref<const PointsRowMajor>& vectors) -> Eigen::VectorXd {
-        return vectors.rowwise().norm();
-    }, "vectors"_a, "The Euclidean norm of each row of an (N, 3) array, (N,).");
+    m.def("norm_each", [](const Eigen::Ref<const PointsRowMajor>& vectors, long threads) -> Eigen::VectorXd {
+        const auto workers = batch::checked_threads(threads, "norm_each");
+        Eigen::VectorXd norms(vectors.rows());
+        batch::ranges(vectors.rows(), workers, batch::VECTOR_ROWS_PER_WORKER, [&](Eigen::Index begin, Eigen::Index end) {
+            norms.segment(begin, end - begin) = vectors.middleRows(begin, end - begin).rowwise().norm();
+        });
+        return norms;
+    }, "vectors"_a, nb::kw_only(), "threads"_a = 1, "The Euclidean norm of each row of an (N, 3) array, (N,).");
 
     // ========== Hyperplane3d ==========
     // Plane in 3D as {x : normal · x + offset = 0}. Bound before
