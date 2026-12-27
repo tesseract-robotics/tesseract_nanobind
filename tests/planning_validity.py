@@ -13,12 +13,12 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
 from tesseract_robotics.collision import (
@@ -35,6 +35,10 @@ from tesseract_robotics.scene_graph import JointType
 # Slack on a joint limit (rad). The planners enforce limits as optimizer constraints, which
 # trajopt's sco solver satisfies to its constraint tolerance, cnt_tolerance = 1e-4.
 JOINT_LIMIT_TOL_RAD = 1e-4
+
+# Match the solver's hard-constraint tolerance, 1e-4 in each axis's native units.
+JOINT_START_TOL_RAD = 1e-4
+JOINT_START_TOL_M = 1e-4
 
 # Distance of the last state from a joint goal (rad, per joint). A joint goal is a hard
 # constraint in every pipeline, so the same cnt_tolerance applies.
@@ -160,6 +164,29 @@ def _check_goal(
         )
 
 
+def _check_start(
+    robot: Robot, first: NDArray[np.float64], names: list[str], start: Mapping[str, float]
+) -> None:
+    if start.keys() != set(names):
+        raise TrajectoryInvalidError(
+            f"joint start has missing joints {sorted(set(names) - start.keys())} "
+            f"and extra joints {sorted(start.keys() - set(names))}"
+        )
+    for name, actual in zip(names, first, strict=True):
+        expected = start[name]
+        if not np.isfinite(expected):
+            raise TrajectoryInvalidError(f"joint start has a non-finite position for {name}")
+        prismatic = robot.env.getJoint(name).type == JointType.PRISMATIC
+        tolerance = JOINT_START_TOL_M if prismatic else JOINT_START_TOL_RAD
+        unit = "m" if prismatic else "rad"
+        error = abs(float(actual) - expected)
+        if error > tolerance:
+            raise TrajectoryInvalidError(
+                f"first state misses the joint start at {name} by {error:.2e} {unit} "
+                f"(tolerance {tolerance:.0e} {unit}): {actual:.6f} vs {expected:.6f}"
+            )
+
+
 def assert_trajectory_valid(
     robot: Robot,
     result: PlannedPath,
@@ -167,6 +194,7 @@ def assert_trajectory_valid(
     *,
     group: str = "manipulator",
     check_collision: bool = True,
+    start: Mapping[str, float] | None = None,
 ) -> None:
     """Check a planning result against the regression criteria.
 
@@ -183,6 +211,8 @@ def assert_trajectory_valid(
         goal: Where the last state must be; None skips the goal check.
         group: Kinematic group the trajectory moves.
         check_collision: Run the continuous collision check.
+        start: Independent requested first state keyed by joint name, in rad or m.
+            None keeps endpoint validation limited to the supplied goal.
 
     Raises:
         TrajectoryInvalidError: a check failed; the message names the first violation.
@@ -198,13 +228,26 @@ def assert_trajectory_valid(
                 f"state {index} has joints {list(point.joint_names)}, group '{group}' has "
                 f"{expected_names}"
             )
+        if point.positions.shape != (len(expected_names),):
+            raise TrajectoryInvalidError(
+                f"state {index} has positions of shape {point.positions.shape}, "
+                f"expected ({len(expected_names)},)"
+            )
     positions = np.array([point.positions for point in result.trajectory])
     if not np.all(np.isfinite(positions)):
         raise TrajectoryInvalidError("trajectory holds non-finite joint positions")
 
+    if start is not None:
+        _check_start(robot, positions[0], expected_names, start)
+
     violation = _joint_limit_violation(robot, group, positions)
     if violation is not None:
         raise TrajectoryInvalidError(violation)
+
+    # A stationary request may have one waypoint. A zero-length segment lets the
+    # continuous checker test contacts at that pose.
+    if len(positions) == 1:
+        positions = np.repeat(positions, 2, axis=0)
 
     if check_collision:
         config = CollisionCheckConfig()
@@ -234,12 +277,12 @@ def assert_trajectory_valid(
             else:
                 units = "in joint space (angles in rad, translations in m)"
 
-            start = substep.substep
+            interval = substep.substep
             count = segment.total_substeps
             raise TrajectoryInvalidError(
                 f"{manager.getName()} {config.type.name} cast reported contact for "
                 f"{link_a.name()} / {link_b.name()} at segment {segment.step} (zero-based), "
-                f"subinterval [{start}/{count}, {start + 1}/{count}] of the segment, "
+                f"subinterval [{interval}/{count}, {interval + 1}/{count}] of the segment, "
                 f"step limit {config.longest_valid_segment_length:.12g} {units}, "
                 f"checked step {checked_step:.12g} {units}, "
                 f"pair margin {margin:.12g} m, "
