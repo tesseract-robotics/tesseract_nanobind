@@ -50,17 +50,24 @@ pixi run python tests/benchmarks/plot_benchmarks.py results.json
 
 On Linux and macOS, `pixi run bench-plan-each` writes CSV. Each combination of
 pipeline, request count and API runs in a fresh process. The first call includes
-lazy executor creation. Seven more calls reuse that executor. Timing covers
-preparing, running and collecting the plans. Scene construction, plugin factory
-loading and path validation happen outside the timer.
+lazy executor creation. Seven more calls reuse that executor. The scalar row sums
+the wall time of its `plan` calls. The batch row measures one blocking `plan_each`
+call. Both include submitting and collecting results. Program construction,
+scene capture, plugin factory loading and path validation stay outside the timer.
 
 The scalar loop and `plan_each` both have four Task Composer workers. Each OMPL
 request uses one RRTConnect planner, a one-second limit and the first solution.
 The fixture blocks one target in the correctness tests. The timed requests use
-only clear targets. Each result must reach its own start and goal, respect joint
-order and limits and pass the continuous collision check. A bad path fails the run.
+only clear targets. Each result must reach its own named start and goal, respect
+joint order and limits, and pass the configured segment casts. Both the CSV and
+pytest benchmark use the same checks. A failed request preserves its slot. The
+other independent requests are still checked.
 
-`valid_per_s` is the number of validated plans divided by elapsed planning time.
+`valid_per_s` divides the valid count by `elapsed_solve_s`, including time spent
+on failed requests. `success_fraction` divides it by `attempted`. The `failures`
+and `timeouts` counts are disjoint. If a batch call raises before returning any
+slots, all submitted requests count as unsuccessful. The CSV retains both phases
+and the process exits with the failing case, round and diagnostic.
 `peak_mib` is the process high-water resident memory through each phase, including
 setup, native libraries and validation. The repeated phase includes the earlier peak.
 

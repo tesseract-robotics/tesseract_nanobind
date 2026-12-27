@@ -16,10 +16,12 @@ import pytest
 
 from tesseract_robotics.planning import TaskComposer
 
-from .plan_each_cases import CLEAR, WORKERS, make_scene, planning_call, validate_path
+from .plan_each_cases import CLEAR, WORKERS, checked_planning_call, make_scene
 from .planning_cases import EXAMPLES, FREESPACE_EXAMPLES, Case
 from .planning_measurements import PlanningBenchmark, PlanningRound, benchmark_plans, solve_timer
 from .planning_requests import check_plans
+
+pytestmark = pytest.mark.benchmark(timer=solve_timer)
 
 
 @pytest.fixture(scope="module")
@@ -28,7 +30,6 @@ def composer() -> TaskComposer:
     return TaskComposer.from_config()
 
 
-@pytest.mark.benchmark(timer=solve_timer)
 class TestExampleBenchmarks:
     """Benchmark planning examples with default settings."""
 
@@ -44,18 +45,17 @@ class TestExampleBenchmarks:
 @pytest.mark.parametrize("pipeline", ["TrajOptPipeline", "OMPLPipeline"])
 @pytest.mark.parametrize("count", [1, len(CLEAR)])
 @pytest.mark.parametrize("batched", [False, True], ids=["plan", "plan_each"])
-def test_independent_plans(benchmark, pipeline, count, batched):
+def test_independent_plans(
+    benchmark: PlanningBenchmark, pipeline: str, count: int, batched: bool
+) -> None:
     """Same scene, requests, profiles and worker budget for both entry points."""
     robot = make_scene()
     requests = CLEAR[:count]
-    run = planning_call(robot, pipeline, requests, batched=batched)
-    results = benchmark(run)
-    for request, result in zip(requests, results, strict=True):
-        validate_path(robot, result, request)
+    run = checked_planning_call(robot, pipeline, requests, batched=batched)
     benchmark.extra_info.update(requests=count, workers=WORKERS, pipeline=pipeline)
+    benchmark_plans(benchmark, run)
 
 
-@pytest.mark.benchmark(timer=solve_timer)
 class TestOMPLScaling:
     """Benchmark the freespace examples with OMPL parallel planners at different CPU counts.
 
