@@ -18,7 +18,7 @@ Edits made directly to a scene graph are not commands, so they do not change the
 from __future__ import annotations
 
 import threading
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from typing import NewType
 
@@ -96,17 +96,17 @@ class Contact:
     __hash__ = None  # type: ignore[assignment]
 
 
-def _canonical_contacts(
+def _ordered_contacts(
     arrays: ContactArrays, names: list[str], start: int = 0, stop: int | None = None
-) -> tuple[Contact, ...]:
-    """A contact-array slice sorted by link pair and then by shape index.
+) -> Iterator[tuple[Contact, int, int, int]]:
+    """Canonical contacts with their original row and slots for link-specific cast data.
 
     The shape indices are exact, so numeric noise cannot reorder contacts. The distance and points
     only break ties between contacts of one shape pair.
     """
     points, normals, distances = arrays.nearest_points, arrays.normal, arrays.distance
     shape_ids, subshape_ids = arrays.shape_id, arrays.subshape_id
-    ordered: list[tuple[tuple[object, ...], Contact]] = []
+    ordered: list[tuple[tuple[object, ...], Contact, int, int, int]] = []
     for row, link_index in enumerate(arrays.link_index[start:stop].tolist(), start):
         a, b = (0, 1) if names[link_index[0]] < names[link_index[1]] else (1, 0)
         # copies: a view would keep every row's array alive
@@ -130,9 +130,16 @@ def _canonical_contacts(
             point_a.tolist(),
             point_b.tolist(),
         )
-        ordered.append((key, contact))
+        ordered.append((key, contact, row, a, b))
     ordered.sort(key=lambda pair: pair[0])
-    return tuple(contact for _, contact in ordered)
+    for _, contact, row, a, b in ordered:
+        yield contact, row, a, b
+
+
+def _canonical_contacts(
+    arrays: ContactArrays, names: list[str], start: int = 0, stop: int | None = None
+) -> tuple[Contact, ...]:
+    return tuple(contact for contact, _, _, _ in _ordered_contacts(arrays, names, start, stop))
 
 
 def _require_finite(state: SceneState, *, overridden: Collection[str] = ()) -> None:

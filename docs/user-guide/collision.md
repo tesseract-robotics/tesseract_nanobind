@@ -611,6 +611,53 @@ To check one state or one segment instead of a whole trajectory, use `checkTraje
 `checkTrajectorySegment`; both return a `ContactResultMap`. See
 [Single-state collision checks](../api/environment.md#single-state-collision-checks).
 
+### Find contacts between waypoints
+
+Both ends of this swing are clear. A stop sits at the flange's halfway pose.
+Use `Robot.contacts_along` with these points or with `result.trajectory` from a plan.
+
+```python
+import numpy as np
+
+from tesseract_robotics import get_tesseract_resource_path
+from tesseract_robotics.common import GeneralResourceLocator
+from tesseract_robotics.planning import Robot, TrajectoryPoint, create_obstacle, sphere
+from tesseract_robotics.planning.collision import Metres
+from tesseract_robotics.planning.path_contacts import Radians
+
+locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
+robot = Robot.from_tesseract_support("abb_irb2400", locator)
+names = robot.get_joint_names("manipulator")
+middle = robot.fk("manipulator", np.zeros(6), "tool0")
+create_obstacle(robot, "stop", sphere(0.03), middle)
+path = [TrajectoryPoint(names, np.array([q, 0, 0, 0, 0, 0])) for q in (-0.25, 0.25)]
+assert all(not robot.contacts(p.as_dict()) for p in path)
+
+report = robot.contacts_along(
+    path, max_revolute_step=Radians(0.01), max_prismatic_step=Metres(0.005),
+    margin=Metres(0.0),
+)
+print(report.manager, report.evaluator.name, report.subdivisions)
+if report.contacts:
+    hit = min(report.contacts, key=lambda h: h.contact.distance)
+    c = hit.contact
+    print(hit.segment, hit.begin, hit.end, c.link_a, c.link_b, c.distance)
+else:
+    print("No contact reported. Clearance remains unproven.")
+```
+
+Name every active joint once per point, in any order. Fewer than two points raise
+`TrajectoryTooShortError`. Only linear interpolation of the supplied joint positions
+and continuous casts are supported. Angles stay unwrapped. The margin replaces all
+scene margins for this call.
+
+Each entry in `subdivisions` counts equal casts covering one original segment.
+Each joint travels at most its step limit per cast. Segment 0 joins points 0 and 1, and
+`begin` and `end` are fractions of that segment. The signed distance and world-frame
+witnesses use metres. Each link's `cast_a` or `cast_b` is local to the cast
+(`None` for an uncast link). These parameters can differ and give no physical
+time of impact. [A rotating link can leave the sweep](#when-a-cast-misses-a-rotating-link).
+
 ## Allowed collision matrix
 
 Skip collision checks for adjacent or always-safe pairs. The ACM lives on the scene graph and is owned by the environment:
