@@ -1,0 +1,16 @@
+# A named target for the fixed, bounded revolute group served by this node.
+# Supply each joint once. The server measures timeout on its steady clock.
+string[] joint_names
+float64[] positions_rad
+builtin_interfaces/Duration timeout
+---
+# Success has empty failure and a checked preview, never a controller command.
+# An aborted or cancelled request carries no trajectory. The measured start is
+# populated only if a snapshot was acquired.
+string failure
+string message
+sensor_msgs/JointState start
+trajectory_msgs/JointTrajectory trajectory
+---
+# Sent once, after accepting a coherent measurement for this solve.
+sensor_msgs/JointState start
