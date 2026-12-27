@@ -13,8 +13,8 @@ from tesseract_robotics.geometry import Sphere
 
 from ..contact_manager_backends import (
     BACKENDS_YAML,
-    BULLET_CAST_SIMPLE,
-    BULLET_DISCRETE_SIMPLE,
+    CONTINUOUS_MANAGERS,
+    DISCRETE_MANAGERS,
     ContactManager,
 )
 
@@ -25,16 +25,18 @@ type Batch = tuple[c.ContactArrays, NDArray[np.int64]]
 @pytest.mark.parametrize(
     ("name", "operation"),
     [
-        (BULLET_DISCRETE_SIMPLE, "scalar"),
-        (BULLET_CAST_SIMPLE, "scalar"),
-        (BULLET_DISCRETE_SIMPLE, "discrete"),
-        (BULLET_CAST_SIMPLE, "sweep"),
-        (BULLET_DISCRETE_SIMPLE, "persistent"),
+        (name, operation)
+        for managers, operations in (
+            (DISCRETE_MANAGERS, ("scalar", "discrete", "persistent")),
+            (CONTINUOUS_MANAGERS, ("scalar", "sweep")),
+        )
+        for name in managers
+        for operation in operations
     ],
 )
-def test_simple_empty_query_exits_cleanly(name: str, operation: str) -> None:
+def test_empty_query_exits_cleanly(name: str, operation: str) -> None:
     """Run each crashing entry point in a fresh interpreter, independent of fixture order."""
-    kind = "Discrete" if name == BULLET_DISCRETE_SIMPLE else "Continuous"
+    kind = "Discrete" if name in DISCRETE_MANAGERS else "Continuous"
     script = f"""
 import numpy as np
 from tesseract_robotics import collision as c
