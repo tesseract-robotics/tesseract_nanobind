@@ -46,6 +46,7 @@ from tesseract_robotics.common import (
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
 from tesseract_robotics.motion_planners_ompl import isObjectiveCallbackFor
+from tesseract_robotics.planning._goal_request import GoalRequest
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
@@ -136,6 +137,7 @@ class PlanningResult:
     raw_results: CompositeInstruction | None = None
     task_infos: list[TaskComposerNodeInfo] = field(default_factory=list)
     data_storage: TaskComposerDataStorage | None = None
+    _goals: GoalRequest | None = field(default=None, init=False, repr=False, compare=False)
 
     def __bool__(self) -> bool:
         """Allow `if result:` checks."""
@@ -242,12 +244,22 @@ EXECUTOR_PLUGIN_NAME: Final = "TaskflowExecutor"
 _RESCAN_INTERVAL: Final = timedelta(milliseconds=1)
 
 
-def _ready_index(running: dict[int, tuple[TaskComposerFuture, str]]) -> int:
+@dataclass(slots=True)
+class _PendingPlan:
+    """Keep each future together with the unseeded request it must satisfy."""
+
+    future: TaskComposerFuture
+    output_key: str
+    original: CompositeInstruction
+    profiles: ProfileDictionary
+
+
+def _ready_index(running: dict[int, _PendingPlan]) -> int:
     """Make room for another request even if the oldest request is still solving."""
-    oldest, _ = next(iter(running.values()))
+    oldest = next(iter(running.values())).future
     while True:
-        for index, (future, _) in running.items():
-            if future.ready():
+        for index, pending in running.items():
+            if pending.future.ready():
                 return index
         oldest.waitFor(_RESCAN_INTERVAL)
 
@@ -499,7 +511,8 @@ class TaskComposer:
             UnsupportedTrajectoryWaypointError: A move lacks a valid planned state.
             TaskComposerPluginError: a plugin of `pipeline` fails to load.
         """
-        return self._finish_plan(*self._start_plan(robot, program, pipeline, profiles, auto_seed))
+        pending = self._start_plan(robot, program, pipeline, profiles, auto_seed)
+        return self._finish_plan(robot, pending)
 
     def _start_plan(
         self,
@@ -508,7 +521,7 @@ class TaskComposer:
         pipeline: str,
         profiles: ProfileDictionary | None,
         auto_seed: bool,
-    ) -> tuple[TaskComposerFuture, str]:
+    ) -> _PendingPlan:
         """Create one independent task and storage. The binding holds both until completion."""
         plugins = self.factory.getTaskComposerNodePlugins()
         if pipeline not in plugins:
@@ -519,9 +532,11 @@ class TaskComposer:
         # Convert MotionProgram to CompositeInstruction if needed
         if isinstance(program, CompositeInstruction):
             composite = program
+            original = copy.deepcopy(program)
         else:
             joint_names = robot.get_joint_names(program.group_name)
             composite = program.to_composite_instruction(joint_names)
+            original = composite
 
         if auto_seed:
             # assignCurrentStateAsSeed writes into the composite: seed a copy
@@ -562,15 +577,16 @@ class TaskComposer:
         task_data.setData("profiles", profiles_anypoly)
 
         try:
-            return self.executor.run(task, task_data), output_key
+            return _PendingPlan(self.executor.run(task, task_data), output_key, original, profiles)
         finally:
             del task_data
             del program_anypoly
             del environment_anypoly
             del profiles_anypoly
 
-    def _finish_plan(self, future: TaskComposerFuture, output_key: str) -> PlanningResult:
+    def _finish_plan(self, robot: Robot, pending: _PendingPlan) -> PlanningResult:
         """Read only this run's context, including its diagnostics when no path was found."""
+        future = pending.future
         try:
             future.wait()
 
@@ -591,12 +607,12 @@ class TaskComposer:
 
             # Extract results
             output_composite = AnyPoly_as_CompositeInstruction(
-                future.context.data_storage.getData(output_key)
+                future.context.data_storage.getData(pending.output_key)
             )
 
             trajectory = self._extract_trajectory(output_composite)
 
-            return PlanningResult(
+            result = PlanningResult(
                 successful=True,
                 message="Planning successful",
                 trajectory=trajectory,
@@ -604,6 +620,10 @@ class TaskComposer:
                 task_infos=node_infos,
                 data_storage=future.context.data_storage,
             )
+            result._goals = GoalRequest.capture(
+                pending.original, robot.env, pending.profiles, node_infos
+            )
+            return result
 
         finally:
             del future
@@ -671,12 +691,12 @@ class TaskComposer:
             )
         workers = executor.getWorkerCount()
         limit = min(workers, count, max_in_flight if max_in_flight is not None else workers)
-        running: dict[int, tuple[TaskComposerFuture, str]] = {}
+        running: dict[int, _PendingPlan] = {}
         results: dict[int, PlanningResult] = {}
 
         def finish(index: int) -> None:
             with _at_program(index):
-                results[index] = self._finish_plan(*running[index])
+                results[index] = self._finish_plan(robot, running[index])
                 del running[index]
 
         try:
@@ -702,9 +722,8 @@ class TaskComposer:
         finally:
             # An exception stops submission. Drain only this call's runs, on the caller
             # thread, so a worker can still enter a Python callback and finish.
-            for future, _ in running.values():
-                future.wait()
-                del future
+            for pending in running.values():
+                pending.future.wait()
             running.clear()
             results.clear()
 

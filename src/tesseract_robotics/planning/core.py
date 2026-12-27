@@ -38,6 +38,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from tesseract_robotics.collision import CollisionEvaluatorType
+from tesseract_robotics.command_language import CompositeInstruction, ProfileDictionary
 from tesseract_robotics.common import (
     AllowedCollisionMatrix,
     GeneralResourceLocator,
@@ -57,9 +58,10 @@ from tesseract_robotics.environment import (
 )
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.planning._contact_batches import contacts_each as _contacts_each
+from tesseract_robotics.planning._goals import check_goals
 from tesseract_robotics.planning._joint_vectors import JointValueMapping, named_joint_values
 from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery, Metres
-from tesseract_robotics.planning.composer import TrajectoryPoint
+from tesseract_robotics.planning.composer import PlanningResult, TrajectoryPoint
 from tesseract_robotics.planning.errors import (
     EnvironmentCommandError,
     EnvironmentInitError,
@@ -587,6 +589,25 @@ class Robot:
             NonFiniteJointValueError: The state has a NaN or infinite joint value or floating pose.
         """
         return self._contact_query.contacts(self.env, joint_values, joint_names)
+
+    def check_goals(
+        self,
+        program: MotionProgram | CompositeInstruction,
+        result: PlanningResult,
+        *,
+        profiles: ProfileDictionary | None = None,
+    ) -> None:
+        """Check each original move against a TaskComposer TrajOpt result, in order.
+
+        Uses the run's move profiles. Explicit profiles must agree with the run.
+        Exact targets allow 0.0001 rad or 0.0001 m of numerical error. Explicit
+        tolerance intervals apply as given. Move numbers start at one.
+
+        Raises:
+            GoalValidationError: The plan failed, is incomplete or misses a hard goal.
+            GoalConfigurationError: The request, planner, frames or profiles are ambiguous.
+        """
+        check_goals(self, program, result, profiles)
 
     def contacts_along(
         self,

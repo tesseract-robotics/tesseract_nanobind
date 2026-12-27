@@ -74,6 +74,12 @@ from tesseract_robotics.planning.errors import (
     EnvironmentCommandError as EnvironmentCommandError,
 )
 from tesseract_robotics.planning.errors import (
+    GoalConfigurationError as GoalConfigurationError,
+)
+from tesseract_robotics.planning.errors import (
+    GoalValidationError as GoalValidationError,
+)
+from tesseract_robotics.planning.errors import (
     IKNoSolutionError as IKNoSolutionError,
 )
 from tesseract_robotics.planning.errors import (
