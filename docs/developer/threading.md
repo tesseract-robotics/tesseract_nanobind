@@ -198,6 +198,36 @@ re-ranks a recording, for instance after the list changed.
   Python composite profile and a Python cost run on the task composer's worker threads while the
   main thread waits on the future. Without the release in `TaskComposerFuture.wait` this deadlocks.
 
+## ThreadSanitizer on demand
+
+We keep [ThreadSanitizer (TSAN)](https://github.com/tesseract-robotics/tesseract_nanobind/actions/workflows/tsan.yml)
+paused in GitHub Actions. Use it when a batch crashes intermittently, shares scratch space
+between workers or gives different results as the worker schedule changes. First try the same
+input with one worker. In [#567](https://github.com/tesseract-robotics/tesseract_nanobind/issues/567),
+repeating a pose on one worker exposed a cached collision solver guess that looked like a race.
+
+### Run one investigation
+
+1. Check that the selected branch in this repository contains the reproducer and that
+   `.github/workflows/tsan.yml` includes it in the `pytest.main` test list. A manual run
+   executes that list even if the change falls outside the automatic path filters.
+2. In **Actions → ThreadSanitizer**, choose **Enable workflow**, then **Run workflow**.
+   Select the branch and start the run. Check the branch and commit on the run page.
+3. Once the run starts, return to **ThreadSanitizer** and choose **… → Disable workflow**.
+   Restore the pause even if dispatch fails. While enabled, matching pull requests and
+   pushes to `main` can also start runs. [Disabling the workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+   lets the current run finish. Re-enable it for a rerun.
+
+### Read the result
+
+The Linux job instruments the bindings with Clang and stops at the first TSAN report.
+Open **TSAN reports** in the job log or download the **tsan-reports** artifact. Compare
+the two access stacks to find the shared object and the threads that touched it.
+
+If the log says `no TSAN report`, check the build and pytest output for the actual failure.
+The native libraries and CPython are uninstrumented. A clean run can miss a race inside them
+or a worker interleaving that the tests never exercised.
+
 ## Environment event callbacks
 
 `Environment` fires its event callbacks under a shared lock on its mutex, on the thread that
