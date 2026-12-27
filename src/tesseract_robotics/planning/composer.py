@@ -126,7 +126,8 @@ class PlanningResult:
         trajectory: List of trajectory points (if successful)
         raw_results: Raw CompositeInstruction output
         task_infos: The run's node infos (name, status_message, elapsed_time, ...), one per
-            node that ran, in no particular order; empty if the pipeline never ran.
+            node that ran, in no particular order. A rejected goal retains the diagnostics
+            without each node's stored payloads. Empty if the pipeline never ran.
         data_storage: The run's data storage, including each nested pipeline's own storage
             under its uuid. Absent for an unstarted run or a rejected goal.
     """
@@ -503,6 +504,7 @@ class TaskComposer:
             and the failing node's message if it ran and found no solution.
 
         Raises:
+            InvalidProgramSequenceError: The input is not a motion program or composite.
             UnknownPipelineError: `pipeline` is not a configured task node of the factory.
             NoDefaultProfilesError: `profiles` is None and `pipeline` has no default profiles.
             PipelineLayoutError: `pipeline` lacks the `program` output or an input port.
@@ -525,6 +527,10 @@ class TaskComposer:
         auto_seed: bool,
     ) -> _PendingPlan:
         """Create one independent task and storage. The binding holds both until completion."""
+        if not isinstance(program, MotionProgram | CompositeInstruction):
+            raise errors.InvalidProgramSequenceError(
+                f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
+            )
         plugins = self.factory.getTaskComposerNodePlugins()
         if pipeline not in plugins:
             raise UnknownPipelineError(
@@ -631,8 +637,10 @@ class TaskComposer:
             try:
                 robot.check_goals(pending.original, result)
             except GoalValidationError as error:
-                # Output and intermediate programs can both be recovered from nested
-                # task stores. Expose diagnostics without publishing the rejected plan.
+                # getInfoMap returns copies. Detach each copy's payload because custom
+                # nodes can retain a candidate independently of the pipeline output.
+                for info in node_infos:
+                    info.data_storage = TaskComposerDataStorage()
                 return PlanningResult(
                     successful=False,
                     message=str(error),
@@ -714,10 +722,6 @@ class TaskComposer:
         try:
             for index, program in enumerate(programs):
                 with _at_program(index):
-                    if not isinstance(program, MotionProgram | CompositeInstruction):
-                        raise errors.InvalidProgramSequenceError(
-                            f"Expected MotionProgram or CompositeInstruction, got {type(program).__name__}"
-                        )
                     if limit == 1:
                         results[index] = self.plan(robot, program, pipeline, profiles, auto_seed)
                     else:

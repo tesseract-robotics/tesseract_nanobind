@@ -112,7 +112,7 @@ class InvalidInFlightLimitError(ValueError):
 
 
 class InvalidProgramSequenceError(TypeError):
-    """A batch is unordered or contains something other than a motion program."""
+    """A planner received a non-program input or an unordered batch."""
 
 
 class PlanEachFromWorkerError(RuntimeError):
