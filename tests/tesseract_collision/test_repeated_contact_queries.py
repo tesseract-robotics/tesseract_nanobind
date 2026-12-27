@@ -1,11 +1,10 @@
-"""A repeated row in a discrete Coal batch starts like a fresh scalar query (#567)."""
+"""Compare repeated discrete rows to a fresh scalar query across backends (#567)."""
 
 import numpy as np
 import pytest
 
 from tesseract_robotics.collision import ContactRequest, ContactTestEach, ContactTestType
 
-from ..contact_manager_backends import COAL_DISCRETE_BVH, create_manager
 from .test_contact_test_each import (
     CONFIGS,
     FIELDS_EXACT,
@@ -20,8 +19,8 @@ from .test_contact_test_each import (
 
 @pytest.mark.parametrize("workers", [1, 4])
 @pytest.mark.parametrize("move", [True, False], ids=["repeated", "empty-update"])
-def test_fresh_witness_across_rows_and_calls(contact_manager_factory, workers, move):
-    scene = _scene(create_manager(contact_manager_factory, COAL_DISCRETE_BVH))
+def test_fresh_witness_across_rows_and_calls(discrete_manager, workers, move):
+    scene = _scene(discrete_manager)
     # Row 2 puts two rotated boxes in penetration. A warm start changes their witness.
     pose = _configurations(CONFIGS)[2:3]
     request = ContactRequest(ContactTestType.ALL)
