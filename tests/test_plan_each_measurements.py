@@ -12,8 +12,12 @@ from tesseract_robotics.planning import PlanningResult, Robot, TaskComposer
 from tesseract_robotics.planning.composer import TrajectoryPoint
 
 from .benchmarks import plan_each_cases, plan_each_rows, planning_measurements
-from .benchmarks import test_planning_benchmarks as cases
-from .benchmarks.plan_each_cases import CLEAR, make_scene, validate_path
+from .benchmarks.plan_each_cases import (
+    CLEAR,
+    benchmark_independent_plans,
+    make_scene,
+    validate_path,
+)
 from .benchmarks.planning_measurements import (
     DEFAULT_ROUNDS,
     NANOSECONDS_PER_SECOND,
@@ -141,7 +145,7 @@ def test_failed_middle_request_is_in_the_benchmark(
     seen = _inject(monkeypatch, robot, "wrong start")
     benchmark = _Benchmark()
     with pytest.raises(PlanningBenchmarkError, match=r"round 2.*request 2.*first state"):
-        cases.test_independent_plans(benchmark, "TrajOptPipeline", REQUESTS, batched)
+        benchmark_independent_plans(benchmark, "TrajOptPipeline", REQUESTS, batched)
     assert seen == list(range(REQUESTS)) * (DEFAULT_ROUNDS + 1)
     assert benchmark.durations == [float(REQUESTS)] * DEFAULT_ROUNDS
     assert benchmark.extra_info["valid_plans"] == DEFAULT_ROUNDS * REQUESTS - 1
@@ -155,7 +159,7 @@ def test_scalar_transport_error_does_not_invent_failed_siblings(
     seen = _inject(monkeypatch, robot, "exception")
     benchmark = _Benchmark()
     with pytest.raises(PlanningBenchmarkError, match=r"round 2.*TimeoutError"):
-        cases.test_independent_plans(benchmark, "TrajOptPipeline", REQUESTS, False)
+        benchmark_independent_plans(benchmark, "TrajOptPipeline", REQUESTS, False)
     assert seen == list(range(REQUESTS)) * (DEFAULT_ROUNDS + 1)
     assert benchmark.extra_info["attempts"] == DEFAULT_ROUNDS * REQUESTS
     assert benchmark.extra_info["valid_plans"] == DEFAULT_ROUNDS * REQUESTS - 1
