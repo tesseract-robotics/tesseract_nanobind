@@ -88,6 +88,10 @@ with TesseractViewer() as viewer:
 
 `plan_freespace` runs TrajOpt, a discrete collision check of every state, and time parameterization in `TrajOptPipeline`. The discrete check leaves the motion between states unchecked. Even a continuous cast can miss a rotating link's arc. See [what each evaluator checks](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/collision/#discrete-continuous-and-lvs-checks). The [quickstart](https://tesseract-robotics.github.io/tesseract_nanobind/getting-started/quickstart/) goes on to kinematics, collision checks and the other planners.
 
+## ROS 2 preview
+
+The [ROS 2 Jazzy example](https://github.com/tesseract-robotics/tesseract_nanobind/tree/main/examples/ros2_preview) plans a joint move for the ABB IRB 2400 from a simulated encoder. A separate C++ client can request the preview without installing Tesseract. The example runs locally with Pixi and sends no controller commands. The Python wheel has no ROS dependency.
+
 ## Documentation
 
 The [documentation](https://tesseract-robotics.github.io/tesseract_nanobind/) has the [concepts](https://tesseract-robotics.github.io/tesseract_nanobind/concepts/), [user guide](https://tesseract-robotics.github.io/tesseract_nanobind/user-guide/planning/), [API reference](https://tesseract-robotics.github.io/tesseract_nanobind/api/) and [breaking changes](https://tesseract-robotics.github.io/tesseract_nanobind/breaking-changes/); its sources are in [`docs/`](https://github.com/tesseract-robotics/tesseract_nanobind/tree/main/docs).
