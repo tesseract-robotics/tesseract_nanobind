@@ -146,7 +146,7 @@ class PlanningRound:
             self.totals.valid_plans += 1
 
     def solve[Result: PlannedPath](
-        self, solve: Callable[[], Result], check: Callable[[Result], None]
+        self, solve: Callable[[], Result], check: Callable[[Result], None], *, request: int = 1
     ) -> Result:
         self.totals.attempts += 1
         try:
@@ -157,14 +157,27 @@ class PlanningRound:
             else:
                 self.totals.failures += 1
             self.errors.append(
-                f"{self.label}, solve {self.solves}: {type(error).__name__}: {error}"
+                f"{self.label}, solve {self.solves}, request {request}: {type(error).__name__}: {error}"
             )
             raise _RoundFailedError from None
         error_count = len(self.errors)
-        self._check(result, check, 1)
+        self._check(result, check, request)
         if len(self.errors) != error_count:
             raise _RoundFailedError
         return result
+
+    def solve_series[Result: PlannedPath](
+        self, calls: Sequence[tuple[Callable[[], Result], Callable[[Result], None]]]
+    ) -> None:
+        """Check each independent scalar request before starting the next one."""
+        error_count = len(self.errors)
+        for request, (solve, check) in enumerate(calls, start=1):
+            try:
+                self.solve(solve, check, request=request)
+            except _RoundFailedError:
+                continue  # Failure recorded. It cannot invalidate an independent request.
+        if len(self.errors) != error_count:
+            raise _RoundFailedError
 
     def solve_batch[Result: PlannedPath](
         self, solve: Callable[[], Sequence[Result]], checks: Sequence[Callable[[Result], None]]
