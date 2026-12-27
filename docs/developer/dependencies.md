@@ -18,13 +18,17 @@ and publishes the table in the job summary. When newer releases are available, G
 Actions shows a warning and the job succeeds. A failed lookup or solve still fails the job.
 
 `deps-outdated` runs the Pixi preview on temporary copies of `pyproject.toml` and `pixi.lock`.
-Pixi loosens constraints during a dry run, so a concurrent build must read the originals.
+When Pixi proposes a pre-release, the checker asks Pixi to solve again without that
+candidate. It reports the stable upgrade from the final solve, or `pre` if only a
+pre-release is newer. A failed solve, inconsistent preview or version that cannot be
+compared under PEP 440 stops the check with exit 2. Different upgrade pairs appear
+on separate rows with the environment and platform where Pixi found them.
 
 ## What is checked
 
 | Pins | Single source | Compared with |
 |---|---|---|
-| conda and PyPI dependencies of every pixi env | `[tool.pixi.*]` tables of `pyproject.toml`, `pixi.lock` | `pixi upgrade --dry-run --json`: the version an upgrade would lock |
+| conda and PyPI dependencies of every pixi env | `[tool.pixi.*]` tables of `pyproject.toml`, `pixi.lock` | `pixi upgrade --dry-run --json` followed by a stable-release solve when needed |
 | build requirements (nanobind, scikit-build-core, setuptools-scm) | `[build-system].requires` | PyPI; a lower bound is behind only when it excludes the newest release |
 | the native stack's sources | `dependencies.rosinstall` | the newest release tag spelled like the pin; a commit pin must contain its upstream's newest release (GitHub compare), and the table shows how far it is behind the upstream default branch |
 | the vcpkg baseline | `scripts/native_stack.toml` `[vcpkg].revision` | the newest vcpkg release tag; taskflow, OMPL, FCL and Bullet are shown beside their own upstream releases (an overlay port replaces the baseline's version) |
