@@ -1,9 +1,7 @@
 """Kinodynamic TrajOpt for a mobile manipulator on a differential-drive base.
 
-A KUKA LBR iiwa 14 rides a two-wheeled base. It starts parked with its arm tucked, drives
-between two shelves and turns a quarter circle to a table, where it reaches its tool down over
-the table's centre. One TrajOpt-Ifopt solve plans the base and the arm together, ten joints per
-waypoint, at a fixed time step.
+Planning for a KUKA LBR iiwa 14 atop a two-wheeled base. OMPL finds the seed trajectory, then
+TrajOpt-Ifopt refines the path. Finally, TOPP-RA retimes the plan for a nearly-optimal duration.
 
 Run it:
 
@@ -11,7 +9,7 @@ Run it:
 tesseract_diff_drive_mobile_manipulator_example
 ```
 
-**The base is a unicycle, planned as three joints**
+**A differential drive, planned as three joints**
 
 The URDF gives the base three joints, `base_x`, `base_y` (prismatic) and `base_theta`
 (revolute). On their own they let the base slide sideways, which wheels cannot do. Three
@@ -33,20 +31,6 @@ After the solve, TOPP-RA (`ToppraParameterization`) keeps the waypoints and find
 timing along them. This is not quite optimal because a manually defined parameter,
 BASE_SPEED_SHARE, allocates the speed limit between translation and rotation in a way TOPP-RA
 understands.
-
-**Where the rules go in**
-
-`DiffDriveCompositeProfile` is a Python `TrajOptIfoptCompositeProfile`: it builds the default
-profile's terms (collision and smoothing) and appends the rules, plus per-step arm velocity and
-acceleration limits. The planner calls it with the waypoints' nodes and solves everything in
-C++, calling back into Python only to evaluate the rules.
-
-**The seed is a flat output**
-
-A unicycle is differentially flat: its position `(x, y)` alone fixes the rest, heading
-`th = atan2(dy/dt, dx/dt)`. The default seed is a cubic Hermite curve in `(x, y)` from the start
-to an approach pose, tangent to both headings, with the heading read off its derivative; it is
-already nearly drivable, so TrajOpt only has to bend it around the shelves.
 """
 
 from __future__ import annotations
@@ -59,6 +43,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics import trajopt_ifopt as ti
@@ -88,6 +73,7 @@ from tesseract_robotics.common import (
 from tesseract_robotics.environment import Environment, checkTrajectory
 from tesseract_robotics.examples.failures import PlanningFailedError, require_success
 from tesseract_robotics.motion_planners import PlannerRequest
+from tesseract_robotics.motion_planners_ompl import OMPLMotionPlanner, OMPLRealVectorMoveProfile
 from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptCompositeProfile,
     TrajOptIfoptDefaultCompositeProfile,
@@ -96,6 +82,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptPIQPSolverProfile,
 )
 from tesseract_robotics.planning import Pose, Robot, box, create_obstacle
+from tesseract_robotics.planning.profiles.names import OMPL_DEFAULT_NAMESPACE
 from tesseract_robotics.time_parameterization import (
     ToppraCompositeProfile,
     ToppraParameterization,
@@ -116,6 +103,9 @@ CONTACT_MANAGERS_URL = "package://tesseract/support/urdf/contact_manager_plugins
 GROUP = "mobile_manipulator"
 TCP = "tool0"
 BASE_LINK = "base_footprint"
+# The base's planar joints, and the group of them alone that OMPL plans.
+BASE_JOINTS = ("base_x", "base_y", "base_theta")
+BASE_GROUP = "base"
 TRAJOPT_IFOPT_NAMESPACE = "TrajOptIfoptMotionPlannerTask"
 TOPPRA_NAMESPACE = "TOPPRA"
 
@@ -125,9 +115,9 @@ CHASSIS_L, CHASSIS_W, CHASSIS_H, CLEARANCE = 0.70, 0.50, 0.22, 0.06
 WHEEL_R, WHEEL_W, TRACK = 0.09, 0.05, 0.57
 CASTER_R = 0.04
 ARM_MOUNT_X = 0.12
-# The base's planar joints: x and y travel [m], yaw [rad] (two turns each way, so the yaw
-# never has to wrap).
-BASE_TRAVEL_M = 20.0
+# The base's planar joints: x and y travel [m], a little beyond the room's walls, which bounds
+# where OMPL samples; yaw [rad] (two turns each way, so the yaw never has to wrap).
+BASE_TRAVEL_M = 5.0
 BASE_YAW_RAD = 2.0 * np.pi
 
 # Drive limits: wheel rim speed [m/s], forward acceleration [m/s^2], yaw acceleration
@@ -140,15 +130,16 @@ CRUISE_SPEED = 0.5
 ARM_SPEED_FRACTION = 0.5
 ARM_ACCEL = 2.0
 # Retiming: the share of the wheel speed limit given to the base's speed; the rest is for
-# turning. This path is mostly a wide arc, where the speed binds and the yaw rate stays low.
+# turning. This path is mostly straight, where the speed binds and the yaw rate stays low.
 BASE_SPEED_SHARE = 0.8
 
 # Waypoints, start included.
 N_WAYPOINTS = 40
-# Hermite tangent length per metre of chord: 1.2 bends the seed close to a circular arc.
-HERMITE_TANGENT_PER_CHORD = 1.2
 # Samples for measuring the seed curve's length.
 LENGTH_SAMPLES = 400
+# Shortest step between the OMPL path's points the seed curve keeps [m]: a turn on the spot
+# repeats (x, y), and the curve's chord-length parameter must increase.
+MIN_CHORD_M = 1e-3
 
 # Start and approach poses of the base: x [m], y [m], yaw [rad].
 START_POSE = np.array([0.0, 0.0, 0.0])
@@ -157,18 +148,37 @@ APPROACH_POSE = np.array([2.4, 2.4, np.pi / 2])
 # tool pointing down.
 ARM_TUCKED = np.array([0.0, -1.2, 0.0, 1.8, 0.0, -1.6, 0.0])
 ARM_REACH = np.array([0.0, 0.75, 0.0, -1.2, 0.0, 1.15, 0.0])
+# The robot parked: base at the start, arm tucked; base x, y, yaw, then the arm.
+START_STATE = np.concatenate([START_POSE, ARM_TUCKED])
 
-# Obstacles: name, size (x, y, z) [m], centre (x, y, z) [m], RGBA colour.
+# Obstacles: name, size (x, y, z) [m], centre (x, y, z) [m], RGBA colour. Low walls close the
+# room, x from -0.8 to 3.9 and y from -0.8 to 3.7 inside; the shelves and the table stand
+# against them. The crate stands on the direct way from the start to the table, too close to the
+# inner shelf for the base to pass between them: the only way is the aisle between the crate
+# and the outer shelf.
+WALL_RGBA = (0.72, 0.74, 0.77, 1.0)
 SHELF_RGBA = (0.62, 0.45, 0.28, 1.0)
 TABLE_RGBA = (0.80, 0.80, 0.76, 1.0)
+CRATE_RGBA = (0.72, 0.30, 0.18, 1.0)
 OBSTACLES = (
-    ("shelf_inner", (1.2, 0.5, 1.6), (0.9, 2.0, 0.8), SHELF_RGBA),
-    ("shelf_outer", (0.6, 1.6, 1.6), (3.3, 0.6, 0.8), SHELF_RGBA),
+    ("wall_west", (0.1, 4.7, 0.5), (-0.85, 1.45, 0.25), WALL_RGBA),
+    ("wall_east", (0.1, 4.7, 0.5), (3.95, 1.45, 0.25), WALL_RGBA),
+    ("wall_south", (4.9, 0.1, 0.5), (1.55, -0.85, 0.25), WALL_RGBA),
+    ("wall_north", (4.9, 0.1, 0.5), (1.55, 3.75, 0.25), WALL_RGBA),
+    ("shelf_inner", (2.3, 0.5, 1.6), (0.35, 2.0, 0.8), SHELF_RGBA),
+    ("shelf_outer", (0.6, 1.6, 1.6), (3.6, 0.6, 0.8), SHELF_RGBA),
+    ("crate", (0.6, 0.7, 0.8), (2.0, 0.95, 0.4), CRATE_RGBA),
     ("table", (0.8, 0.7, 0.55), (2.4, 3.35, 0.275), TABLE_RGBA),
 )
 # Tool goal: 12 cm above the table's centre, pointing down, its x axis along -y [m, rad].
 TARGET_XYZ = (2.4, 3.18, 0.67)
 TARGET_RPY = (np.pi, 0.0, -np.pi / 2)
+
+# OMPL's collision margin [m]. It holds between the robot's own links too, and the tucked arm
+# is 5 cm from the chassis, so it stays below that.
+OMPL_MARGIN = 0.04
+# Colour of OMPL's path in the viewer, 8-bit RGB: magenta, apart from the plots' default orange.
+OMPL_PATH_RGB = (220, 60, 220)
 
 # TrajOpt collision constraint: margin [m], merit coefficient, and the longest segment
 # between collision checks along each step [joint units].
@@ -267,7 +277,8 @@ def build_robot(locator: GeneralResourceLocator) -> Robot:
 
     The arm's URDF is read whole (its meshes stay `package://` URLs) and the base's elements
     are appended to it. The SRDF keeps the arm's disabled collision pairs, adds the rigid base
-    pairs, and defines one group from `world` to the tool: base and arm, ten joints.
+    pairs, and defines two groups: one from `world` to the tool, base and arm, ten joints; and
+    one from `world` to `base_footprint`, the base's three joints, for OMPL.
     """
     arm_urdf = locator.locateResource(ARM_URDF_URL)
     arm_srdf = locator.locateResource(ARM_SRDF_URL)
@@ -290,6 +301,7 @@ def build_robot(locator: GeneralResourceLocator) -> Robot:
     )
     srdf = f"""<robot name="diff_drive_iiwa">
   <group name="{GROUP}"><chain base_link="world" tip_link="{TCP}"/></group>
+  <group name="{BASE_GROUP}"><chain base_link="world" tip_link="{BASE_LINK}"/></group>
   <contact_managers_plugin_config filename="{CONTACT_MANAGERS_URL}"/>
 {disabled}
 </robot>"""
@@ -304,7 +316,7 @@ def build_robot(locator: GeneralResourceLocator) -> Robot:
 
 
 def add_scene(robot: Robot) -> None:
-    """Two shelves either side of the turn, and the table at its end."""
+    """The room's walls, two shelves, the table, and the crate on the direct way to it."""
     for name, size, centre, rgba in OBSTACLES:
         create_obstacle(
             robot, name, box(*size), Pose.from_xyz(*centre), parent_link="world", color=rgba
@@ -316,46 +328,90 @@ def target_pose() -> Isometry3d:
     return Pose.from_xyz_rpy(TARGET_XYZ, TARGET_RPY)
 
 
+def _freespace(waypoint) -> MoveInstructionPoly:
+    """A freespace move to `waypoint`, with the "DEFAULT" profile."""
+    return MoveInstructionPoly(MoveInstruction(waypoint, MoveInstructionType.FREESPACE, "DEFAULT"))
+
+
+# --8<-- [start:ompl]
+def plan_base_path(robot: Robot) -> np.ndarray:
+    """The base's path from the start to the approach pose, around the obstacles, by OMPL.
+
+    OMPL plans the base group's three joints. The rest of the robot stays as the environment's
+    state holds it, so set the arm tucked first: OMPL then clears the robot as it drives. OMPL
+    plans in joint space, so its path may slide the base sideways, and its yaw need not follow
+    the path; `flat_curve` keeps only the path's (x, y).
+
+    Returns:
+        The path's states, one row each: x [m], y [m], yaw [rad].
+
+    Raises:
+        PlanningFailedError: OMPL found no path.
+    """
+    program = CompositeInstruction("DEFAULT")
+    program.setManipulatorInfo(ManipulatorInfo(BASE_GROUP, "world", BASE_LINK))
+    for pose in (START_POSE, APPROACH_POSE):
+        program.push_back(_freespace(JointWaypointPoly(JointWaypoint(list(BASE_JOINTS), pose))))
+
+    # OMPL's default profile: two RRTConnect planners, up to 10 paths in 5 s, the shortest
+    # kept. Simplifying shortcuts and smooths that path, and the margin keeps it clear.
+    profile = OMPLRealVectorMoveProfile()
+    profile.solver_config.simplify = True
+    profile.contact_manager_config.default_margin = OMPL_MARGIN
+    profiles = ProfileDictionary()
+    profiles.addProfile(OMPL_DEFAULT_NAMESPACE, "DEFAULT", profile)
+
+    request = PlannerRequest()
+    request.instructions = program
+    request.env = robot.env
+    request.profiles = profiles
+    response = OMPLMotionPlanner(OMPL_DEFAULT_NAMESPACE).solve(request)
+    require_success(response, "OMPL")
+    return planned_positions(response.results)
+
+
+# --8<-- [end:ompl]
+
+
 # --8<-- [start:seed]
-def _hermite(start: np.ndarray, end: np.ndarray, s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Position and derivative along the cubic from `start` to `end` (x, y, yaw), at `s`."""
-    tangent = HERMITE_TANGENT_PER_CHORD * np.linalg.norm(end[:2] - start[:2])
-    m0 = tangent * np.array([np.cos(start[2]), np.sin(start[2])])
-    m1 = tangent * np.array([np.cos(end[2]), np.sin(end[2])])
-    s = s[:, None]
-    p = (
-        (2 * s**3 - 3 * s**2 + 1) * start[:2]
-        + (s**3 - 2 * s**2 + s) * m0
-        + (-2 * s**3 + 3 * s**2) * end[:2]
-        + (s**3 - s**2) * m1
-    )
-    dp = (
-        (6 * s**2 - 6 * s) * start[:2]
-        + (3 * s**2 - 4 * s + 1) * m0
-        + (-6 * s**2 + 6 * s) * end[:2]
-        + (3 * s**2 - 2 * s) * m1
-    )
-    return p, dp
+def flat_curve(base_path: np.ndarray) -> CubicSpline:
+    """(x, y) through the base path's points, by chord length, tangent to its end headings.
+
+    The curve's parameter is the distance along the path's chords [m], so it starts at 0 and
+    ends at `curve.x[-1]`, about the curve's length.
+    """
+    points = [base_path[0, :2]]
+    for point in base_path[1:, :2]:
+        if np.linalg.norm(point - points[-1]) > MIN_CHORD_M:
+            points.append(point)
+    # The path's end is the curve's: it replaces the last point kept, if it was too close to it.
+    points[-1] = base_path[-1, :2]
+    chords = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    u = np.concatenate([[0.0], np.cumsum(chords)])
+    start, end = (np.array([np.cos(yaw), np.sin(yaw)]) for yaw in base_path[[0, -1], 2])
+    return CubicSpline(u, points, bc_type=((1, start), (1, end)))
 
 
-def time_step(n_waypoints: int = N_WAYPOINTS) -> float:
+def time_step(curve: CubicSpline, n_waypoints: int = N_WAYPOINTS) -> float:
     """Time between waypoints [s]: the seed curve at cruising speed, plus one speed-up."""
-    p, _ = _hermite(START_POSE, APPROACH_POSE, np.linspace(0.0, 1.0, LENGTH_SAMPLES))
+    p = curve(np.linspace(0.0, curve.x[-1], LENGTH_SAMPLES))
     length = np.sum(np.linalg.norm(np.diff(p, axis=0), axis=1))
     duration = length / CRUISE_SPEED + CRUISE_SPEED / MAX_ACCEL
     return duration / (n_waypoints - 1)
 
 
-def flat_seed(n_waypoints: int = N_WAYPOINTS) -> np.ndarray:
+def flat_seed(curve: CubicSpline, n_waypoints: int = N_WAYPOINTS) -> np.ndarray:
     """Waypoints (base x, y, yaw, then arm) along the flat-output curve, rest to rest.
 
-    Used as a rough first guess. The base follows the Hermite curve in (x, y) with its heading `atan2(dy, dx)`:
-    a unicycle's flat output and the state it fixes. A smoothstep in time starts and stops it at rest; the
-    curve's shape, and so the no-slip condition, does not depend on the timing.
+    Used as a first guess. The base follows the curve in (x, y) with its heading
+    `atan2(dy, dx)`: a diff-drive's flat output and the state it fixes. A smoothstep in time
+    starts and stops it at rest; the curve's shape, and so the no-slip condition, does not
+    depend on the timing.
     """
     tau = np.linspace(0.0, 1.0, n_waypoints)
     s = 3 * tau**2 - 2 * tau**3
-    p, dp = _hermite(START_POSE, APPROACH_POSE, s)
+    u = curve.x[-1] * s
+    p, dp = curve(u), curve(u, 1)
     heading = np.arctan2(dp[:, 1], dp[:, 0])
     arm = ARM_TUCKED + np.outer(s, ARM_REACH - ARM_TUCKED)
     return np.column_stack([p, np.unwrap(heading), arm])
@@ -375,20 +431,14 @@ def build_program(
     """
     program = CompositeInstruction("DEFAULT")
     program.setManipulatorInfo(ManipulatorInfo(GROUP, "world", TCP))
-
-    def move(waypoint) -> MoveInstructionPoly:
-        return MoveInstructionPoly(
-            MoveInstruction(waypoint, MoveInstructionType.FREESPACE, "DEFAULT")
-        )
-
-    program.push_back(move(JointWaypointPoly(JointWaypoint(joint_names, seed[0]))))
+    program.push_back(_freespace(JointWaypointPoly(JointWaypoint(joint_names, seed[0]))))
     for q in seed[1:-1]:
         program.push_back(
-            move(JointWaypointPoly(JointWaypoint(joint_names, q, is_constrained=False)))
+            _freespace(JointWaypointPoly(JointWaypoint(joint_names, q, is_constrained=False)))
         )
     goal = CartesianWaypoint(target)
     goal.setSeed(JointState(joint_names, seed[-1]))
-    program.push_back(move(CartesianWaypointPoly(goal)))
+    program.push_back(_freespace(CartesianWaypointPoly(goal)))
     return program
 
 
@@ -590,6 +640,8 @@ def run() -> dict:
         dict with keys:
             - robot: the mobile manipulator in its scene
             - joint_names: base x, y, yaw, then the arm's seven
+            - base_path: OMPL's path of the base, one row each: x, y, yaw
+            - ompl_s: wall time of the OMPL plan [s]
             - seed: the seed waypoints, one row each
             - positions: the planned waypoints, one row each
             - times_s: each waypoint's time as TOPP-RA retimed it [s]
@@ -608,16 +660,24 @@ def run() -> dict:
               metrics are within limits, both as planned and as retimed
 
     Raises:
-        PlanningFailedError: TrajOpt found no solution, or TOPP-RA no timing.
+        PlanningFailedError: OMPL found no path, TrajOpt no solution, or TOPP-RA no timing.
     """
     locator = GeneralResourceLocator(paths=[get_tesseract_resource_path()])
     robot = build_robot(locator)
     add_scene(robot)
     group = robot.env.getJointGroup(GROUP)
     joint_names = [joint.name() for joint in group.getJointIds()]
+    # Parked with the arm tucked: OMPL plans the base with the arm as the state holds it.
+    robot.set_joints(START_STATE, joint_names=joint_names)
 
-    dt = time_step()
-    seed_rows = flat_seed()
+    print("Planning the base's path with OMPL...")
+    start = time.perf_counter()
+    base_path = plan_base_path(robot)
+    ompl_s = time.perf_counter() - start
+
+    curve = flat_curve(base_path)
+    dt = time_step(curve)
+    seed_rows = flat_seed(curve)
     target = target_pose()
     arm_speed = ARM_SPEED_FRACTION * group.getLimits().velocity_limits[3:, 1]
 
@@ -666,6 +726,8 @@ def run() -> dict:
     return {
         "robot": robot,
         "joint_names": joint_names,
+        "base_path": base_path,
+        "ompl_s": ompl_s,
         "seed": seed_rows,
         "positions": positions,
         "times_s": times_s,
@@ -690,6 +752,10 @@ def print_report(results: dict) -> None:
     m: DriveMetrics = results["metrics"]
     report: ToppraParameterizationReport = results["retime_report"]
     fixed_s, retimed_s = results["fixed_duration_s"], results["duration_s"]
+    print(
+        f"OMPL planned the base's path in {results['ompl_s']:.2f} s"
+        f" ({len(results['base_path'])} states)"
+    )
     print(f"Solved in {results['solve_s']:.2f} s; retimed in {results['retime_s']:.2f} s")
     print(
         f"  duration          {fixed_s:8.2f} s as planned, {retimed_s:.2f} s retimed"
@@ -727,14 +793,26 @@ def planned_trajectory(results: dict) -> Trajectory:
     return Trajectory.build(results["joint_names"], results["positions"], results["times_s"])
 
 
-def draw_paths(viewer: TesseractViewer, trajectory: Trajectory) -> None:
-    """The base's path with its heading at each waypoint, and the tool's path.
+def draw_paths(viewer: TesseractViewer, trajectory: Trajectory, base_path: np.ndarray) -> None:
+    """The base's path with its heading at each waypoint, the tool's path, and OMPL's path.
 
     Each heading triad's x axis is tangent to the base's path: the base moves where its wheels
-    point.
+    point. OMPL's path, in magenta, has a triad per state too, at OMPL's yaw, which need not
+    follow it.
+
+    Args:
+        viewer: the viewer, with the robot's environment
+        trajectory: the plan, as `planned_trajectory` builds it
+        base_path: OMPL's path of the base, one row each: x, y, yaw
     """
+    from tesseract_robotics.viewer import Trajectory
+
     viewer.plot_trajectory(trajectory, ManipulatorInfo(GROUP, "world", BASE_LINK))
     viewer.plot_trajectory(trajectory, ManipulatorInfo(GROUP, "world", TCP))
+    ompl = Trajectory.build(BASE_JOINTS, base_path, np.arange(len(base_path), dtype=float))
+    viewer.plot_trajectory(
+        ompl, ManipulatorInfo(BASE_GROUP, "world", BASE_LINK), color=OMPL_PATH_RGB
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -753,7 +831,7 @@ def main(argv: list[str] | None = None) -> int:
     trajectory = planned_trajectory(results)
     with TesseractViewer() as viewer:
         viewer.update_environment(results["robot"].env)
-        draw_paths(viewer, trajectory)
+        draw_paths(viewer, trajectory, results["base_path"])
         viewer.update_trajectory(trajectory)
         print(f"Viewer at {viewer.url}")
         input("Press Enter to exit...")

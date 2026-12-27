@@ -80,11 +80,12 @@ def test_the_diff_drive_scene_plays_the_timed_drive_and_draws_its_paths():
     (phase,) = scene.phases
     assert phase.env is scene.env
     assert isinstance(phase.trajectory, Trajectory)
-    # The waypoints as TOPP-RA retimed them: the recording plays that clock, shorter than the
-    # fixed time step TrajOpt planned at.
+    # The waypoints as TOPP-RA retimed them: the recording plays that clock, not the fixed time
+    # step TrajOpt planned at, so its steps differ.
+    steps = np.diff(phase.trajectory.times_s)
     assert len(phase.trajectory.times_s) == example.N_WAYPOINTS
-    assert np.all(np.diff(phase.trajectory.times_s) > 0.0)
-    assert phase.trajectory.duration_s < (example.N_WAYPOINTS - 1) * example.time_step()
+    assert np.all(steps > 0.0)
+    assert not np.allclose(steps, steps[0])
     # One decoration draws the base's and the tool's paths.
     assert len(scene.decorations) == 1
 

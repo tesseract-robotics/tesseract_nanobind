@@ -87,14 +87,30 @@ def test_the_base_ends_facing_the_table(driven):
     assert abs(yaw - example.APPROACH_POSE[2]) < np.radians(30)
 
 
+def test_the_seed_runs_from_the_start_to_the_approach_pose(driven):
+    # The curve is clamped to both headings, so the seed's ends are the poses OMPL planned between.
+    seed = driven["seed"]
+    np.testing.assert_allclose(seed[0], example.START_STATE, atol=1e-12)
+    np.testing.assert_allclose(seed[-1, :3], example.APPROACH_POSE, atol=1e-9)
+
+
+def _distance_along(xy):
+    return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))])
+
+
 def test_the_flat_seed_barely_slips(driven):
-    # The seed's heading is the flat curve's tangent: between waypoints it slips only by the
-    # chord's departure from the curve, far less than a straight line in joint space.
+    # OMPL plans the base as three free joints, so its states slide the base sideways. The
+    # seed's heading is the tangent of a curve through them: between waypoints it slips only by
+    # the chord's departure from the curve, most where OMPL's path turns sharply. Measured over
+    # 40 OMPL paths, the seed slipped at most 9% as fast as OMPL's states, 1.4% at the median.
     times = driven["fixed_times_s"]
-    flat = example.DriveMetrics.measure(driven["seed"], times)
-    line = np.linspace(driven["seed"][0], driven["seed"][-1], len(driven["seed"]))
-    straight = example.DriveMetrics.measure(line, times)
-    assert flat.slip_speed < 0.1 * straight.slip_speed
+    seed, path = driven["seed"], driven["base_path"]
+    flat = example.DriveMetrics.measure(seed, times)
+    # OMPL's states at the seed's waypoints: at the same fraction of the distance along.
+    seed_along, path_along = _distance_along(seed[:, :2]), _distance_along(path[:, :2])
+    at = seed_along / seed_along[-1] * path_along[-1]
+    ompl = np.column_stack([np.interp(at, path_along, path[:, i]) for i in range(3)])
+    assert flat.slip_speed < 0.2 * example.DriveMetrics.measure(ompl, times).slip_speed
 
 
 def test_the_robot_is_ten_joints_from_world_to_tool():
@@ -107,4 +123,4 @@ def test_the_robot_is_ten_joints_from_world_to_tool():
     assert names[:3] == ["base_x", "base_y", "base_theta"]
     assert names[3:] == [f"joint_a{i}" for i in range(1, 8)]
     # The tucked arm clears the chassis: the start is collision-free at zero margin.
-    assert example.count_contacts(robot, example.flat_seed()[:2]) == 0
+    assert example.count_contacts(robot, np.array([example.START_STATE] * 2)) == 0

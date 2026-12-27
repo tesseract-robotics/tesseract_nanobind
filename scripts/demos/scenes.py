@@ -130,7 +130,7 @@ def _python_constraints(_composer: TaskComposer) -> Scene:
 
 
 def _diff_drive(_composer: TaskComposer) -> Scene:
-    # The drive and reach, with the base's heading triads and the tool's path drawn.
+    # The drive and reach, with the base's heading triads, the tool's path and OMPL's path drawn.
     example = _example("diff_drive_mobile_manipulator_example")
     results = example.run()
     env = results["robot"].env
@@ -138,7 +138,7 @@ def _diff_drive(_composer: TaskComposer) -> Scene:
     return Scene(
         env,
         [RecordingPhase(env, trajectory)],
-        decorations=[lambda viewer: example.draw_paths(viewer, trajectory)],
+        decorations=[lambda viewer: example.draw_paths(viewer, trajectory, results["base_path"])],
     )
 
 
