@@ -27,9 +27,11 @@
     # convergence), #851 (the task composer plugin path override), and #830 (toppra time
     # parameterization) with the torque limits of #844 and the inverse dynamics derivatives
     # of #859 for tesseract_nanobind#553, plus #835 for TCP motion in the working frame.
-    # Branch feat/relative-tcp-kinematics-566 on the fork.
+    # #856 follows the joint path when computing derivatives and #863 enforces the
+    # translational and angular limits independently for tesseract_nanobind#580.
+    # Branch fix/nanobind-angular-timing-580 on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 0a59eb1182141b574e462f57a9f2ac57b7f51305
+    version: 6af335a23a203b18994fe2651824bbcf0cb9eb88
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check

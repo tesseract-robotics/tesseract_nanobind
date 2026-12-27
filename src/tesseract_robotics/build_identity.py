@@ -31,9 +31,9 @@ UPSTREAM_SOURCES: tuple[UpstreamSource, ...] = (
     UpstreamSource(
         repository="tesseract-robotics/tesseract_planning",
         fork="jf---/tesseract_planning",
-        sha="0a59eb1182141b574e462f57a9f2ac57b7f51305",
+        sha="6af335a23a203b18994fe2651824bbcf0cb9eb88",
         base_master_sha="e3fb9aa4",
-        carried_pull_requests=(830, 835, 844, 849, 850, 851, 852, 859),
+        carried_pull_requests=(830, 835, 844, 849, 850, 851, 852, 856, 859, 863),
     ),
     UpstreamSource(
         repository="tesseract-robotics/trajopt",
