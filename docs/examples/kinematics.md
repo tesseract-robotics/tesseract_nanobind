@@ -191,8 +191,10 @@ An ABB IRB 2400 feeds along the tube. A rotary chuck supplies the transverse
 motion. Halfway around each hole the arm reverses direction. For an instant
 the focus is stationary in the cell, yet it moves at **80 mm/s** on the steel.
 
+![The ABB and the cutting head at the same instant, at rest in the cell and moving at 80 mm/s on the steel](../assets/tube-cutting.png)
+
 ```bash
-tesseract_pipe_cut_example --view Detail
+tesseract_pipe_cut_example
 ```
 
 The beam pulses 24 mm inside the rim. It goes dark for 0.30 s with all seven
@@ -201,10 +203,11 @@ meets the 76 mm diameter hole tangentially. The laser stays on through the
 join. When the loop closes, the slug disappears and the head lifts before
 moving to the next hole.
 
-Select **Cell** for the arm and chuck, **Laser** for the cutting head,
-**Pipe** to hold the workpiece still, or **Detail** to follow each opening.
-Drag **Time** back to inspect the two ignitions. For timing alone, run
-`tesseract_pipe_cut_example --headless`.
+The default **Follow** view tracks each hole while keeping the arm in view.
+Open **Tube cutting** to change the view or scrub **Time**. **Cell** fixes
+the camera to the floor, **Laser** frames the head, **Pipe** holds the steel
+still and **Detail** follows the pierce and lead-in. To start close up, run
+`tesseract_pipe_cut_example --view Detail`. For timing alone use `--headless`.
 
 The hole is circular when viewed along its axis. In pipe coordinates the
 outer wall satisfies `x² + z² = R²`. A chuck angle of `−asin(x / R)` brings

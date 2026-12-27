@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 import numpy as np
 import viser
@@ -17,7 +17,7 @@ from tesseract_robotics.viewer import TesseractViewer, Trajectory
 from tesseract_robotics.viewer.errors import StaleSceneError
 from tesseract_robotics.viewer.poses import isometry_to_pose
 
-View = Literal["Cell", "Laser", "Pipe", "Detail"]
+View = Literal["Follow", "Cell", "Laser", "Pipe", "Detail"]
 MM_PER_M = 1000
 # Draw the cut a line radius above the stock so it stays visible on oblique views.
 TRACE_WIDTH_M = 0.002
@@ -67,7 +67,7 @@ class CutViewer(TesseractViewer):
         path: Trajectory,
         cuts: tuple[Cut, ...],
         *,
-        initial_view: View = "Cell",
+        initial_view: View = "Follow",
     ) -> None:
         """Draw the cell and evaluate both reference frames at the same waypoints."""
         scene = self.server.scene
@@ -104,15 +104,17 @@ class CutViewer(TesseractViewer):
             visible=False,
         )
         # The close-up holds still throughout each hole, then indexes along the pipe.
-        self.detail_times = [path.times_s[i] for cut in cuts for i in (cut.pierce, cut.end)]
-        self.detail_times.append(path.duration_s)
-        self.detail_centres = [y for centre in CENTRES for y in (centre, centre)] + [CENTRES[0]]
+        self.tracking_times = [path.times_s[i] for cut in cuts for i in (cut.pierce, cut.end)]
+        self.tracking_times.append(path.duration_s)
+        self.tracking_centres = [y for centre in CENTRES for y in (centre, centre)] + [CENTRES[0]]
         floor = scene.get_handle_by_name("/floor")
         if not isinstance(floor, viser.GridHandle):
             raise StaleSceneError("Missing cell floor")
         floor.cell_color, floor.section_color = (47, 57, 65), (73, 84, 98)
         floor.fade_distance = 4.0
         floor.plane_color, floor.plane_opacity = (27, 34, 41), 0.85
+        self.floor = floor
+        self.floor_origin = floor.position.copy()
         self.context: list[viser.SceneNodeHandle] = [floor]
         for link in env.getLinkIds():
             if link.name() not in ("focus", "pipe"):
@@ -126,10 +128,12 @@ class CutViewer(TesseractViewer):
             dark_mode=True, show_logo=False, show_share_button=False, brand_color=CYAN
         )
         gui.set_panel_label("Tube cutting   /   ABB IRB 2400")
-        self.view = gui.add_dropdown(
-            "View", ("Cell", "Laser", "Pipe", "Detail"), initial_value=initial_view
+        self.view: viser.GuiDropdownHandle[View] = gui.add_dropdown(
+            "View", get_args(View), initial_value=initial_view
         )
         self.metrics = gui.add_html("")
+        if initial_view == "Follow":
+            gui.main_panel.minimize()
         self.at_s = 0.0
         self.view.on_update(self._change_view)
         self._camera()
@@ -140,7 +144,10 @@ class CutViewer(TesseractViewer):
         centre = self.origin.translation
         for item in self.context:
             item.visible = self.view.value not in ("Pipe", "Detail")
-        if self.view.value == "Cell":
+        if self.view.value == "Follow":
+            eye = np.array([2.83, -1.02, 1.72])
+            target = np.array([0.60, 0.075, 0.70])
+        elif self.view.value == "Cell":
             eye = np.array([2.57, -1.02, 1.67])
             target = np.array([0.60, 0.08, 0.83])
         elif self.view.value == "Detail":
@@ -227,10 +234,16 @@ class CutViewer(TesseractViewer):
             )
             # One change of basis for every link leaves the pipe at its initial pose.
             frame = Isometry3d.Identity()
-            if self.view.value in ("Pipe", "Detail"):
+            centre = np.interp(t_s, self.tracking_times, self.tracking_centres)
+            # Follow halfway between the fixed base and the current hole. Moving
+            # the entire scene preserves the viewer's own orbit and zoom.
+            shift = -centre / 2 if self.view.value == "Follow" else 0.0
+            self.floor.position = self.floor_origin + [0, shift, 0]
+            if self.view.value == "Follow":
+                frame.pretranslate([0, shift, 0])
+            elif self.view.value in ("Pipe", "Detail"):
                 state = self.env.getState(self.path.joint_names, q)
                 frame = self.origin * state.link_transforms["pipe"].inverse()
                 if self.view.value == "Detail":
-                    centre = np.interp(t_s, self.detail_times, self.detail_centres)
                     frame.pretranslate([0, -centre, 0])
             self.cell.position, self.cell.wxyz = isometry_to_pose(frame)

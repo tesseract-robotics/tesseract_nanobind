@@ -68,3 +68,26 @@ def test_rocking_chuck_cutouts_and_beam() -> None:
         assert not viewer.laser.visible and not any(part.visible for part in viewer.slugs)
         viewer.seek(0)
         assert not viewer.laser.visible and all(part.visible for part in viewer.slugs)
+
+
+@pytest.mark.viewer
+def test_follow_tracks_the_cut_without_hiding_the_arm() -> None:
+    env = build_cell()
+    path, cuts = plan(env)
+    viewer = CutViewer(port=0)
+    with viewer:
+        viewer.load(env, path, cuts)
+        assert viewer.view.value == "Follow"
+        assert all(item.visible for item in viewer.context)
+        floor = viewer.server.scene.get_handle_by_name("/floor")
+        assert floor is not None
+        viewer.seek(float(path.times_s[cuts[0].lead]))
+        first = viewer.cell.position.copy()
+        grid = floor.position.copy()
+        viewer.seek(float(path.times_s[cuts[-1].lead]))
+        shift = viewer.cell.position - first
+        assert shift[1] < 0
+        npt.assert_allclose(floor.position - grid, shift, atol=DISPLAY_TOL, rtol=0)
+        npt.assert_allclose(viewer.cell.wxyz, [1, 0, 0, 0], atol=DISPLAY_TOL, rtol=0)
+        viewer.seek(path.duration_s)
+        npt.assert_allclose(viewer.cell.position, first, atol=DISPLAY_TOL, rtol=0)
