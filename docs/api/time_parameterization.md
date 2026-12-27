@@ -2,6 +2,31 @@
 
 Time parameterization: the algorithms (time-optimal trajectory generation, iterative spline parameterization, constant TCP speed, Ruckig smoothing) and the profiles that configure them in the `TimeParameterization` task composer nodes. `InstructionsTrajectory` is the view of a `CompositeInstruction` the algorithms consume; it raises `StaleTrajectoryError` when the program changed under it. The [Task Composer User Guide](../user-guide/task-composer.md) covers the pipelines that run them.
 
+## Motion relative to the workpiece
+
+`ConstantTCPSpeedParameterization` measures the offset tool centre point (TCP)
+in `ManipulatorInfo.working_frame`. Set that frame to a link on the part when
+a positioner moves the part under the tool.
+
+`RelativeTCPKinematics.build(env, joint_ids, working_frame, tcp_frame, tcp_offset)`
+uses the same chain. The offset is a pose in `tcp_frame`. Supply the joint vectors
+in `joint_ids` order. Joints outside the chain have zero Jacobian columns. A chain
+joint omitted from the list stays at its current value. Rebuild after moving a
+parked axis. Keep the environment unchanged during construction and use one
+instance per thread.
+
+`calcPose(q)` returns the TCP pose in the working frame. The first three rows of
+`calcJacobian(q)` give linear velocity at that point when multiplied by joint
+rates. The last three give angular velocity. For acceleration add
+`calcJacobianDotQDot(q, q_dot)` to `calcJacobian(q) @ q_ddot`. A wrong vector
+length raises `JointVectorSizeError`, a `ValueError` shared with
+`RigidBodyDynamics`. A duplicate or missing joint raises `DuplicateGroupJointError`
+or `UnknownGroupJointError`. These and the native chain and solver errors derive
+from `RelativeTCPKinematicsError`.
+
+[Laser cutting a rotating pipe](../examples/kinematics.md#laser-cutting-a-rotating-pipe)
+uses one set of timed joint positions to compare the feed in both frames.
+
 ## Rigid-body dynamics
 
 `RigidBodyDynamics` is the Pinocchio model behind the torque limits of `ToppraParameterization`. It gives the joint torques of a planned motion, and what a payload adds to them. Friction is not included.

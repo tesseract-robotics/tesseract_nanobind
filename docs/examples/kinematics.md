@@ -185,6 +185,61 @@ clamped difference 0.15 (upstream's `calcJacobianTransformErrorDiff_Toleranced`)
 --8<-- "src/tesseract_robotics/examples/kinematics_analysis_example.py:tolerances"
 ```
 
+## Laser cutting a rotating pipe
+
+An ABB IRB 2400 feeds along the tube. A rotary chuck supplies the transverse
+motion. Halfway around each hole the arm reverses direction. For an instant
+the focus is stationary in the cell, yet it moves at **80 mm/s** on the steel.
+
+```bash
+tesseract_pipe_cut_example --view Detail
+```
+
+The beam pulses 24 mm inside the rim. It goes dark for 0.30 s with all seven
+axes stationary, then reignites at the pierce mark. A 12 mm radius lead-in
+meets the 76 mm diameter hole tangentially. The laser stays on through the
+join. When the loop closes, the slug disappears and the head lifts before
+moving to the next hole.
+
+Select **Cell** for the arm and chuck, **Laser** for the cutting head,
+**Pipe** to hold the workpiece still, or **Detail** to follow each opening.
+Drag **Time** back to inspect the two ignitions. For timing alone, run
+`tesseract_pipe_cut_example --headless`.
+
+The hole is circular when viewed along its axis. In pipe coordinates the
+outer wall satisfies `x² + z² = R²`. A chuck angle of `−asin(x / R)` brings
+the desired point under the vertical beam. The circular rim alone measures
+about 241 mm along the steel. The arm travels just 152 mm along the axis.
+
+```python title="pipe_cut_example.py"
+--8<-- "src/tesseract_robotics/examples/pipe_cut_example.py:circle"
+```
+
+Time the lead-in and rim as one path in the pipe frame. The pierce pulse
+and dark interval are separate events outside this motion.
+
+```python title="pipe_cut_example.py"
+--8<-- "src/tesseract_robotics/examples/pipe_cut_example.py:timer"
+```
+
+Build two [TCP chains](../api/time_parameterization.md#motion-relative-to-the-workpiece)
+with the same seven joints and focus. Only the working frame changes.
+
+```python title="pipe_cut_viewer.py"
+--8<-- "src/tesseract_robotics/examples/pipe_cut_viewer.py:frames"
+```
+
+Both readouts estimate the speed from the sampled joint positions and
+timestamps. The first three rows of each Jacobian give the linear contribution.
+
+```python title="pipe_cut_viewer.py"
+--8<-- "src/tesseract_robotics/examples/pipe_cut_viewer.py:speeds"
+```
+
+This kinematic example uses illustrative pulse times, beam and cut width.
+It does not model laser power, process physics, collision clearance or
+controller execution.
+
 ## State solver
 
 ```bash
