@@ -153,6 +153,15 @@ A move without a valid `StateWaypoint` raises `UnsupportedTrajectoryWaypointErro
 zero-based move index. `result.to_numpy()` orders every row by the first point's joint names
 and rejects a different set of joints.
 
+For a TrajOpt result, call `robot.check_goals(program, result)` before using the motion.
+The task graph can succeed after clipping a target. This separate check matches the original
+moves in order, including repeated targets, and returns `None` if all hard goals are met.
+Exact targets allow 0.0001 rad or 0.0001 m of numerical error. Explicit bounds apply as given.
+The checker uses the run's registered `TrajOptDefaultMoveProfile` settings. You can pass
+`profiles=` to verify them against your dictionary. Catch `GoalValidationError` for an
+incomplete or missed plan and `GoalConfigurationError` for a changed request, unsupported
+planner or unknown profile. Both errors are available from `tesseract_robotics.planning`.
+
 The time stamps come from the pipeline's time parameterization task, which moves along the
 planned path as fast as the joint limits allow. The shipped pipelines run iterative spline
 parameterization; the figure shows TOTG:

@@ -45,6 +45,7 @@ from tesseract_robotics.common import (
     GeneralResourceLocator,
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
+from tesseract_robotics.planning._goal_request import GoalRequest
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
@@ -135,6 +136,7 @@ class PlanningResult:
     raw_results: CompositeInstruction | None = None
     task_infos: list[TaskComposerNodeInfo] = field(default_factory=list)
     data_storage: TaskComposerDataStorage | None = None
+    _goals: GoalRequest | None = field(default=None, init=False, repr=False, compare=False)
 
     def __bool__(self) -> bool:
         """Allow `if result:` checks."""
@@ -518,9 +520,11 @@ class TaskComposer:
         # Convert MotionProgram to CompositeInstruction if needed
         if isinstance(program, CompositeInstruction):
             composite = program
+            original = copy.deepcopy(program)
         else:
             joint_names = robot.get_joint_names(program.group_name)
             composite = program.to_composite_instruction(joint_names)
+            original = composite
 
         if auto_seed:
             # assignCurrentStateAsSeed writes into the composite: seed a copy
@@ -595,7 +599,7 @@ class TaskComposer:
 
             trajectory = self._extract_trajectory(output_composite)
 
-            return PlanningResult(
+            result = PlanningResult(
                 successful=True,
                 message="Planning successful",
                 trajectory=trajectory,
@@ -603,6 +607,8 @@ class TaskComposer:
                 task_infos=node_infos,
                 data_storage=future.context.data_storage,
             )
+            result._goals = GoalRequest.capture(original, robot.env, profiles, node_infos)
+            return result
 
         finally:
             del future

@@ -53,6 +53,9 @@ from tesseract_robotics.planning.collision import (
     Contact as Contact,
 )
 from tesseract_robotics.planning.composer import (
+    PlanningResult as PlanningResult,
+)
+from tesseract_robotics.planning.composer import (
     TaskComposer as TaskComposer,
 )
 from tesseract_robotics.planning.composer import (
@@ -69,6 +72,12 @@ from tesseract_robotics.planning.errors import (
 )
 from tesseract_robotics.planning.errors import (
     EnvironmentCommandError as EnvironmentCommandError,
+)
+from tesseract_robotics.planning.errors import (
+    GoalConfigurationError as GoalConfigurationError,
+)
+from tesseract_robotics.planning.errors import (
+    GoalValidationError as GoalValidationError,
 )
 from tesseract_robotics.planning.errors import (
     IKNoSolutionError as IKNoSolutionError,
@@ -102,9 +111,6 @@ from tesseract_robotics.planning.geometry import (
 )
 from tesseract_robotics.planning.geometry import (
     sphere as sphere,
-)
-from tesseract_robotics.planning.planner import (
-    PlanningResult as PlanningResult,
 )
 from tesseract_robotics.planning.planner import (
     assign_current_state_as_seed as assign_current_state_as_seed,

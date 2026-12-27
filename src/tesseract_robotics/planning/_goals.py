@@ -1,0 +1,153 @@
+"""Match the original request to planned states before evaluating hard targets."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+import numpy as np
+from numpy.typing import NDArray
+
+from tesseract_robotics.command_language import (
+    CompositeInstruction,
+    CompositeInstructionOrder,
+    MoveInstructionPoly,
+    ProfileDictionary,
+    moveFilter,
+)
+from tesseract_robotics.common import ManipulatorInfo
+from tesseract_robotics.planning._goal_constraints import check_waypoint
+from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning.errors import GoalConfigurationError, GoalValidationError
+from tesseract_robotics.planning.program import MotionProgram
+
+if TYPE_CHECKING:
+    from tesseract_robotics.planning.composer import PlanningResult
+    from tesseract_robotics.planning.core import Robot
+
+
+def _matches(
+    program: MotionProgram | CompositeInstruction, original: CompositeInstruction, names: list[str]
+) -> bool:
+    if isinstance(program, CompositeInstruction):
+        return program == original
+    # A builder generates fresh UUIDs. Compare its contents only. All occurrence
+    # matching below uses the original conversion saved before seeding.
+    current = program.to_composite_instruction(names)
+    if (
+        current.getManipulatorInfo() != original.getManipulatorInfo()
+        or current.getProfile() != original.getProfile()
+        or original.getProfileOverrides()
+        or len(current) != len(original)
+    ):
+        return False
+    for old, new in zip(original, current, strict=True):
+        if not old.isMoveInstruction():
+            return False
+        a, b = old.asMoveInstruction(), new.asMoveInstruction()
+        if (
+            a.getWaypoint() != b.getWaypoint()
+            or a.getMoveType() != b.getMoveType()
+            or a.getProfile() != b.getProfile()
+            or a.getProfileOverrides()
+            or a.getManipulatorInfo() != b.getManipulatorInfo()
+        ):
+            return False
+    return True
+
+
+def _moves(
+    program: CompositeInstruction, root: ManipulatorInfo, inherited: ManipulatorInfo
+) -> Iterator[tuple[MoveInstructionPoly, ManipulatorInfo]]:
+    if program.getOrder() != CompositeInstructionOrder.ORDERED:
+        raise GoalConfigurationError("Goal correspondence requires an ordered program")
+    for item in program:
+        if item.isCompositeInstruction():
+            child = item.asCompositeInstruction()
+            yield from _moves(child, root, inherited.getCombined(child.getManipulatorInfo()))
+        elif item.isMoveInstruction():
+            move = item.asMoveInstruction()
+            override = move.getManipulatorInfo()
+            info = root.getCombined(override)
+            if info != inherited.getCombined(override) or info.manipulator != root.manipulator:
+                raise GoalConfigurationError("Conflicting nested manipulator or frames")
+            yield move, info
+
+
+def _states(
+    raw: CompositeInstruction, result: PlanningResult, names: list[str]
+) -> dict[str, tuple[int, NDArray[np.float64]]]:
+    moves = raw.flatten(moveFilter)
+    if len(moves) != len(result):
+        raise GoalValidationError(f"Expected {len(moves)} states, got {len(result)}")
+    states = {}
+    for i, (move, point) in enumerate(zip(moves, result, strict=True)):
+        waypoint = move.asMoveInstruction().getWaypoint()
+        if not waypoint.isStateWaypoint():
+            raise GoalValidationError(f"No planned state at sample {i}")
+        state = waypoint.asStateWaypoint()
+        try:
+            _, columns = joint_order(state.getJointIds(), names)
+            planned = joint_vector(state.getPosition(), "planned", names, columns)
+            _, columns = joint_order(point.joint_names, names)
+            q = joint_vector(point.positions, "trajectory", names, columns)
+        except (KeyError, TypeError, ValueError) as error:
+            raise GoalValidationError(f"Invalid sample {i}: {error}") from error
+        if not np.array_equal(q, planned):
+            raise GoalValidationError(f"Trajectory differs from planned state at sample {i}")
+        uuid = move.getUUID()
+        if uuid in states:
+            raise GoalValidationError(f"Duplicate planned move at sample {i}")
+        states[uuid] = i, q
+    return states
+
+
+def check_goals(
+    robot: Robot,
+    program: MotionProgram | CompositeInstruction,
+    result: PlanningResult,
+    profiles: ProfileDictionary | None,
+) -> None:
+    if not result.successful or not result.trajectory or result.raw_results is None:
+        raise GoalValidationError(f"Failed or empty plan: {result.message}")
+    request = result._goals
+    if request is None:
+        raise GoalConfigurationError("No unambiguous TrajOpt request recorded for this result")
+    env = robot.env
+    if env.getSceneGraph() is not request.scene or env.getRevision() != request.revision:
+        raise GoalConfigurationError("The planning scene has changed")
+    original = request.original
+    root = original.getManipulatorInfo()
+    try:
+        names = robot.get_joint_names(root.manipulator)
+        matches = _matches(program, original, names)
+    except (KeyError, TypeError, ValueError, RuntimeError) as error:
+        raise GoalConfigurationError(f"Cannot match program: {error}") from error
+
+    if not matches:
+        raise GoalConfigurationError("Program differs from the planned request")
+
+    states = _states(result.raw_results, result, names)
+    previous = -1
+    seen: set[str] = set()
+    for number, (move, info) in enumerate(_moves(original, root, root), 1):
+        uuid = move.getUUID()
+        if uuid in seen:
+            raise GoalConfigurationError(f"move {number} repeats a request UUID")
+        seen.add(uuid)
+        if uuid not in states or states[uuid][0] <= previous:
+            raise GoalValidationError(f"move {number} is missing or out of order")
+        previous, q = states[uuid]
+        if number == 1 and previous != 0:
+            raise GoalValidationError("Trajectory starts before move 1")
+        try:
+            profile = request.profile(move.getProfile(request.namespace), profiles)
+            check_waypoint(env, info, move.getWaypoint(), profile, names, q)
+        except GoalValidationError as error:
+            raise GoalValidationError(f"move {number} {error}") from error
+        except (KeyError, TypeError, ValueError, RuntimeError) as error:
+            raise GoalConfigurationError(f"move {number}: {error}") from error
+    if previous != len(result) - 1:
+        raise GoalValidationError(
+            f"Trajectory continues past the last requested move ({len(seen)})"
+        )
