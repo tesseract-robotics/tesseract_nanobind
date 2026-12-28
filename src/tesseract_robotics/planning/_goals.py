@@ -18,6 +18,7 @@ from tesseract_robotics.command_language import (
 )
 from tesseract_robotics.common import Isometry3d, ManipulatorInfo
 from tesseract_robotics.planning._goal_constraints import check_waypoint
+from tesseract_robotics.planning._goal_request import PlanningScene
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import GoalConfigurationError, GoalValidationError
 from tesseract_robotics.planning.program import MotionProgram
@@ -108,6 +109,13 @@ def _moves(
             yield move, info.getCombined(move.getManipulatorInfo())
 
 
+def capture_tools(program: CompositeInstruction, scene: PlanningScene) -> None:
+    """Resolve the requested tool before the executor can call a mutable calibration provider."""
+    for move, info in _moves(program, ManipulatorInfo()):
+        if move.getWaypoint().isCartesianWaypoint():
+            scene.tool_offset(info)
+
+
 def _states(
     raw: CompositeInstruction, result: PlanningResult, names: list[str]
 ) -> dict[str, tuple[int, NDArray[np.float64], ManipulatorInfo]]:
@@ -147,7 +155,7 @@ def check_goals(
     request = result._goals
     if request is None:
         raise GoalConfigurationError("No unambiguous planning request recorded for this result")
-    env = request.scene.for_check(robot.env)
+    scene = request.scene.for_check(robot.env)
     original = request.original
     root = original.getManipulatorInfo()
     try:
@@ -177,7 +185,7 @@ def check_goals(
             raise GoalValidationError("Trajectory starts before move 1")
         try:
             profile = request.profile(move.getProfile(request.namespace), profiles)
-            check_waypoint(env, info, returned, move.getWaypoint(), profile, names, q)
+            check_waypoint(scene, info, returned, move.getWaypoint(), profile, names, q)
         except GoalValidationError as error:
             raise GoalValidationError(f"move {number} {error}") from error
         except (KeyError, TypeError, ValueError, RuntimeError) as error:

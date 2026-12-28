@@ -14,7 +14,6 @@ from tesseract_robotics.command_language import (
     WaypointPoly,
 )
 from tesseract_robotics.common import ManipulatorInfo, calcTransformError
-from tesseract_robotics.environment import Environment
 from tesseract_robotics.motion_planners_descartes import (
     DescartesDefaultMoveProfileD,
     DescartesDefaultMoveProfileF,
@@ -32,6 +31,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
 )
 from tesseract_robotics.planning._goal_frames import tcp_error
 from tesseract_robotics.planning._goal_profiles import GoalProfile
+from tesseract_robotics.planning._goal_request import PlanningScene
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import GoalConfigurationError, GoalValidationError
 from tesseract_robotics.planning.transforms import Pose
@@ -92,7 +92,7 @@ def _check(
 
 
 def check_waypoint(
-    env: Environment,
+    scene: PlanningScene,
     info: ManipulatorInfo,
     returned: ManipulatorInfo,
     waypoint: WaypointPoly,
@@ -101,7 +101,7 @@ def check_waypoint(
     q: Vector,
 ) -> None:
     if waypoint.isCartesianWaypoint():
-        _cartesian(env, info, returned, waypoint.asCartesianWaypoint(), profile, names, q)
+        _cartesian(scene, info, returned, waypoint.asCartesianWaypoint(), profile, names, q)
         return
     joint: StateWaypointPoly | JointWaypointPoly
     if waypoint.isStateWaypoint():
@@ -145,7 +145,7 @@ def check_waypoint(
     for i, name in enumerate(names):
         if coeff[i] == 0:
             continue
-        kind = env.getJoint(name).type
+        kind = scene.environment.getJoint(name).type
         if kind == JointType.PRISMATIC:
             unit, exact = "m", EXACT_M if optimizer else SAMPLE_M
         elif kind in (JointType.REVOLUTE, JointType.CONTINUOUS):
@@ -157,7 +157,7 @@ def check_waypoint(
 
 
 def _cartesian(
-    env: Environment,
+    scene: PlanningScene,
     info: ManipulatorInfo,
     returned: ManipulatorInfo,
     waypoint: CartesianWaypointPoly,
@@ -187,7 +187,7 @@ def _cartesian(
         distance, angle = EXACT_M, EXACT_RAD
     lo, hi = _bounds(waypoint, config, 6)
     target = waypoint.getTransform()
-    reached, residual = tcp_error(env, info, returned, names, q, target)
+    reached, residual = tcp_error(scene, info, returned, names, q, target)
     if (
         isinstance(profile, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF)
         and not profile.target_pose_fixed
