@@ -83,6 +83,18 @@ def test_joint_waypoint_lowers_to_moveabsj() -> None:
     assert moveabsj.endswith(", v200, z10, tool0;")
 
 
+@pytest.mark.parametrize(("description", "name"), [("SEAM_A", "WELD_A"), ("SEAM_B", "WELD_B")])
+def test_rapid_module_filenames(description: str, name: str) -> None:
+    program = composite(WaitInstruction(1.5), description=description)
+    default = emit_rapid(program, {}, frames=_FRAMES)
+    assert default.filenames == ["main_program.mod"]
+    assert "MODULE main_program" in default.text.splitlines()
+
+    named = emit_rapid(program, {}, frames=_FRAMES, module_name=name)
+    assert named.filenames == [f"{name}.mod"]
+    assert f"MODULE {name}" in named.text.splitlines()
+
+
 def test_wait_time_lowers_to_waittime() -> None:
     [line] = _proc_lines(_emit(composite(WaitInstruction(1.5)), {}))
     assert line == "WaitTime 1.5;"
