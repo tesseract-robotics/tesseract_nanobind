@@ -153,19 +153,27 @@ template <typename Done>
 void release_runs(Done done) {
     auto& runs = in_flight_runs();
     std::vector<std::shared_ptr<InFlightRun>> finished;
+    std::vector<nb::object> completed_nodes;
     auto running = runs.begin();
     for (auto& run : runs) {
         if (done(*run))
             finished.push_back(std::move(run));
-        else
+        else {
+            // The exit handler still needs the future and pool, but the
+            // getTask() view of a completed node must not block replacement.
+            if (run->draining && run->node.is_valid() && run->finished())
+                completed_nodes.push_back(std::move(run->node));
             *running++ = std::move(run);
+        }
     }
     runs.erase(running, runs.end());
-    // Python references go with the GIL held, after the list is consistent again.
-    for (auto& run : finished) {
+    // Drop borrowed views before an owner's destructor can re-enter addTask
+    // or another worker can take the GIL. The registry is consistent again.
+    completed_nodes.clear();
+    for (auto& run : finished)
         run->node = nb::object();
+    for (auto& run : finished)
         run->owner = nb::object();
-    }
     // The last reference to a C++-held executor joins its workers, which may wait for the GIL in
     // a Python callback: release it without the GIL.
     nb::gil_scoped_release release;
@@ -173,17 +181,7 @@ void release_runs(Done done) {
 }
 
 void free_finished_runs() {
-    // The exit handler still needs the future and pool, but a completed run must
-    // release its getTask() view so the server can replace the finished node.
-    // Defer decrefs until the registry traversal is over (they can re-enter Python).
-    std::vector<nb::object> completed_nodes;
-    release_runs([&](InFlightRun& run) {
-        if (!run.finished())
-            return false;
-        if (run.draining && run.node.is_valid())
-            completed_nodes.push_back(std::move(run.node));
-        return !run.draining;
-    });
+    release_runs([](const InFlightRun& run) { return !run.draining && run.finished(); });
 }
 
 // Other executor plugins expose only the TaskComposerExecutor count. Poll those at
