@@ -35,6 +35,27 @@ def _query_with_validator(manager: ContactManager) -> weakref.ReferenceType[_Val
     return weakref.ref(validator)
 
 
+@pytest.mark.parametrize("single", [False, True], ids=["zero", "one"])
+def test_query_without_pairs_releases_unused_validator(
+    contact_manager: ContactManager, single: bool
+) -> None:
+    if single:
+        assert contact_manager.addCollisionObject("tool", 0, [Sphere(RADIUS_M)], [Isometry3d()])
+        contact_manager.setActiveCollisionObjects(["tool"])
+    validator = _Validator(contact_manager)
+    request = c.ContactRequest()
+    request.is_valid = validator
+    results = c.ContactResultMap()
+    contact_manager.contactTest(results, request)
+    assert results.empty()
+    assert not validator.called
+    assert request.is_valid is validator
+    unused = weakref.ref(validator)
+    del request, validator
+    gc.collect()
+    assert unused() is None
+
+
 @pytest.mark.parametrize("remove_all", [False, True], ids=["two-to-one", "two-to-zero"])
 def test_query_without_pairs_releases_previous_validator(
     contact_manager: ContactManager, remove_all: bool

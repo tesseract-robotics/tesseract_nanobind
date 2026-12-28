@@ -307,7 +307,11 @@ PyType_Slot contact_request_slots[] = {
 // contactTest without the GIL, on a copy of the request (see contact_request_traverse)
 template <class Manager>
 void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::ContactRequest& request) {
-    const tc::ContactRequest held = request;
+    tc::ContactRequest held = request;
+    // Bullet and Coal cache the last request. Replace it even without a pair,
+    // but do not retain an unused Python validator that can own this manager.
+    if (held.is_valid && manager.getCollisionObjects().size() < 2)
+        held.is_valid.reset();
     nb::gil_scoped_release release;
     manager.contactTest(collisions, held);
 }
