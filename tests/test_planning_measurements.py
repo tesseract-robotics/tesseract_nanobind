@@ -174,10 +174,13 @@ def test_standalone_batch_counts_all_rounds_including_failed_calls(
     result = PlanningResult(True, trajectory=[])
     seen: list[PlanningResult] = []
     events: Iterator[PlanningResult | TimeoutError] = iter([result, TimeoutError("late"), result])
-    ticks = iter([0, 100, 100, 300, 300, 400])
-    monkeypatch.setattr(planning_measurements, "perf_counter_ns", lambda: next(ticks))
+    durations = iter([100, 200, 100])
+    clock = 0
+    monkeypatch.setattr(planning_measurements, "perf_counter_ns", lambda: clock)
 
     def batch() -> list[PlanningResult]:
+        nonlocal clock
+        clock += next(durations)
         event = next(events)
         if isinstance(event, TimeoutError):
             raise event
