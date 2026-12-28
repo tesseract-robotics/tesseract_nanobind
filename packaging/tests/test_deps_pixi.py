@@ -164,7 +164,8 @@ def test_conda_suffix_order(
 ) -> None:
     # The locked build need no longer be on the channel. The proposal must be.
     _write_index(workspace / "channel", after)
-    report = {("default", "linux-64", "conda", "example-package"): (before, after)}
+    move = deps_outdated._PixiMove(before, after, (workspace / "channel").as_uri())
+    report = {("default", "linux-64", "conda", "example-package"): move}
     monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
     assert deps_outdated.main(["--advisory"]) == 0
     result = capsys.readouterr()
@@ -175,7 +176,8 @@ def test_conda_suffix_order(
 def test_inconsistent_conda_metadata_is_an_explicit_failure(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    report = {("default", "linux-64", "conda", "example-package"): ("1.0.0", "1.1.1w")}
+    move = deps_outdated._PixiMove("1.0.0", "1.1.1w", (workspace / "channel").as_uri())
+    report = {("default", "linux-64", "conda", "example-package"): move}
     monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
     assert deps_outdated.main(["--advisory"]) == 2
     result = capsys.readouterr()
@@ -186,7 +188,8 @@ def test_inconsistent_conda_metadata_is_an_explicit_failure(
 def test_non_pep440_pypi_version_is_an_explicit_failure(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    report = {("default", "linux-64", "pypi", "example-package"): ("1.0.0", "1.1.1w")}
+    move = deps_outdated._PixiMove("1.0.0", "1.1.1w", None)
+    report = {("default", "linux-64", "pypi", "example-package"): move}
     monkeypatch.setattr(deps_outdated, "_pixi_changes", lambda *_args: report)
     assert deps_outdated.main(["--advisory"]) == 2
     error = capsys.readouterr()
@@ -198,6 +201,51 @@ def _extend_manifest(workspace: Path, addition: str) -> None:
     manifest = workspace / "pyproject.toml"
     manifest.write_text(manifest.read_text() + addition)
     subprocess.run(["pixi", "lock", "--manifest-path", str(manifest)], check=True)
+
+
+def test_conda_comparisons_follow_the_proposal_channel(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Neither the initial RC nor its stable alternative exists on the default channel.
+    other = workspace / "other"
+    _write_index(other, "1.0.0")
+    _extend_manifest(
+        workspace,
+        f'[tool.pixi.feature.next]\nchannels = ["{other.as_uri()}"]\n'
+        '[tool.pixi.feature.next.dependencies]\nexample-package = "*"\n'
+        '[tool.pixi.environments]\nnext = {features = ["next"], no-default-feature = true}\n',
+    )
+    _write_index(other, "1.0.0", "1.1.1w", "1.2rc1")
+    assert deps_outdated.main([]) == 1
+    result = capsys.readouterr()
+    assert "| behind | pixi | example-package | 1.0.0 | 1.1.1w |" in result.out
+    assert "next/linux-64" in result.out and "default/linux-64" not in result.out
+
+
+@pytest.mark.parametrize(
+    ("versions", "status", "latest"),
+    [
+        (("2.0rc1.post1",), "pre", "2.0rc1.post1"),
+        (("1.1.0", "2.0rc1.post1"), "behind", "1.1.0"),
+        (("2.0.post1",), "behind", "2.0.post1"),
+        (("1.1.1a",), "behind", "1.1.1a"),
+    ],
+)
+def test_conda_prerelease_posts_and_patch_letters(
+    workspace: Path,
+    capsys: pytest.CaptureFixture[str],
+    versions: tuple[str, ...],
+    status: str,
+    latest: str,
+) -> None:
+    _write_index(workspace / "channel", "1.0.0", *versions)
+    assert deps_outdated.main([]) == int(status == "behind")
+    local = capsys.readouterr()
+    assert f"| {status} | pixi | example-package | 1.0.0 | {latest} |" in local.out
+    assert deps_outdated.main(["--advisory"]) == 0
+    result = capsys.readouterr()
+    assert result.out == local.out
+    assert result.err.count("::warning") == (status == "behind")
 
 
 def test_table_dependency_identifies_its_location(
