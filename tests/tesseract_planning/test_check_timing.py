@@ -168,6 +168,20 @@ def test_rest_to_rest_speed_and_acceleration_together(robot: Robot) -> None:
         robot.check_timing([a, replace(b, time=1.2)], limits)
 
 
+@pytest.mark.parametrize("velocity", [1.0, np.float32(1)])
+@pytest.mark.parametrize("acceleration", [3.0, np.float32(3), 25.0, np.float32(25)])
+def test_rest_to_rest_limit_precision(robot: Robot, velocity: float, acceleration: float) -> None:
+    # For 1 rad at 1 rad/s, Tmin = 1 + 1/a. Float32 rounds 1/3 up and 1/25 down.
+    limits = {"wrist": JointRateLimits("rad", velocity, acceleration)}
+    start = replace(point(0, 0), velocities=np.zeros(1))
+    end = replace(point(1, 1 + 1 / float(acceleration)), velocities=np.zeros(1))
+    robot.check_timing([start, end], limits)
+
+    short = 1 + float(np.float32(1 / 25))
+    with pytest.raises(TimingViolation, match="wrist.*rest-to-rest minimum"):
+        robot.check_timing([start, replace(end, time=short)], limits)
+
+
 def test_nonzero_endpoint_velocities_also_need_ramp_time(robot: Robot) -> None:
     limits = {"wrist": JointRateLimits("rad", 1, 2)}
     # Two 0.4 s ramps at 2 rad/s² from 0.2 to 1 rad/s cover 0.48 rad.

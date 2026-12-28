@@ -41,7 +41,9 @@ def _finite(value: float) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         return False
     try:
-        return math.isfinite(value)
+        # A nonzero extended-precision limit must not become zero in ramp arithmetic.
+        number = float(value)
+        return math.isfinite(number) and (number != 0 or value == 0)
     except OverflowError:
         # A Python integer can exceed the range of the native double.
         return False
@@ -51,7 +53,7 @@ def _check(where: str, value: float, limit: float | None, unit: str) -> None:
     if limit is None:
         return
     if not math.isfinite(value) or (
-        value > limit and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF)
+        float(value) > float(limit) and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF)
     ):
         raise TimingViolation(f"{where} {value} {unit} exceeds {limit} {unit}")
 
@@ -115,6 +117,10 @@ def _check_ramps(
     For feed or multi-axis rotation only a lower bound on travel is available.
     The rate cannot exceed either v0 + a*t or v1 + a*(dt - t), or the speed cap.
     """
+    # NumPy scalars can otherwise round mixed arithmetic to float32.
+    acceleration = float(acceleration)
+    if velocity is not None:
+        velocity = float(velocity)
     progress = positions[1] - positions[0]
     dt = times[1] - times[0]
     change = abs(final_rate - initial_rate) / dt
