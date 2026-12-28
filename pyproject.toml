@@ -480,7 +480,12 @@ pyyaml = ">=6.0"
 deps-outdated = { cmd = "python scripts/deps_outdated.py", description = "Compare pins with upstream releases. Outdated pins exit 1 by default or warn with --advisory" }
 deps-upgrade = { cmd = "python scripts/deps_upgrade.py", description = "Move pins to their newest release (all, or the names given), rebuild what moved, regenerate stubs if nanobind moved, run the full suite; never commits" }
 
+# Forward to the isolated viewer without activating the compiler or planner workspace.
+[tool.pixi.feature.rviz.tasks]
+rviz = { cmd = "pixi run --manifest-path examples/rviz/pyproject.toml rviz", description = "Open a gallery example in RViz, e.g. pixi run rviz pick_and_place" }
+
 [tool.pixi.environments]
+rviz = { features = ["rviz"], no-default-feature = true }
 default = { features = ["profile", "viewer", "native", "figures", "typecheck"], solve-group = "default" }
 py312 = { features = ["py312", "viewer", "native"], solve-group = "py312" }
 py315 = { features = ["py315", "native"], solve-group = "py315" }
