@@ -1,0 +1,1249 @@
+section,operation,inputs,round,order,loop_ns,batch_ns,prepared_ns,cpp_ns
+kinematics,calcFwdKin_each,1,1,cpp loop batch,5042,2542,,667
+kinematics,calcFwdKin_each,1,2,loop cpp batch,4166,2250,,708
+kinematics,calcFwdKin_each,1,3,batch cpp loop,3917,1792,,750
+kinematics,calcFwdKin_each,1,4,cpp batch loop,3583,2000,,708
+kinematics,calcFwdKin_each,1,5,batch loop cpp,3375,1791,,791
+kinematics,calcFwdKin_each,1,6,loop batch cpp,3250,1917,,625
+kinematics,calcFwdKin_each,1,7,cpp loop batch,3417,1791,,666
+kinematics,calcFwdKin_each,1,8,loop cpp batch,3083,1792,,709
+kinematics,calcFwdKin_each,1,9,batch cpp loop,3250,1500,,709
+kinematics,calcFwdKin_each,1,10,cpp batch loop,3500,1708,,750
+kinematics,calcFwdKin_each,1,11,batch loop cpp,3291,1750,,708
+kinematics,calcFwdKin_each,1,12,loop batch cpp,3250,1750,,708
+kinematics,calcFwdKin_each,1,13,cpp loop batch,3167,1708,,667
+kinematics,calcFwdKin_each,1,14,loop cpp batch,3000,1750,,709
+kinematics,calcFwdKin_each,1,15,batch cpp loop,3084,1500,,709
+kinematics,calcFwdKin_each,1,16,cpp batch loop,3167,1667,,708
+kinematics,calcFwdKin_each,1,17,batch loop cpp,3042,1667,,834
+kinematics,calcFwdKin_each,1,18,loop batch cpp,3291,1750,,666
+kinematics,calcFwdKin_each,1,19,cpp loop batch,3209,1667,,667
+kinematics,calcFwdKin_each,1,20,loop cpp batch,3125,1750,,750
+kinematics,calcFwdKin_each,1,21,batch cpp loop,3042,1625,,709
+kinematics,calcFwdKin_each,1,22,cpp batch loop,3209,1708,,709
+kinematics,calcFwdKin_each,1,23,batch loop cpp,3000,1709,,708
+kinematics,calcFwdKin_each,1,24,loop batch cpp,3041,1750,,708
+kinematics,calcInvKin_each · one seed,1,1,cpp loop batch,9417,3209,,1042
+kinematics,calcInvKin_each · one seed,1,2,loop cpp batch,7583,2916,,1041
+kinematics,calcInvKin_each · one seed,1,3,batch cpp loop,7250,2541,,917
+kinematics,calcInvKin_each · one seed,1,4,cpp batch loop,6958,2792,,959
+kinematics,calcInvKin_each · one seed,1,5,batch loop cpp,6583,2625,,958
+kinematics,calcInvKin_each · one seed,1,6,loop batch cpp,6750,2667,,917
+kinematics,calcInvKin_each · one seed,1,7,cpp loop batch,6500,2583,,875
+kinematics,calcInvKin_each · one seed,1,8,loop cpp batch,6500,2541,,959
+kinematics,calcInvKin_each · one seed,1,9,batch cpp loop,6375,2459,,917
+kinematics,calcInvKin_each · one seed,1,10,cpp batch loop,6542,2625,,958
+kinematics,calcInvKin_each · one seed,1,11,batch loop cpp,6375,2542,,917
+kinematics,calcInvKin_each · one seed,1,12,loop batch cpp,6458,2583,,916
+kinematics,calcInvKin_each · one seed,1,13,cpp loop batch,6375,2583,,875
+kinematics,calcInvKin_each · one seed,1,14,loop cpp batch,6333,2583,,917
+kinematics,calcInvKin_each · one seed,1,15,batch cpp loop,6375,2417,,875
+kinematics,calcInvKin_each · one seed,1,16,cpp batch loop,6333,2583,,958
+kinematics,calcInvKin_each · one seed,1,17,batch loop cpp,6250,2542,,917
+kinematics,calcInvKin_each · one seed,1,18,loop batch cpp,6375,2625,,916
+kinematics,calcInvKin_each · one seed,1,19,cpp loop batch,6375,2542,,916
+kinematics,calcInvKin_each · one seed,1,20,loop cpp batch,6291,2625,,959
+kinematics,calcInvKin_each · one seed,1,21,batch cpp loop,6333,2417,,875
+kinematics,calcInvKin_each · one seed,1,22,cpp batch loop,6458,2625,,917
+kinematics,calcInvKin_each · one seed,1,23,batch loop cpp,6459,2542,,917
+kinematics,calcInvKin_each · one seed,1,24,loop batch cpp,6292,2542,,875
+kinematics,calcJacobian_each,1,1,cpp loop batch,3125,2083,,792
+kinematics,calcJacobian_each,1,2,loop cpp batch,2708,1958,,833
+kinematics,calcJacobian_each,1,3,batch cpp loop,2666,1708,,708
+kinematics,calcJacobian_each,1,4,cpp batch loop,2625,1916,,750
+kinematics,calcJacobian_each,1,5,batch loop cpp,2458,1917,,750
+kinematics,calcJacobian_each,1,6,loop batch cpp,2709,1792,,750
+kinematics,calcJacobian_each,1,7,cpp loop batch,2625,1833,,709
+kinematics,calcJacobian_each,1,8,loop cpp batch,2583,1917,,875
+kinematics,calcJacobian_each,1,9,batch cpp loop,2542,1666,,750
+kinematics,calcJacobian_each,1,10,cpp batch loop,2625,1875,,792
+kinematics,calcJacobian_each,1,11,batch loop cpp,2500,1791,,792
+kinematics,calcJacobian_each,1,12,loop batch cpp,2542,1833,,792
+kinematics,calcJacobian_each,1,13,cpp loop batch,2625,1917,,875
+kinematics,calcJacobian_each,1,14,loop cpp batch,2667,1917,,709
+kinematics,calcJacobian_each,1,15,batch cpp loop,2584,1708,,792
+kinematics,calcJacobian_each,1,16,cpp batch loop,2500,1834,,833
+kinematics,calcJacobian_each,1,17,batch loop cpp,2458,1833,,834
+kinematics,calcJacobian_each,1,18,loop batch cpp,2583,1834,,750
+kinematics,calcJacobian_each,1,19,cpp loop batch,2458,1708,,709
+kinematics,calcJacobian_each,1,20,loop cpp batch,2417,1750,,792
+kinematics,calcJacobian_each,1,21,batch cpp loop,2459,1667,,750
+kinematics,calcJacobian_each,1,22,cpp batch loop,2542,1792,,750
+kinematics,calcJacobian_each,1,23,batch loop cpp,2500,1833,,792
+kinematics,calcJacobian_each,1,24,loop batch cpp,2375,1791,,708
+kinematics,calcFwdKin_each,16,1,cpp loop batch,43542,8667,,7375
+kinematics,calcFwdKin_each,16,2,loop cpp batch,44209,8958,,7625
+kinematics,calcFwdKin_each,16,3,batch cpp loop,42750,8708,,7500
+kinematics,calcFwdKin_each,16,4,cpp batch loop,42416,9083,,7417
+kinematics,calcFwdKin_each,16,5,batch loop cpp,42917,8417,,7458
+kinematics,calcFwdKin_each,16,6,loop batch cpp,42959,8625,,7541
+kinematics,calcFwdKin_each,16,7,cpp loop batch,42541,8500,,7208
+kinematics,calcFwdKin_each,16,8,loop cpp batch,43625,8417,,7208
+kinematics,calcFwdKin_each,16,9,batch cpp loop,41833,8459,,7334
+kinematics,calcFwdKin_each,16,10,cpp batch loop,41666,8542,,7250
+kinematics,calcFwdKin_each,16,11,batch loop cpp,41834,8458,,7375
+kinematics,calcFwdKin_each,16,12,loop batch cpp,41708,8625,,7459
+kinematics,calcFwdKin_each,16,13,cpp loop batch,41916,8500,,7291
+kinematics,calcFwdKin_each,16,14,loop cpp batch,41708,8625,,7250
+kinematics,calcFwdKin_each,16,15,batch cpp loop,41875,8292,,7292
+kinematics,calcFwdKin_each,16,16,cpp batch loop,41458,8458,,7500
+kinematics,calcFwdKin_each,16,17,batch loop cpp,41542,8416,,7208
+kinematics,calcFwdKin_each,16,18,loop batch cpp,41875,8458,,7167
+kinematics,calcFwdKin_each,16,19,cpp loop batch,41708,8542,,7250
+kinematics,calcFwdKin_each,16,20,loop cpp batch,41792,8500,,7208
+kinematics,calcFwdKin_each,16,21,batch cpp loop,41792,8333,,7209
+kinematics,calcFwdKin_each,16,22,cpp batch loop,41542,8416,,7291
+kinematics,calcFwdKin_each,16,23,batch loop cpp,42208,8375,,7250
+kinematics,calcFwdKin_each,16,24,loop batch cpp,41709,8458,,7333
+kinematics,calcInvKin_each · one seed,16,1,cpp loop batch,78084,17250,,13792
+kinematics,calcInvKin_each · one seed,16,2,loop cpp batch,76208,16459,,13792
+kinematics,calcInvKin_each · one seed,16,3,batch cpp loop,78291,16125,,13709
+kinematics,calcInvKin_each · one seed,16,4,cpp batch loop,76333,16292,,13708
+kinematics,calcInvKin_each · one seed,16,5,batch loop cpp,75875,16292,,13708
+kinematics,calcInvKin_each · one seed,16,6,loop batch cpp,77541,16875,,13792
+kinematics,calcInvKin_each · one seed,16,7,cpp loop batch,76917,16542,,14000
+kinematics,calcInvKin_each · one seed,16,8,loop cpp batch,76042,16208,,13792
+kinematics,calcInvKin_each · one seed,16,9,batch cpp loop,76583,16083,,13833
+kinematics,calcInvKin_each · one seed,16,10,cpp batch loop,76708,16250,,13917
+kinematics,calcInvKin_each · one seed,16,11,batch loop cpp,76208,16583,,13750
+kinematics,calcInvKin_each · one seed,16,12,loop batch cpp,75834,16292,,13625
+kinematics,calcInvKin_each · one seed,16,13,cpp loop batch,76250,16334,,13667
+kinematics,calcInvKin_each · one seed,16,14,loop cpp batch,75625,16458,,13709
+kinematics,calcInvKin_each · one seed,16,15,batch cpp loop,76084,15916,,13625
+kinematics,calcInvKin_each · one seed,16,16,cpp batch loop,75625,16167,,13708
+kinematics,calcInvKin_each · one seed,16,17,batch loop cpp,75209,15959,,13583
+kinematics,calcInvKin_each · one seed,16,18,loop batch cpp,75500,16041,,13542
+kinematics,calcInvKin_each · one seed,16,19,cpp loop batch,75500,16041,,13583
+kinematics,calcInvKin_each · one seed,16,20,loop cpp batch,75833,16042,,13583
+kinematics,calcInvKin_each · one seed,16,21,batch cpp loop,76209,15875,,13667
+kinematics,calcInvKin_each · one seed,16,22,cpp batch loop,76208,16125,,13709
+kinematics,calcInvKin_each · one seed,16,23,batch loop cpp,76083,16250,,13667
+kinematics,calcInvKin_each · one seed,16,24,loop batch cpp,76208,16084,,13750
+kinematics,calcJacobian_each,16,1,cpp loop batch,31084,12167,,10750
+kinematics,calcJacobian_each,16,2,loop cpp batch,31041,12000,,10792
+kinematics,calcJacobian_each,16,3,batch cpp loop,31208,11917,,10833
+kinematics,calcJacobian_each,16,4,cpp batch loop,31209,12167,,10917
+kinematics,calcJacobian_each,16,5,batch loop cpp,30917,12042,,11209
+kinematics,calcJacobian_each,16,6,loop batch cpp,31041,12084,,11000
+kinematics,calcJacobian_each,16,7,cpp loop batch,31000,12125,,10791
+kinematics,calcJacobian_each,16,8,loop cpp batch,31083,12042,,10792
+kinematics,calcJacobian_each,16,9,batch cpp loop,31500,11958,,10916
+kinematics,calcJacobian_each,16,10,cpp batch loop,30667,12208,,10959
+kinematics,calcJacobian_each,16,11,batch loop cpp,30875,12167,,10917
+kinematics,calcJacobian_each,16,12,loop batch cpp,30917,12042,,10792
+kinematics,calcJacobian_each,16,13,cpp loop batch,30875,12209,,10917
+kinematics,calcJacobian_each,16,14,loop cpp batch,31375,12250,,11083
+kinematics,calcJacobian_each,16,15,batch cpp loop,31667,12208,,11209
+kinematics,calcJacobian_each,16,16,cpp batch loop,30917,12542,,11333
+kinematics,calcJacobian_each,16,17,batch loop cpp,30917,12166,,11042
+kinematics,calcJacobian_each,16,18,loop batch cpp,31708,12208,,10750
+kinematics,calcJacobian_each,16,19,cpp loop batch,31125,12333,,10833
+kinematics,calcJacobian_each,16,20,loop cpp batch,31083,12167,,11083
+kinematics,calcJacobian_each,16,21,batch cpp loop,31042,11917,,10834
+kinematics,calcJacobian_each,16,22,cpp batch loop,31250,12167,,10959
+kinematics,calcJacobian_each,16,23,batch loop cpp,30542,12167,,11333
+kinematics,calcJacobian_each,16,24,loop batch cpp,31000,12250,,11208
+kinematics,calcFwdKin_each,128,1,cpp loop batch,328334,59833,,57334
+kinematics,calcFwdKin_each,128,2,loop cpp batch,327458,59250,,57208
+kinematics,calcFwdKin_each,128,3,batch cpp loop,323583,59333,,57541
+kinematics,calcFwdKin_each,128,4,cpp batch loop,332750,59084,,57042
+kinematics,calcFwdKin_each,128,5,batch loop cpp,331125,59458,,57500
+kinematics,calcFwdKin_each,128,6,loop batch cpp,329292,59541,,57334
+kinematics,calcFwdKin_each,128,7,cpp loop batch,325000,59208,,57208
+kinematics,calcFwdKin_each,128,8,loop cpp batch,325375,59584,,58208
+kinematics,calcFwdKin_each,128,9,batch cpp loop,328792,61500,,58000
+kinematics,calcFwdKin_each,128,10,cpp batch loop,339000,59958,,58125
+kinematics,calcFwdKin_each,128,11,batch loop cpp,343292,61583,,58458
+kinematics,calcFwdKin_each,128,12,loop batch cpp,336708,61375,,57709
+kinematics,calcFwdKin_each,128,13,cpp loop batch,327083,59292,,57959
+kinematics,calcFwdKin_each,128,14,loop cpp batch,325458,59917,,57875
+kinematics,calcFwdKin_each,128,15,batch cpp loop,328375,59709,,57833
+kinematics,calcFwdKin_each,128,16,cpp batch loop,323750,59125,,57167
+kinematics,calcFwdKin_each,128,17,batch loop cpp,326208,59666,,57875
+kinematics,calcFwdKin_each,128,18,loop batch cpp,326667,59792,,57375
+kinematics,calcFwdKin_each,128,19,cpp loop batch,326750,61375,,57167
+kinematics,calcFwdKin_each,128,20,loop cpp batch,327792,61250,,59834
+kinematics,calcFwdKin_each,128,21,batch cpp loop,325375,61292,,58833
+kinematics,calcFwdKin_each,128,22,cpp batch loop,325625,59417,,57209
+kinematics,calcFwdKin_each,128,23,batch loop cpp,330292,59375,,58042
+kinematics,calcFwdKin_each,128,24,loop batch cpp,328875,59167,,57084
+kinematics,calcInvKin_each · one seed,128,1,cpp loop batch,587208,124917,,120542
+kinematics,calcInvKin_each · one seed,128,2,loop cpp batch,585000,123208,,117959
+kinematics,calcInvKin_each · one seed,128,3,batch cpp loop,577000,123500,,115167
+kinematics,calcInvKin_each · one seed,128,4,cpp batch loop,578708,123291,,113750
+kinematics,calcInvKin_each · one seed,128,5,batch loop cpp,579541,122791,,115625
+kinematics,calcInvKin_each · one seed,128,6,loop batch cpp,581042,122708,,113208
+kinematics,calcInvKin_each · one seed,128,7,cpp loop batch,579042,119250,,113167
+kinematics,calcInvKin_each · one seed,128,8,loop cpp batch,576375,119791,,113459
+kinematics,calcInvKin_each · one seed,128,9,batch cpp loop,579250,119875,,113000
+kinematics,calcInvKin_each · one seed,128,10,cpp batch loop,583250,123500,,113917
+kinematics,calcInvKin_each · one seed,128,11,batch loop cpp,584333,122250,,113917
+kinematics,calcInvKin_each · one seed,128,12,loop batch cpp,582375,121125,,112958
+kinematics,calcInvKin_each · one seed,128,13,cpp loop batch,581833,120084,,112834
+kinematics,calcInvKin_each · one seed,128,14,loop cpp batch,581000,119166,,113083
+kinematics,calcInvKin_each · one seed,128,15,batch cpp loop,576875,118917,,113000
+kinematics,calcInvKin_each · one seed,128,16,cpp batch loop,578542,121708,,113333
+kinematics,calcInvKin_each · one seed,128,17,batch loop cpp,577166,122208,,1086167
+kinematics,calcInvKin_each · one seed,128,18,loop batch cpp,968625,174750,,138750
+kinematics,calcInvKin_each · one seed,128,19,cpp loop batch,603500,133583,,127208
+kinematics,calcInvKin_each · one seed,128,20,loop cpp batch,595125,129209,,118709
+kinematics,calcInvKin_each · one seed,128,21,batch cpp loop,600083,125000,,118125
+kinematics,calcInvKin_each · one seed,128,22,cpp batch loop,597542,127667,,115125
+kinematics,calcInvKin_each · one seed,128,23,batch loop cpp,592458,121375,,113292
+kinematics,calcInvKin_each · one seed,128,24,loop batch cpp,577459,129958,,113625
+kinematics,calcJacobian_each,128,1,cpp loop batch,241625,88041,,85625
+kinematics,calcJacobian_each,128,2,loop cpp batch,2292834,94000,,91709
+kinematics,calcJacobian_each,128,3,batch cpp loop,259000,91833,,89208
+kinematics,calcJacobian_each,128,4,cpp batch loop,242458,90500,,89625
+kinematics,calcJacobian_each,128,5,batch loop cpp,245417,90875,,88541
+kinematics,calcJacobian_each,128,6,loop batch cpp,242125,91208,,88167
+kinematics,calcJacobian_each,128,7,cpp loop batch,241125,90583,,88084
+kinematics,calcJacobian_each,128,8,loop cpp batch,240959,92166,,89750
+kinematics,calcJacobian_each,128,9,batch cpp loop,246333,92541,,93667
+kinematics,calcJacobian_each,128,10,cpp batch loop,241666,90625,,88291
+kinematics,calcJacobian_each,128,11,batch loop cpp,277917,278834,,94167
+kinematics,calcJacobian_each,128,12,loop batch cpp,243834,95708,,93125
+kinematics,calcJacobian_each,128,13,cpp loop batch,244792,92375,,92416
+kinematics,calcJacobian_each,128,14,loop cpp batch,242583,95917,,92166
+kinematics,calcJacobian_each,128,15,batch cpp loop,240750,93125,,91666
+kinematics,calcJacobian_each,128,16,cpp batch loop,240542,92083,,88292
+kinematics,calcJacobian_each,128,17,batch loop cpp,239083,90417,,88417
+kinematics,calcJacobian_each,128,18,loop batch cpp,246083,91875,,88667
+kinematics,calcJacobian_each,128,19,cpp loop batch,248875,91584,,88500
+kinematics,calcJacobian_each,128,20,loop cpp batch,240708,91083,,88750
+kinematics,calcJacobian_each,128,21,batch cpp loop,240208,90334,,88625
+kinematics,calcJacobian_each,128,22,cpp batch loop,239542,90917,,88500
+kinematics,calcJacobian_each,128,23,batch loop cpp,240708,90875,,88958
+kinematics,calcJacobian_each,128,24,loop batch cpp,240166,91167,,88417
+kinematics,calcFwdKin_each,1000,1,cpp loop batch,2537667,464167,,445583
+kinematics,calcFwdKin_each,1000,2,loop cpp batch,2542500,456959,,448208
+kinematics,calcFwdKin_each,1000,3,batch cpp loop,2538125,454375,,446667
+kinematics,calcFwdKin_each,1000,4,cpp batch loop,4109709,454375,,447000
+kinematics,calcFwdKin_each,1000,5,batch loop cpp,2581250,471375,,448792
+kinematics,calcFwdKin_each,1000,6,loop batch cpp,2549334,467041,,451375
+kinematics,calcFwdKin_each,1000,7,cpp loop batch,2605375,460833,,448291
+kinematics,calcFwdKin_each,1000,8,loop cpp batch,2526208,458042,,451875
+kinematics,calcFwdKin_each,1000,9,batch cpp loop,2528875,454084,,446583
+kinematics,calcFwdKin_each,1000,10,cpp batch loop,2576000,908375,,456000
+kinematics,calcFwdKin_each,1000,11,batch loop cpp,2536750,477333,,448709
+kinematics,calcFwdKin_each,1000,12,loop batch cpp,7304250,482542,,477375
+kinematics,calcFwdKin_each,1000,13,cpp loop batch,2589209,461666,,444500
+kinematics,calcFwdKin_each,1000,14,loop cpp batch,2559292,454750,,458542
+kinematics,calcFwdKin_each,1000,15,batch cpp loop,2557083,454458,,452708
+kinematics,calcFwdKin_each,1000,16,cpp batch loop,2535375,456042,,448709
+kinematics,calcFwdKin_each,1000,17,batch loop cpp,2571833,460334,,448084
+kinematics,calcFwdKin_each,1000,18,loop batch cpp,2543416,455250,,445125
+kinematics,calcFwdKin_each,1000,19,cpp loop batch,2573292,458084,,452917
+kinematics,calcFwdKin_each,1000,20,loop cpp batch,9490875,612458,,1190542
+kinematics,calcFwdKin_each,1000,21,batch cpp loop,2667750,463292,,446291
+kinematics,calcFwdKin_each,1000,22,cpp batch loop,2579750,468875,,450166
+kinematics,calcFwdKin_each,1000,23,batch loop cpp,2582833,1839959,,446541
+kinematics,calcFwdKin_each,1000,24,loop batch cpp,2527875,1173875,,475167
+kinematics,calcInvKin_each · one seed,1000,1,cpp loop batch,4917583,1146542,,1071042
+kinematics,calcInvKin_each · one seed,1000,2,loop cpp batch,4868208,1155542,,1078042
+kinematics,calcInvKin_each · one seed,1000,3,batch cpp loop,4881625,1136792,,1068541
+kinematics,calcInvKin_each · one seed,1000,4,cpp batch loop,4867625,1144791,,1067084
+kinematics,calcInvKin_each · one seed,1000,5,batch loop cpp,4854792,1146334,,1067375
+kinematics,calcInvKin_each · one seed,1000,6,loop batch cpp,4858875,1137875,,1063958
+kinematics,calcInvKin_each · one seed,1000,7,cpp loop batch,4886042,7918708,,1065000
+kinematics,calcInvKin_each · one seed,1000,8,loop cpp batch,4959833,1195209,,1108708
+kinematics,calcInvKin_each · one seed,1000,9,batch cpp loop,4900625,1164750,,1149959
+kinematics,calcInvKin_each · one seed,1000,10,cpp batch loop,4881375,1146958,,1087375
+kinematics,calcInvKin_each · one seed,1000,11,batch loop cpp,4858584,1146250,,1070625
+kinematics,calcInvKin_each · one seed,1000,12,loop batch cpp,4869083,1153416,,1064041
+kinematics,calcInvKin_each · one seed,1000,13,cpp loop batch,4879833,1140375,,1060792
+kinematics,calcInvKin_each · one seed,1000,14,loop cpp batch,4842291,2759333,,1070709
+kinematics,calcInvKin_each · one seed,1000,15,batch cpp loop,4870500,1227958,,1082250
+kinematics,calcInvKin_each · one seed,1000,16,cpp batch loop,4842875,1194875,,1073833
+kinematics,calcInvKin_each · one seed,1000,17,batch loop cpp,6010750,1159708,,1134125
+kinematics,calcInvKin_each · one seed,1000,18,loop batch cpp,4884666,1160416,,1069166
+kinematics,calcInvKin_each · one seed,1000,19,cpp loop batch,4814834,1131375,,1065125
+kinematics,calcInvKin_each · one seed,1000,20,loop cpp batch,4788500,1147292,,1061791
+kinematics,calcInvKin_each · one seed,1000,21,batch cpp loop,6768917,1140459,,1911875
+kinematics,calcInvKin_each · one seed,1000,22,cpp batch loop,12550417,1203750,,1133458
+kinematics,calcInvKin_each · one seed,1000,23,batch loop cpp,5206541,1319292,,1143917
+kinematics,calcInvKin_each · one seed,1000,24,loop batch cpp,5913208,1271500,,1154625
+kinematics,calcJacobian_each,1000,1,cpp loop batch,1903500,698959,,673083
+kinematics,calcJacobian_each,1000,2,loop cpp batch,1932500,717666,,701083
+kinematics,calcJacobian_each,1000,3,batch cpp loop,1937291,719667,,699750
+kinematics,calcJacobian_each,1000,4,cpp batch loop,1943250,703166,,699167
+kinematics,calcJacobian_each,1000,5,batch loop cpp,1888916,707584,,676166
+kinematics,calcJacobian_each,1000,6,loop batch cpp,1957292,693417,,678583
+kinematics,calcJacobian_each,1000,7,cpp loop batch,1906334,700875,,677209
+kinematics,calcJacobian_each,1000,8,loop cpp batch,1920292,688958,,699125
+kinematics,calcJacobian_each,1000,9,batch cpp loop,2020458,691000,,677834
+kinematics,calcJacobian_each,1000,10,cpp batch loop,1885667,691750,,679333
+kinematics,calcJacobian_each,1000,11,batch loop cpp,1869333,689792,,678167
+kinematics,calcJacobian_each,1000,12,loop batch cpp,1869541,693125,,678292
+kinematics,calcJacobian_each,1000,13,cpp loop batch,1883791,689375,,685584
+kinematics,calcJacobian_each,1000,14,loop cpp batch,1871083,694583,,685583
+kinematics,calcJacobian_each,1000,15,batch cpp loop,1881000,687583,,681041
+kinematics,calcJacobian_each,1000,16,cpp batch loop,1880917,693792,,680125
+kinematics,calcJacobian_each,1000,17,batch loop cpp,1876000,687917,,680167
+kinematics,calcJacobian_each,1000,18,loop batch cpp,1875333,691833,,681875
+kinematics,calcJacobian_each,1000,19,cpp loop batch,1880542,693416,,681750
+kinematics,calcJacobian_each,1000,20,loop cpp batch,1868667,686750,,678916
+kinematics,calcJacobian_each,1000,21,batch cpp loop,1884750,688625,,677458
+kinematics,calcJacobian_each,1000,22,cpp batch loop,1883042,689250,,679459
+kinematics,calcJacobian_each,1000,23,batch loop cpp,1866750,692125,,680458
+kinematics,calcJacobian_each,1000,24,loop batch cpp,1864833,3630083,,2931667
+kinematics,calcInvKin_each · seed per pose,1000,1,cpp loop batch,5685917,1345250,,1069625
+kinematics,calcInvKin_each · seed per pose,1000,2,loop cpp batch,8419917,1234916,,1619708
+kinematics,calcInvKin_each · seed per pose,1000,3,batch cpp loop,9384417,1185417,,1080209
+kinematics,calcInvKin_each · seed per pose,1000,4,cpp batch loop,5321125,1500708,,1148667
+kinematics,calcInvKin_each · seed per pose,1000,5,batch loop cpp,7964292,1264125,,1168250
+kinematics,calcInvKin_each · seed per pose,1000,6,loop batch cpp,4751958,1206334,,1078042
+kinematics,calcInvKin_each · seed per pose,1000,7,cpp loop batch,4651458,1157125,,1067959
+kinematics,calcInvKin_each · seed per pose,1000,8,loop cpp batch,4650250,1149792,,1062667
+kinematics,calcInvKin_each · seed per pose,1000,9,batch cpp loop,4667666,1148750,,1066041
+kinematics,calcInvKin_each · seed per pose,1000,10,cpp batch loop,4797458,1166209,,1061958
+kinematics,calcInvKin_each · seed per pose,1000,11,batch loop cpp,4722375,1174583,,1129375
+kinematics,calcInvKin_each · seed per pose,1000,12,loop batch cpp,6522166,1286083,,1116333
+kinematics,calcInvKin_each · seed per pose,1000,13,cpp loop batch,4726292,1212083,,1089542
+kinematics,calcInvKin_each · seed per pose,1000,14,loop cpp batch,4679792,1189167,,1079250
+kinematics,calcInvKin_each · seed per pose,1000,15,batch cpp loop,4854875,1592584,,1156292
+kinematics,calcInvKin_each · seed per pose,1000,16,cpp batch loop,4709000,1210292,,1091125
+kinematics,calcInvKin_each · seed per pose,1000,17,batch loop cpp,4715125,1226958,,1071959
+kinematics,calcInvKin_each · seed per pose,1000,18,loop batch cpp,4689292,1196292,,1066000
+kinematics,calcInvKin_each · seed per pose,1000,19,cpp loop batch,4701334,1193833,,1060250
+kinematics,calcInvKin_each · seed per pose,1000,20,loop cpp batch,4723875,1244834,,1079292
+kinematics,calcInvKin_each · seed per pose,1000,21,batch cpp loop,4727042,1159000,,1060708
+kinematics,calcInvKin_each · seed per pose,1000,22,cpp batch loop,4672500,1176625,,1066542
+kinematics,calcInvKin_each · seed per pose,1000,23,batch loop cpp,4674417,1178958,,1059750
+kinematics,calcInvKin_each · seed per pose,1000,24,loop batch cpp,4674958,1181708,,1175375
+kinematics,calcJacobian_each · point,1000,1,cpp loop batch,2976792,1444042,,1429917
+kinematics,calcJacobian_each · point,1000,2,loop cpp batch,2941584,1452500,,1442625
+kinematics,calcJacobian_each · point,1000,3,batch cpp loop,2953958,1441959,,1433541
+kinematics,calcJacobian_each · point,1000,4,cpp batch loop,2955583,1449958,,1435583
+kinematics,calcJacobian_each · point,1000,5,batch loop cpp,2942250,1441125,,1433459
+kinematics,calcJacobian_each · point,1000,6,loop batch cpp,2942000,1445166,,1427292
+kinematics,calcJacobian_each · point,1000,7,cpp loop batch,2975500,1436417,,1440875
+kinematics,calcJacobian_each · point,1000,8,loop cpp batch,2938208,1446417,,1444958
+kinematics,calcJacobian_each · point,1000,9,batch cpp loop,2971417,1447583,,1434458
+kinematics,calcJacobian_each · point,1000,10,cpp batch loop,2961000,1444125,,1429041
+kinematics,calcJacobian_each · point,1000,11,batch loop cpp,2931750,1441292,,1438833
+kinematics,calcJacobian_each · point,1000,12,loop batch cpp,2946333,1444208,,1448416
+kinematics,calcJacobian_each · point,1000,13,cpp loop batch,2987084,1461750,,1440083
+kinematics,calcJacobian_each · point,1000,14,loop cpp batch,2958291,1448209,,1439458
+kinematics,calcJacobian_each · point,1000,15,batch cpp loop,2967000,1444459,,1436000
+kinematics,calcJacobian_each · point,1000,16,cpp batch loop,2949542,1454958,,1428917
+kinematics,calcJacobian_each · point,1000,17,batch loop cpp,2946875,1449708,,1466291
+kinematics,calcJacobian_each · point,1000,18,loop batch cpp,3635125,1433625,,1431208
+kinematics,calcJacobian_each · point,1000,19,cpp loop batch,2943250,1434000,,1430166
+kinematics,calcJacobian_each · point,1000,20,loop cpp batch,2917334,1554125,,1436875
+kinematics,calcJacobian_each · point,1000,21,batch cpp loop,2932083,1444375,,1428750
+kinematics,calcJacobian_each · point,1000,22,cpp batch loop,2987334,1465333,,1446583
+kinematics,calcJacobian_each · point,1000,23,batch loop cpp,3308291,1454833,,1437458
+kinematics,calcJacobian_each · point,1000,24,loop batch cpp,2997458,1424542,,3092417
+kinematics,calcJacobian_each · relative,1000,1,cpp loop batch,3968125,1928791,,2214875
+kinematics,calcJacobian_each · relative,1000,2,loop cpp batch,3930458,1919875,,1937083
+kinematics,calcJacobian_each · relative,1000,3,batch cpp loop,3925500,1939750,,1909709
+kinematics,calcJacobian_each · relative,1000,4,cpp batch loop,6407875,2935458,,11600541
+kinematics,calcJacobian_each · relative,1000,5,batch loop cpp,4184166,1915375,,1907250
+kinematics,calcJacobian_each · relative,1000,6,loop batch cpp,4050125,1923208,,1888416
+kinematics,calcJacobian_each · relative,1000,7,cpp loop batch,4001875,1896833,,1893250
+kinematics,calcJacobian_each · relative,1000,8,loop cpp batch,3966000,7441000,,1879458
+kinematics,calcJacobian_each · relative,1000,9,batch cpp loop,3978375,2224958,,1909209
+kinematics,calcJacobian_each · relative,1000,10,cpp batch loop,3932083,2007541,,3030875
+kinematics,calcJacobian_each · relative,1000,11,batch loop cpp,3934916,1944625,,1921000
+kinematics,calcJacobian_each · relative,1000,12,loop batch cpp,4174666,1943500,,1926250
+kinematics,calcJacobian_each · relative,1000,13,cpp loop batch,3963625,1937083,,1922583
+kinematics,calcJacobian_each · relative,1000,14,loop cpp batch,3957792,1939791,,1928958
+kinematics,calcJacobian_each · relative,1000,15,batch cpp loop,8786250,1935542,,2257458
+kinematics,calcJacobian_each · relative,1000,16,cpp batch loop,5056042,1943500,,1946250
+kinematics,calcJacobian_each · relative,1000,17,batch loop cpp,5528875,2333333,,3464292
+kinematics,calcJacobian_each · relative,1000,18,loop batch cpp,10757542,1943125,,3758500
+kinematics,calcJacobian_each · relative,1000,19,cpp loop batch,4361250,1975708,,2616209
+kinematics,calcJacobian_each · relative,1000,20,loop cpp batch,7084416,1941625,,1901208
+kinematics,calcJacobian_each · relative,1000,21,batch cpp loop,4068625,1934291,,1908416
+kinematics,calcJacobian_each · relative,1000,22,cpp batch loop,4487916,1927875,,1910667
+kinematics,calcJacobian_each · relative,1000,23,batch loop cpp,3979917,1908792,,2222500
+kinematics,calcJacobian_each · relative,1000,24,loop batch cpp,3984500,1908250,,1874708
+kinematics,calcJacobian_each · relative point,1000,1,cpp loop batch,3448000,1901375,,1889667
+kinematics,calcJacobian_each · relative point,1000,2,loop cpp batch,3429166,1919541,,1900541
+kinematics,calcJacobian_each · relative point,1000,3,batch cpp loop,3398625,1916666,,1902708
+kinematics,calcJacobian_each · relative point,1000,4,cpp batch loop,3425208,3223042,,1885000
+kinematics,calcJacobian_each · relative point,1000,5,batch loop cpp,3426041,2118417,,1933542
+kinematics,calcJacobian_each · relative point,1000,6,loop batch cpp,4625416,1978333,,1930208
+kinematics,calcJacobian_each · relative point,1000,7,cpp loop batch,3397167,1936250,,1911625
+kinematics,calcJacobian_each · relative point,1000,8,loop cpp batch,3369083,3827875,,1918250
+kinematics,calcJacobian_each · relative point,1000,9,batch cpp loop,4659417,1907500,,1911084
+kinematics,calcJacobian_each · relative point,1000,10,cpp batch loop,3512041,2753416,,3408334
+kinematics,calcJacobian_each · relative point,1000,11,batch loop cpp,3449667,2102916,,1887292
+kinematics,calcJacobian_each · relative point,1000,12,loop batch cpp,3411875,1909125,,1900125
+kinematics,calcJacobian_each · relative point,1000,13,cpp loop batch,3419667,1894708,,1903750
+kinematics,calcJacobian_each · relative point,1000,14,loop cpp batch,3412458,1885708,,1882500
+kinematics,calcJacobian_each · relative point,1000,15,batch cpp loop,3426625,1880042,,1878583
+kinematics,calcJacobian_each · relative point,1000,16,cpp batch loop,3399541,1891125,,1884625
+kinematics,calcJacobian_each · relative point,1000,17,batch loop cpp,3399875,1896166,,1884166
+kinematics,calcJacobian_each · relative point,1000,18,loop batch cpp,3432417,1895834,,1889125
+kinematics,calcJacobian_each · relative point,1000,19,cpp loop batch,3422125,1901792,,1889375
+kinematics,calcJacobian_each · relative point,1000,20,loop cpp batch,3417792,2886958,,1894625
+kinematics,calcJacobian_each · relative point,1000,21,batch cpp loop,4754709,2081167,,4142375
+kinematics,calcJacobian_each · relative point,1000,22,cpp batch loop,3425417,1948667,,5507292
+kinematics,calcJacobian_each · relative point,1000,23,batch loop cpp,4997542,1941458,,2406916
+kinematics,calcJacobian_each · relative point,1000,24,loop batch cpp,8557416,3377625,,1923917
+kinematics,calcManipulabilityVolume_each,1000,1,cpp loop batch,4347375,6466333,,3882667
+kinematics,calcManipulabilityVolume_each,1000,2,loop cpp batch,4324416,6349375,,3844125
+kinematics,calcManipulabilityVolume_each,1000,3,batch cpp loop,14263125,4627375,,6717333
+kinematics,calcManipulabilityVolume_each,1000,4,cpp batch loop,7919167,7621125,,3853000
+kinematics,calcManipulabilityVolume_each,1000,5,batch loop cpp,4683458,3866209,,4584541
+kinematics,calcManipulabilityVolume_each,1000,6,loop batch cpp,4291625,3870834,,3813709
+kinematics,calcManipulabilityVolume_each,1000,7,cpp loop batch,4279667,3839625,,3810000
+kinematics,calcManipulabilityVolume_each,1000,8,loop cpp batch,4270792,3834834,,3806917
+kinematics,calcManipulabilityVolume_each,1000,9,batch cpp loop,4270584,3829792,,3807958
+kinematics,calcManipulabilityVolume_each,1000,10,cpp batch loop,5625542,6198209,,3806083
+kinematics,calcManipulabilityVolume_each,1000,11,batch loop cpp,7852833,6454709,,3829000
+kinematics,calcManipulabilityVolume_each,1000,12,loop batch cpp,4280834,3845750,,3816208
+kinematics,calcManipulabilityVolume_each,1000,13,cpp loop batch,4286458,4115416,,3917375
+kinematics,calcManipulabilityVolume_each,1000,14,loop cpp batch,4274000,3901875,,3834583
+kinematics,calcManipulabilityVolume_each,1000,15,batch cpp loop,4252292,3895166,,3821917
+kinematics,calcManipulabilityVolume_each,1000,16,cpp batch loop,8154125,9357875,,4324750
+kinematics,calcManipulabilityVolume_each,1000,17,batch loop cpp,4255625,3917417,,3818500
+kinematics,calcManipulabilityVolume_each,1000,18,loop batch cpp,4248375,3900958,,3823125
+kinematics,calcManipulabilityVolume_each,1000,19,cpp loop batch,4439208,4030208,,3876958
+kinematics,calcManipulabilityVolume_each,1000,20,loop cpp batch,5177416,3933125,,4668208
+kinematics,calcManipulabilityVolume_each,1000,21,batch cpp loop,4303333,3946667,,3854917
+kinematics,calcManipulabilityVolume_each,1000,22,cpp batch loop,4276416,3854958,,3825667
+kinematics,calcManipulabilityVolume_each,1000,23,batch loop cpp,4292708,3863958,,3835583
+kinematics,calcManipulabilityVolume_each,1000,24,loop batch cpp,4286125,3859834,,3818375
+kinematics,link_transforms_batch,1000,1,cpp loop batch,3709584,1178042,,1156000
+kinematics,link_transforms_batch,1000,2,loop cpp batch,3665375,1170958,,1149750
+kinematics,link_transforms_batch,1000,3,batch cpp loop,3714500,1166791,,1152042
+kinematics,link_transforms_batch,1000,4,cpp batch loop,3648708,1176708,,1149791
+kinematics,link_transforms_batch,1000,5,batch loop cpp,3651041,1175083,,1149375
+kinematics,link_transforms_batch,1000,6,loop batch cpp,3656958,1173375,,1149375
+kinematics,link_transforms_batch,1000,7,cpp loop batch,3680833,1182417,,1145000
+kinematics,link_transforms_batch,1000,8,loop cpp batch,3680792,1172041,,1149125
+kinematics,link_transforms_batch,1000,9,batch cpp loop,3687750,1169583,,1147292
+kinematics,link_transforms_batch,1000,10,cpp batch loop,3687500,1180667,,1148334
+kinematics,link_transforms_batch,1000,11,batch loop cpp,3700875,1172875,,1152000
+kinematics,link_transforms_batch,1000,12,loop batch cpp,3720666,1183417,,1164250
+kinematics,link_transforms_batch,1000,13,cpp loop batch,3696625,1170417,,1151292
+kinematics,link_transforms_batch,1000,14,loop cpp batch,3671708,1174750,,1150750
+kinematics,link_transforms_batch,1000,15,batch cpp loop,3706584,1553500,,1143000
+kinematics,link_transforms_batch,1000,16,cpp batch loop,5671791,2079417,,1150959
+kinematics,link_transforms_batch,1000,17,batch loop cpp,3674167,1181709,,1152500
+kinematics,link_transforms_batch,1000,18,loop batch cpp,3675542,1172666,,1151166
+kinematics,link_transforms_batch,1000,19,cpp loop batch,6795750,7426792,,1152458
+kinematics,link_transforms_batch,1000,20,loop cpp batch,4034000,1833334,,1161625
+kinematics,link_transforms_batch,1000,21,batch cpp loop,11359625,1271583,,1234583
+kinematics,link_transforms_batch,1000,22,cpp batch loop,12448584,1236083,,2138541
+kinematics,link_transforms_batch,1000,23,batch loop cpp,4890250,1308291,,1151250
+kinematics,link_transforms_batch,1000,24,loop batch cpp,3666916,1179334,,1146583
+transforms,Isometry3d.apply_points,1000,1,cpp loop batch,1263792,10667,,833
+transforms,Isometry3d.apply_points,1000,2,loop cpp batch,1038000,2625,,1125
+transforms,Isometry3d.apply_points,1000,3,batch cpp loop,779666,2000,,833
+transforms,Isometry3d.apply_points,1000,4,cpp batch loop,786833,1875,,917
+transforms,Isometry3d.apply_points,1000,5,batch loop cpp,770375,2042,,917
+transforms,Isometry3d.apply_points,1000,6,loop batch cpp,784125,2291,,750
+transforms,Isometry3d.apply_points,1000,7,cpp loop batch,773042,2041,,792
+transforms,Isometry3d.apply_points,1000,8,loop cpp batch,798500,1792,,917
+transforms,Isometry3d.apply_points,1000,9,batch cpp loop,780792,1708,,792
+transforms,Isometry3d.apply_points,1000,10,cpp batch loop,792042,2000,,833
+transforms,Isometry3d.apply_points,1000,11,batch loop cpp,1657625,2417,,10875
+transforms,Isometry3d.apply_points,1000,12,loop batch cpp,1611166,5791,,834
+transforms,Isometry3d.apply_points,1000,13,cpp loop batch,803292,2667,,875
+transforms,Isometry3d.apply_points,1000,14,loop cpp batch,976292,3125,,1875
+transforms,Isometry3d.apply_points,1000,15,batch cpp loop,780708,1834,,834
+transforms,Isometry3d.apply_points,1000,16,cpp batch loop,797375,2167,,1333
+transforms,Isometry3d.apply_points,1000,17,batch loop cpp,781083,2125,,1042
+transforms,Isometry3d.apply_points,1000,18,loop batch cpp,792833,2167,,791
+transforms,Isometry3d.apply_points,1000,19,cpp loop batch,836958,2959,,792
+transforms,Isometry3d.apply_points,1000,20,loop cpp batch,801208,1750,,1292
+transforms,Isometry3d.apply_points,1000,21,batch cpp loop,784791,1667,,792
+transforms,Isometry3d.apply_points,1000,22,cpp batch loop,876125,2292,,875
+transforms,Isometry3d.apply_points,1000,23,batch loop cpp,1112750,5375,,1250
+transforms,Isometry3d.apply_points,1000,24,loop batch cpp,1151750,7583,,875
+transforms,Isometry3d.apply_directions,1000,1,cpp loop batch,1702042,4292,,791
+transforms,Isometry3d.apply_directions,1000,2,loop cpp batch,2332666,3833,,1625
+transforms,Isometry3d.apply_directions,1000,3,batch cpp loop,811667,1542,,834
+transforms,Isometry3d.apply_directions,1000,4,cpp batch loop,1296667,1792,,1042
+transforms,Isometry3d.apply_directions,1000,5,batch loop cpp,1566375,3291,,1583
+transforms,Isometry3d.apply_directions,1000,6,loop batch cpp,978666,15083,,833
+transforms,Isometry3d.apply_directions,1000,7,cpp loop batch,907792,5042,,834
+transforms,Isometry3d.apply_directions,1000,8,loop cpp batch,805291,1541,,916
+transforms,Isometry3d.apply_directions,1000,9,batch cpp loop,793792,1458,,833
+transforms,Isometry3d.apply_directions,1000,10,cpp batch loop,802500,1583,,1000
+transforms,Isometry3d.apply_directions,1000,11,batch loop cpp,791833,1916,,916
+transforms,Isometry3d.apply_directions,1000,12,loop batch cpp,802333,2125,,833
+transforms,Isometry3d.apply_directions,1000,13,cpp loop batch,786667,1583,,750
+transforms,Isometry3d.apply_directions,1000,14,loop cpp batch,801375,1583,,916
+transforms,Isometry3d.apply_directions,1000,15,batch cpp loop,787916,1417,,791
+transforms,Isometry3d.apply_directions,1000,16,cpp batch loop,804542,1583,,875
+transforms,Isometry3d.apply_directions,1000,17,batch loop cpp,789750,2083,,916
+transforms,Isometry3d.apply_directions,1000,18,loop batch cpp,797583,1667,,834
+transforms,Isometry3d.apply_directions,1000,19,cpp loop batch,781208,1625,,792
+transforms,Isometry3d.apply_directions,1000,20,loop cpp batch,801334,1625,,875
+transforms,Isometry3d.apply_directions,1000,21,batch cpp loop,782250,1417,,833
+transforms,Isometry3d.apply_directions,1000,22,cpp batch loop,798917,1417,,833
+transforms,Isometry3d.apply_directions,1000,23,batch loop cpp,792500,1708,,875
+transforms,Isometry3d.apply_directions,1000,24,loop batch cpp,796917,2250,,792
+transforms,Isometry3d.compose_each,1000,1,cpp loop batch,1852333,24042,,12084
+transforms,Isometry3d.compose_each,1000,2,loop cpp batch,1862083,23125,,12375
+transforms,Isometry3d.compose_each,1000,3,batch cpp loop,1856041,22708,,11959
+transforms,Isometry3d.compose_each,1000,4,cpp batch loop,1853541,23166,,12500
+transforms,Isometry3d.compose_each,1000,5,batch loop cpp,1850500,23709,,12458
+transforms,Isometry3d.compose_each,1000,6,loop batch cpp,2181208,28125,,12292
+transforms,Isometry3d.compose_each,1000,7,cpp loop batch,1882792,24875,,12000
+transforms,Isometry3d.compose_each,1000,8,loop cpp batch,1857083,29292,,18916
+transforms,Isometry3d.compose_each,1000,9,batch cpp loop,2258709,22625,,12125
+transforms,Isometry3d.compose_each,1000,10,cpp batch loop,1872375,24167,,12625
+transforms,Isometry3d.compose_each,1000,11,batch loop cpp,1937041,24375,,12458
+transforms,Isometry3d.compose_each,1000,12,loop batch cpp,1864125,23875,,12167
+transforms,Isometry3d.compose_each,1000,13,cpp loop batch,1862417,24000,,12042
+transforms,Isometry3d.compose_each,1000,14,loop cpp batch,2234500,25500,,17875
+transforms,Isometry3d.compose_each,1000,15,batch cpp loop,4663792,23541,,12500
+transforms,Isometry3d.compose_each,1000,16,cpp batch loop,2509708,24666,,14291
+transforms,Isometry3d.compose_each,1000,17,batch loop cpp,1975208,91209,,13208
+transforms,Isometry3d.compose_each,1000,18,loop batch cpp,1899875,26375,,12542
+transforms,Isometry3d.compose_each,1000,19,cpp loop batch,1900209,24792,,12417
+transforms,Isometry3d.compose_each,1000,20,loop cpp batch,2719208,24166,,12750
+transforms,Isometry3d.compose_each,1000,21,batch cpp loop,1910250,22958,,12250
+transforms,Isometry3d.compose_each,1000,22,cpp batch loop,1890791,22917,,12334
+transforms,Isometry3d.compose_each,1000,23,batch loop cpp,1894791,24250,,12708
+transforms,Isometry3d.compose_each,1000,24,loop batch cpp,3239709,26917,,12500
+transforms,Isometry3d.precompose_each,1000,1,cpp loop batch,2924417,25625,,12250
+transforms,Isometry3d.precompose_each,1000,2,loop cpp batch,1886084,22542,,12667
+transforms,Isometry3d.precompose_each,1000,3,batch cpp loop,1857834,22500,,11958
+transforms,Isometry3d.precompose_each,1000,4,cpp batch loop,6148334,22750,,12208
+transforms,Isometry3d.precompose_each,1000,5,batch loop cpp,1870417,27167,,13125
+transforms,Isometry3d.precompose_each,1000,6,loop batch cpp,1863417,30583,,12375
+transforms,Isometry3d.precompose_each,1000,7,cpp loop batch,1877375,24292,,11958
+transforms,Isometry3d.precompose_each,1000,8,loop cpp batch,1872958,24500,,12375
+transforms,Isometry3d.precompose_each,1000,9,batch cpp loop,1858667,24625,,12583
+transforms,Isometry3d.precompose_each,1000,10,cpp batch loop,1872000,23917,,12500
+transforms,Isometry3d.precompose_each,1000,11,batch loop cpp,4578541,26959,,12958
+transforms,Isometry3d.precompose_each,1000,12,loop batch cpp,1859625,25542,,12333
+transforms,Isometry3d.precompose_each,1000,13,cpp loop batch,1847541,24125,,12500
+transforms,Isometry3d.precompose_each,1000,14,loop cpp batch,3105750,24459,,12625
+transforms,Isometry3d.precompose_each,1000,15,batch cpp loop,2492833,22625,,12000
+transforms,Isometry3d.precompose_each,1000,16,cpp batch loop,1983583,24500,,13541
+transforms,Isometry3d.precompose_each,1000,17,batch loop cpp,4912875,24417,,12875
+transforms,Isometry3d.precompose_each,1000,18,loop batch cpp,2133917,28541,,12417
+transforms,Isometry3d.precompose_each,1000,19,cpp loop batch,2237709,24459,,12750
+transforms,Isometry3d.precompose_each,1000,20,loop cpp batch,2016917,23834,,12667
+transforms,Isometry3d.precompose_each,1000,21,batch cpp loop,2752666,22625,,12000
+transforms,Isometry3d.precompose_each,1000,22,cpp batch loop,2141584,24708,,30542
+transforms,Isometry3d.precompose_each,1000,23,batch loop cpp,3013250,31792,,13083
+transforms,Isometry3d.precompose_each,1000,24,loop batch cpp,1869000,26000,,12083
+transforms,apply_directions_each,1000,1,cpp loop batch,4129875,21667,,10208
+transforms,apply_directions_each,1000,2,loop cpp batch,2133375,16042,,13458
+transforms,apply_directions_each,1000,3,batch cpp loop,2133333,14875,,10209
+transforms,apply_directions_each,1000,4,cpp batch loop,2114792,15375,,10333
+transforms,apply_directions_each,1000,5,batch loop cpp,2112208,15709,,10375
+transforms,apply_directions_each,1000,6,loop batch cpp,2116958,15833,,10250
+transforms,apply_directions_each,1000,7,cpp loop batch,2117792,16167,,10250
+transforms,apply_directions_each,1000,8,loop cpp batch,2118459,15083,,10584
+transforms,apply_directions_each,1000,9,batch cpp loop,2106250,15208,,10334
+transforms,apply_directions_each,1000,10,cpp batch loop,2116375,15416,,10583
+transforms,apply_directions_each,1000,11,batch loop cpp,2132959,16000,,10541
+transforms,apply_directions_each,1000,12,loop batch cpp,2119416,16458,,10292
+transforms,apply_directions_each,1000,13,cpp loop batch,2115875,15917,,10250
+transforms,apply_directions_each,1000,14,loop cpp batch,2112583,14958,,10584
+transforms,apply_directions_each,1000,15,batch cpp loop,2116250,14875,,10208
+transforms,apply_directions_each,1000,16,cpp batch loop,7606416,15208,,10417
+transforms,apply_directions_each,1000,17,batch loop cpp,2686459,18375,,10958
+transforms,apply_directions_each,1000,18,loop batch cpp,2571375,17541,,10291
+transforms,apply_directions_each,1000,19,cpp loop batch,2360125,16166,,10209
+transforms,apply_directions_each,1000,20,loop cpp batch,7634375,54209,,38292
+transforms,apply_directions_each,1000,21,batch cpp loop,4034209,52709,,36667
+transforms,apply_directions_each,1000,22,cpp batch loop,3389833,16417,,11250
+transforms,apply_directions_each,1000,23,batch loop cpp,2197583,18042,,10875
+transforms,apply_directions_each,1000,24,loop batch cpp,2162334,16792,,10334
+transforms,orthonormality_residual_each,1000,1,cpp loop batch,1032208,7584,,4542
+transforms,orthonormality_residual_each,1000,2,loop cpp batch,1003500,5875,,4917
+transforms,orthonormality_residual_each,1000,3,batch cpp loop,913875,5459,,4292
+transforms,orthonormality_residual_each,1000,4,cpp batch loop,1751334,5750,,4500
+transforms,orthonormality_residual_each,1000,5,batch loop cpp,1850542,10250,,5083
+transforms,orthonormality_residual_each,1000,6,loop batch cpp,1344375,8000,,4375
+transforms,orthonormality_residual_each,1000,7,cpp loop batch,9794750,14417,,4333
+transforms,orthonormality_residual_each,1000,8,loop cpp batch,930333,6375,,4875
+transforms,orthonormality_residual_each,1000,9,batch cpp loop,959583,5458,,4250
+transforms,orthonormality_residual_each,1000,10,cpp batch loop,927333,7042,,6000
+transforms,orthonormality_residual_each,1000,11,batch loop cpp,1458666,5917,,5417
+transforms,orthonormality_residual_each,1000,12,loop batch cpp,929167,7000,,4292
+transforms,orthonormality_residual_each,1000,13,cpp loop batch,919792,6125,,4375
+transforms,orthonormality_residual_each,1000,14,loop cpp batch,921875,5583,,4375
+transforms,orthonormality_residual_each,1000,15,batch cpp loop,5012958,5458,,4292
+transforms,orthonormality_residual_each,1000,16,cpp batch loop,1728875,6833,,5958
+transforms,orthonormality_residual_each,1000,17,batch loop cpp,919792,9584,,4333
+transforms,orthonormality_residual_each,1000,18,loop batch cpp,1148667,9625,,4417
+transforms,orthonormality_residual_each,1000,19,cpp loop batch,986084,9042,,4375
+transforms,orthonormality_residual_each,1000,20,loop cpp batch,955084,5791,,4458
+transforms,orthonormality_residual_each,1000,21,batch cpp loop,917750,5416,,4291
+transforms,orthonormality_residual_each,1000,22,cpp batch loop,2249667,5500,,4416
+transforms,orthonormality_residual_each,1000,23,batch loop cpp,3785458,14042,,4875
+transforms,orthonormality_residual_each,1000,24,loop batch cpp,919750,7375,,4334
+transforms,rotation_determinant_each,1000,1,cpp loop batch,919875,2958,,1500
+transforms,rotation_determinant_each,1000,2,loop cpp batch,912542,2125,,1958
+transforms,rotation_determinant_each,1000,3,batch cpp loop,911416,2000,,1416
+transforms,rotation_determinant_each,1000,4,cpp batch loop,911833,2000,,1750
+transforms,rotation_determinant_each,1000,5,batch loop cpp,910333,2500,,1750
+transforms,rotation_determinant_each,1000,6,loop batch cpp,915125,3084,,1375
+transforms,rotation_determinant_each,1000,7,cpp loop batch,915125,2917,,1417
+transforms,rotation_determinant_each,1000,8,loop cpp batch,916917,2083,,1791
+transforms,rotation_determinant_each,1000,9,batch cpp loop,919292,2292,,1375
+transforms,rotation_determinant_each,1000,10,cpp batch loop,914458,2000,,1708
+transforms,rotation_determinant_each,1000,11,batch loop cpp,913792,2417,,1875
+transforms,rotation_determinant_each,1000,12,loop batch cpp,916583,3542,,1375
+transforms,rotation_determinant_each,1000,13,cpp loop batch,913375,2583,,1417
+transforms,rotation_determinant_each,1000,14,loop cpp batch,918208,2167,,2000
+transforms,rotation_determinant_each,1000,15,batch cpp loop,919542,1958,,1500
+transforms,rotation_determinant_each,1000,16,cpp batch loop,914667,2084,,1958
+transforms,rotation_determinant_each,1000,17,batch loop cpp,912333,3125,,1750
+transforms,rotation_determinant_each,1000,18,loop batch cpp,917834,3000,,1417
+transforms,rotation_determinant_each,1000,19,cpp loop batch,919875,2792,,1417
+transforms,rotation_determinant_each,1000,20,loop cpp batch,912542,1958,,1834
+transforms,rotation_determinant_each,1000,21,batch cpp loop,912708,2041,,1500
+transforms,rotation_determinant_each,1000,22,cpp batch loop,917375,2000,,2000
+transforms,rotation_determinant_each,1000,23,batch loop cpp,918750,3667,,2083
+transforms,rotation_determinant_each,1000,24,loop batch cpp,916709,3167,,1375
+transforms,norm_each,1000,1,cpp loop batch,885041,2084,,708
+transforms,norm_each,1000,2,loop cpp batch,873750,1459,,875
+transforms,norm_each,1000,3,batch cpp loop,877667,1292,,709
+transforms,norm_each,1000,4,cpp batch loop,880709,1500,,792
+transforms,norm_each,1000,5,batch loop cpp,875208,1459,,708
+transforms,norm_each,1000,6,loop batch cpp,878208,1667,,708
+transforms,norm_each,1000,7,cpp loop batch,883125,3542,,708
+transforms,norm_each,1000,8,loop cpp batch,880667,1250,,792
+transforms,norm_each,1000,9,batch cpp loop,871167,1292,,667
+transforms,norm_each,1000,10,cpp batch loop,870083,1208,,750
+transforms,norm_each,1000,11,batch loop cpp,873917,1459,,667
+transforms,norm_each,1000,12,loop batch cpp,880042,1417,,709
+transforms,norm_each,1000,13,cpp loop batch,878542,1334,,708
+transforms,norm_each,1000,14,loop cpp batch,877583,1292,,750
+transforms,norm_each,1000,15,batch cpp loop,876083,1250,,792
+transforms,norm_each,1000,16,cpp batch loop,873958,1416,,750
+transforms,norm_each,1000,17,batch loop cpp,869250,1583,,667
+transforms,norm_each,1000,18,loop batch cpp,878209,2708,,708
+transforms,norm_each,1000,19,cpp loop batch,876791,1625,,708
+transforms,norm_each,1000,20,loop cpp batch,878083,1291,,666
+transforms,norm_each,1000,21,batch cpp loop,878000,1334,,708
+transforms,norm_each,1000,22,cpp batch loop,876041,1333,,708
+transforms,norm_each,1000,23,batch loop cpp,874750,1334,,709
+transforms,norm_each,1000,24,loop batch cpp,871167,1583,,709
+distance-fields,createDiscreteSignedDistanceField,4096,1,cpp loop batch,6074500,166083,,15417
+distance-fields,createDiscreteSignedDistanceField,4096,2,loop cpp batch,6053375,139208,,19833
+distance-fields,createDiscreteSignedDistanceField,4096,3,batch cpp loop,6083250,87125,,21000
+distance-fields,createDiscreteSignedDistanceField,4096,4,cpp batch loop,11747917,125250,,18292
+distance-fields,createDiscreteSignedDistanceField,4096,5,batch loop cpp,6157208,127708,,23500
+distance-fields,createDiscreteSignedDistanceField,4096,6,loop batch cpp,6025125,134125,,17167
+distance-fields,createDiscreteSignedDistanceField,4096,7,cpp loop batch,6081042,120416,,15125
+distance-fields,createDiscreteSignedDistanceField,4096,8,loop cpp batch,6058500,131708,,23583
+distance-fields,createDiscreteSignedDistanceField,4096,9,batch cpp loop,6121000,84041,,20667
+distance-fields,createDiscreteSignedDistanceField,4096,10,cpp batch loop,6023666,124250,,21042
+distance-fields,createDiscreteSignedDistanceField,4096,11,batch loop cpp,6204958,140417,,27709
+distance-fields,createDiscreteSignedDistanceField,4096,12,loop batch cpp,6042417,145292,,19917
+distance-fields,createDiscreteSignedDistanceField,4096,13,cpp loop batch,5997917,110625,,15833
+distance-fields,createDiscreteSignedDistanceField,4096,14,loop cpp batch,6009709,115125,,19834
+distance-fields,createDiscreteSignedDistanceField,4096,15,batch cpp loop,6099375,78250,,19458
+distance-fields,createDiscreteSignedDistanceField,4096,16,cpp batch loop,6079583,101041,,25583
+distance-fields,createDiscreteSignedDistanceField,4096,17,batch loop cpp,6042708,141167,,20667
+distance-fields,createDiscreteSignedDistanceField,4096,18,loop batch cpp,6021875,114417,,20167
+distance-fields,createDiscreteSignedDistanceField,4096,19,cpp loop batch,6048916,126292,,15542
+distance-fields,createDiscreteSignedDistanceField,4096,20,loop cpp batch,6021584,194583,,24667
+distance-fields,createDiscreteSignedDistanceField,4096,21,batch cpp loop,6100667,103541,,16750
+distance-fields,createDiscreteSignedDistanceField,4096,22,cpp batch loop,6040542,141583,,22042
+distance-fields,createDiscreteSignedDistanceField,4096,23,batch loop cpp,6104125,172667,,21875
+distance-fields,createDiscreteSignedDistanceField,4096,24,loop batch cpp,18231916,103917,,16917
+distance-fields,createSignedDistanceField,4096,1,cpp loop batch,6055041,85250,,10417
+distance-fields,createSignedDistanceField,4096,2,loop cpp batch,6153958,83417,,15250
+distance-fields,createSignedDistanceField,4096,3,batch cpp loop,6018000,60500,,14833
+distance-fields,createSignedDistanceField,4096,4,cpp batch loop,9889417,72583,,16875
+distance-fields,createSignedDistanceField,4096,5,batch loop cpp,7900500,141666,,22250
+distance-fields,createSignedDistanceField,4096,6,loop batch cpp,7205666,124542,,13542
+distance-fields,createSignedDistanceField,4096,7,cpp loop batch,10395708,113042,,10208
+distance-fields,createSignedDistanceField,4096,8,loop cpp batch,11461750,90333,,19542
+distance-fields,createSignedDistanceField,4096,9,batch cpp loop,9449584,60958,,16833
+distance-fields,createSignedDistanceField,4096,10,cpp batch loop,6294042,147667,,21833
+distance-fields,createSignedDistanceField,4096,11,batch loop cpp,7232084,308584,,19417
+distance-fields,createSignedDistanceField,4096,12,loop batch cpp,6156166,95209,,17875
+distance-fields,createSignedDistanceField,4096,13,cpp loop batch,6113041,74666,,10500
+distance-fields,createSignedDistanceField,4096,14,loop cpp batch,6955500,130209,,21042
+distance-fields,createSignedDistanceField,4096,15,batch cpp loop,12283375,77458,,14083
+distance-fields,createSignedDistanceField,4096,16,cpp batch loop,13705417,156708,,23583
+distance-fields,createSignedDistanceField,4096,17,batch loop cpp,6122750,162083,,16375
+distance-fields,createSignedDistanceField,4096,18,loop batch cpp,6208083,156833,,16166
+distance-fields,createSignedDistanceField,4096,19,cpp loop batch,6079709,149000,,10458
+distance-fields,createSignedDistanceField,4096,20,loop cpp batch,6146292,160459,,17416
+distance-fields,createSignedDistanceField,4096,21,batch cpp loop,6065125,85417,,13417
+distance-fields,createSignedDistanceField,4096,22,cpp batch loop,6031875,100042,,13250
+distance-fields,createSignedDistanceField,4096,23,batch loop cpp,6063625,112333,,13834
+distance-fields,createSignedDistanceField,4096,24,loop batch cpp,6056167,117541,,14500
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,1,cpp loop batch,14666,2625,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,2,loop cpp batch,13625,2666,,1208
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,3,batch cpp loop,13416,2708,,1167
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,4,cpp batch loop,13333,2541,,1167
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,5,batch loop cpp,13042,2625,,1167
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,6,loop batch cpp,13292,2625,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,7,cpp loop batch,13125,2625,,1125
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,8,loop cpp batch,13459,2792,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,9,batch cpp loop,13667,2667,,1125
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,10,cpp batch loop,13708,2708,,1209
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,11,batch loop cpp,13416,3042,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,12,loop batch cpp,13625,2875,,1209
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,13,cpp loop batch,13416,2708,,1208
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,14,loop cpp batch,13250,2625,,1125
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,15,batch cpp loop,13625,2792,,1208
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,16,cpp batch loop,13667,2583,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,17,batch loop cpp,13583,2708,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,18,loop batch cpp,13584,2666,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,19,cpp loop batch,13375,2791,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,20,loop cpp batch,13375,2917,,1208
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,21,batch cpp loop,13459,2750,,1166
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,22,cpp batch loop,13542,2625,,1209
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,23,batch loop cpp,13250,2709,,1250
+contacts,DiscreteContactManager.setCollisionObjectsTransform,8,24,loop batch cpp,13542,2750,,1167
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,1,cpp loop batch,15208,2041,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,2,loop cpp batch,14625,2042,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,3,batch cpp loop,14625,2000,,292
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,4,cpp batch loop,14458,2000,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,5,batch loop cpp,14709,2041,,375
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,6,loop batch cpp,14292,2125,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,7,cpp loop batch,14291,2084,,292
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,8,loop cpp batch,14167,2083,,291
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,9,batch cpp loop,14375,2000,,334
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,10,cpp batch loop,14333,2083,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,11,batch loop cpp,14125,2000,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,12,loop batch cpp,14125,2084,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,13,cpp loop batch,14167,2000,,334
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,14,loop cpp batch,14167,2042,,334
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,15,batch cpp loop,14375,2083,,291
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,16,cpp batch loop,14500,2000,,292
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,17,batch loop cpp,14166,2084,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,18,loop batch cpp,14042,2083,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,19,cpp loop batch,14584,2125,,334
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,20,loop cpp batch,14083,2083,,292
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,21,batch cpp loop,14167,2000,,333
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,22,cpp batch loop,38209,2084,,334
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,23,batch loop cpp,16958,2750,,458
+contacts,ContinuousContactManager.setCollisionObjectsTransform,8,24,loop batch cpp,15083,2084,,334
+contacts,ContactResultMap.to_arrays,478,1,cpp batch,,20750,,18459
+contacts,ContactResultMap.to_arrays,478,2,batch cpp,,20541,,18500
+contacts,ContactResultMap.to_arrays,478,3,cpp batch,,20584,,18417
+contacts,ContactResultMap.to_arrays,478,4,batch cpp,,20583,,18250
+contacts,ContactResultMap.to_arrays,478,5,cpp batch,,20833,,18375
+contacts,ContactResultMap.to_arrays,478,6,batch cpp,,20500,,18792
+contacts,ContactResultMap.to_arrays,478,7,cpp batch,,20583,,18583
+contacts,ContactResultMap.to_arrays,478,8,batch cpp,,20709,,18584
+contacts,ContactResultMap.to_arrays,478,9,cpp batch,,21000,,18459
+contacts,ContactResultMap.to_arrays,478,10,batch cpp,,20834,,18416
+contacts,ContactResultMap.to_arrays,478,11,cpp batch,,21042,,18541
+contacts,ContactResultMap.to_arrays,478,12,batch cpp,,20750,,18459
+contacts,ContactResultMap.to_arrays,478,13,cpp batch,,20792,,18834
+contacts,ContactResultMap.to_arrays,478,14,batch cpp,,20458,,18792
+contacts,ContactResultMap.to_arrays,478,15,cpp batch,,20625,,18583
+contacts,ContactResultMap.to_arrays,478,16,batch cpp,,20875,,18583
+contacts,ContactResultMap.to_arrays,478,17,cpp batch,,21166,,18458
+contacts,ContactResultMap.to_arrays,478,18,batch cpp,,20625,,18500
+contacts,ContactResultMap.to_arrays,478,19,cpp batch,,21000,,18834
+contacts,ContactResultMap.to_arrays,478,20,batch cpp,,20791,,18583
+contacts,ContactResultMap.to_arrays,478,21,cpp batch,,20625,,18625
+contacts,ContactResultMap.to_arrays,478,22,batch cpp,,20750,,18792
+contacts,ContactResultMap.to_arrays,478,23,cpp batch,,20833,,18459
+contacts,ContactResultMap.to_arrays,478,24,batch cpp,,20916,,18417
+contacts,ContactResultVector.to_arrays,478,1,cpp batch,,20542,,18250
+contacts,ContactResultVector.to_arrays,478,2,batch cpp,,20291,,18459
+contacts,ContactResultVector.to_arrays,478,3,cpp batch,,25750,,21208
+contacts,ContactResultVector.to_arrays,478,4,batch cpp,,20500,,18125
+contacts,ContactResultVector.to_arrays,478,5,cpp batch,,20333,,18541
+contacts,ContactResultVector.to_arrays,478,6,batch cpp,,20416,,22208
+contacts,ContactResultVector.to_arrays,478,7,cpp batch,,20167,,21458
+contacts,ContactResultVector.to_arrays,478,8,batch cpp,,24042,,22333
+contacts,ContactResultVector.to_arrays,478,9,cpp batch,,20292,,17917
+contacts,ContactResultVector.to_arrays,478,10,batch cpp,,20250,,18250
+contacts,ContactResultVector.to_arrays,478,11,cpp batch,,21500,,18541
+contacts,ContactResultVector.to_arrays,478,12,batch cpp,,21292,,18709
+contacts,ContactResultVector.to_arrays,478,13,cpp batch,,22125,,18917
+contacts,ContactResultVector.to_arrays,478,14,batch cpp,,21083,,18000
+contacts,ContactResultVector.to_arrays,478,15,cpp batch,,123875,,94375
+contacts,ContactResultVector.to_arrays,478,16,batch cpp,,23292,,18458
+contacts,ContactResultVector.to_arrays,478,17,cpp batch,,20334,,18209
+contacts,ContactResultVector.to_arrays,478,18,batch cpp,,20333,,17959
+contacts,ContactResultVector.to_arrays,478,19,cpp batch,,20125,,18000
+contacts,ContactResultVector.to_arrays,478,20,batch cpp,,20000,,17834
+contacts,ContactResultVector.to_arrays,478,21,cpp batch,,20084,,17875
+contacts,ContactResultVector.to_arrays,478,22,batch cpp,,263042,,27666
+contacts,ContactResultVector.to_arrays,478,23,cpp batch,,22542,,19416
+contacts,ContactResultVector.to_arrays,478,24,batch cpp,,26667,,18292
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,1,cpp loop batch,1545666,2618750,,720542
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,2,loop cpp batch,2920292,735250,,785500
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,3,batch cpp loop,1447000,709458,,682542
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,4,cpp batch loop,1636083,706833,,703125
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,5,batch loop cpp,1427209,755541,,714750
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,6,loop batch cpp,1426375,734167,,679084
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,7,cpp loop batch,2514500,900791,,683583
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,8,loop cpp batch,1579458,1009459,,1043458
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,9,batch cpp loop,3156292,1589959,,1451250
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,10,cpp batch loop,2620042,1009917,,1089083
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,11,batch loop cpp,1573750,880250,,856041
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,12,loop batch cpp,1659209,1013917,,819791
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,13,cpp loop batch,1902750,799166,,841500
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,14,loop cpp batch,2843875,902083,,1902292
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,15,batch cpp loop,1578125,812208,,746833
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,16,cpp batch loop,1500959,1000709,,883375
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,17,batch loop cpp,1384000,856958,,713917
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,18,loop batch cpp,1374375,723208,,701292
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,19,cpp loop batch,1557917,872667,,1206833
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,20,loop cpp batch,2348166,843125,,867500
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,21,batch cpp loop,1854000,1431208,,740083
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,22,cpp batch loop,1769250,761292,,1476542
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,23,batch loop cpp,1466875,804958,,727042
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, compact",256,24,loop batch cpp,1430250,751000,,693541
+contacts,"ContactTestEach.run · 1 worker, compact",256,1,cpp loop batch,1649291,1146250,,608292
+contacts,"ContactTestEach.run · 1 worker, compact",256,2,loop cpp batch,1987958,684584,,644500
+contacts,"ContactTestEach.run · 1 worker, compact",256,3,batch cpp loop,1433500,629458,,631042
+contacts,"ContactTestEach.run · 1 worker, compact",256,4,cpp batch loop,1500208,685084,,1837792
+contacts,"ContactTestEach.run · 1 worker, compact",256,5,batch loop cpp,1401375,676625,,634959
+contacts,"ContactTestEach.run · 1 worker, compact",256,6,loop batch cpp,1391208,656625,,616750
+contacts,"ContactTestEach.run · 1 worker, compact",256,7,cpp loop batch,1402792,650750,,613625
+contacts,"ContactTestEach.run · 1 worker, compact",256,8,loop cpp batch,1433459,630583,,640292
+contacts,"ContactTestEach.run · 1 worker, compact",256,9,batch cpp loop,2208167,617917,,606291
+contacts,"ContactTestEach.run · 1 worker, compact",256,10,cpp batch loop,1405167,635625,,651083
+contacts,"ContactTestEach.run · 1 worker, compact",256,11,batch loop cpp,1376500,643875,,635583
+contacts,"ContactTestEach.run · 1 worker, compact",256,12,loop batch cpp,1389667,657375,,615834
+contacts,"ContactTestEach.run · 1 worker, compact",256,13,cpp loop batch,1553333,729250,,606542
+contacts,"ContactTestEach.run · 1 worker, compact",256,14,loop cpp batch,1602250,1960833,,721500
+contacts,"ContactTestEach.run · 1 worker, compact",256,15,batch cpp loop,1571250,677709,,647333
+contacts,"ContactTestEach.run · 1 worker, compact",256,16,cpp batch loop,1412583,651959,,640917
+contacts,"ContactTestEach.run · 1 worker, compact",256,17,batch loop cpp,1684709,648958,,642792
+contacts,"ContactTestEach.run · 1 worker, compact",256,18,loop batch cpp,1395084,663500,,625875
+contacts,"ContactTestEach.run · 1 worker, compact",256,19,cpp loop batch,1419625,659459,,607584
+contacts,"ContactTestEach.run · 1 worker, compact",256,20,loop cpp batch,1721250,644042,,658708
+contacts,"ContactTestEach.run · 1 worker, compact",256,21,batch cpp loop,1463167,621917,,613125
+contacts,"ContactTestEach.run · 1 worker, compact",256,22,cpp batch loop,1822125,632208,,634084
+contacts,"ContactTestEach.run · 1 worker, compact",256,23,batch loop cpp,1427583,684083,,743292
+contacts,"ContactTestEach.run · 1 worker, compact",256,24,loop batch cpp,1461708,658625,,622125
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,1,cpp loop batch,1453250,1285042,,683042
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,2,loop cpp batch,2167875,732708,,767542
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,3,batch cpp loop,1637208,699083,,756042
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,4,cpp batch loop,1470875,1282459,,803750
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,5,batch loop cpp,1389584,735167,,715916
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,6,loop batch cpp,1396000,719125,,687083
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,7,cpp loop batch,1393083,723666,,673000
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,8,loop cpp batch,1379125,702167,,704750
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,9,batch cpp loop,1439375,688125,,676417
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,10,cpp batch loop,1387667,695458,,699666
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,11,batch loop cpp,1379375,716000,,700250
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,12,loop batch cpp,1375875,711375,,686375
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,13,cpp loop batch,1390833,715792,,669625
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,14,loop cpp batch,1371541,700958,,697000
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,15,batch cpp loop,1396000,688584,,676292
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,16,cpp batch loop,1384875,695250,,700416
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,17,batch loop cpp,1388709,714458,,702000
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,18,loop batch cpp,1393375,717667,,685250
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,19,cpp loop batch,1432167,725583,,671250
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,20,loop cpp batch,1392000,707542,,702875
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,21,batch cpp loop,1426333,687833,,677625
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,22,cpp batch loop,1390625,699875,,697791
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,23,batch loop cpp,14207292,722625,,812250
+contacts,"DiscreteContactManager.contactTest_each · 1 worker, full",256,24,loop batch cpp,1434542,762583,,705125
+contacts,"ContactTestEach.run · 1 worker, full",256,1,cpp loop batch,1487583,675083,,622458
+contacts,"ContactTestEach.run · 1 worker, full",256,2,loop cpp batch,1445625,653208,,657958
+contacts,"ContactTestEach.run · 1 worker, full",256,3,batch cpp loop,1499542,642334,,629584
+contacts,"ContactTestEach.run · 1 worker, full",256,4,cpp batch loop,1608166,650250,,693250
+contacts,"ContactTestEach.run · 1 worker, full",256,5,batch loop cpp,1450292,748292,,655541
+contacts,"ContactTestEach.run · 1 worker, full",256,6,loop batch cpp,1421917,661125,,629042
+contacts,"ContactTestEach.run · 1 worker, full",256,7,cpp loop batch,1400167,650875,,613125
+contacts,"ContactTestEach.run · 1 worker, full",256,8,loop cpp batch,1386584,641416,,636292
+contacts,"ContactTestEach.run · 1 worker, full",256,9,batch cpp loop,1399042,621291,,613375
+contacts,"ContactTestEach.run · 1 worker, full",256,10,cpp batch loop,1394500,631958,,629875
+contacts,"ContactTestEach.run · 1 worker, full",256,11,batch loop cpp,1379167,639875,,633917
+contacts,"ContactTestEach.run · 1 worker, full",256,12,loop batch cpp,1379042,646875,,617875
+contacts,"ContactTestEach.run · 1 worker, full",256,13,cpp loop batch,1394834,644083,,610250
+contacts,"ContactTestEach.run · 1 worker, full",256,14,loop cpp batch,1375208,631792,,632375
+contacts,"ContactTestEach.run · 1 worker, full",256,15,batch cpp loop,1483417,623833,,617750
+contacts,"ContactTestEach.run · 1 worker, full",256,16,cpp batch loop,1412542,638875,,642667
+contacts,"ContactTestEach.run · 1 worker, full",256,17,batch loop cpp,1401083,653334,,808000
+contacts,"ContactTestEach.run · 1 worker, full",256,18,loop batch cpp,2451042,1330417,,1293667
+contacts,"ContactTestEach.run · 1 worker, full",256,19,cpp loop batch,2572625,976291,,1813709
+contacts,"ContactTestEach.run · 1 worker, full",256,20,loop cpp batch,3438708,2568000,,696708
+contacts,"ContactTestEach.run · 1 worker, full",256,21,batch cpp loop,1604209,1389041,,5192916
+contacts,"ContactTestEach.run · 1 worker, full",256,22,cpp batch loop,2631458,654500,,665708
+contacts,"ContactTestEach.run · 1 worker, full",256,23,batch loop cpp,1897167,725959,,2795125
+contacts,"ContactTestEach.run · 1 worker, full",256,24,loop batch cpp,2673375,715667,,643667
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,1,cpp loop batch,10085750,4704167,,4323583
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,2,loop cpp batch,9813625,4631833,,4642208
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,3,batch cpp loop,10020917,4638000,,4489708
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,4,cpp batch loop,10320083,4505250,,4392125
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,5,batch loop cpp,15909292,5088583,,8889792
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,6,loop batch cpp,10571250,4380708,,4264792
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,7,cpp loop batch,9845959,4716667,,4207250
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,8,loop cpp batch,10690541,4258333,,4340708
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,9,batch cpp loop,9851792,4272583,,4208916
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,10,cpp batch loop,10038833,4285125,,4270917
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,11,batch loop cpp,10318333,4422791,,4577208
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,12,loop batch cpp,10241000,6074500,,4740208
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,13,cpp loop batch,11635500,4530084,,4319958
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,14,loop cpp batch,13016666,4526667,,8375875
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,15,batch cpp loop,11072334,5813125,,4730250
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,16,cpp batch loop,10406333,5284333,,8209875
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,17,batch loop cpp,10511625,5110792,,6328917
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,18,loop batch cpp,10834083,5529917,,6489042
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,19,cpp loop batch,13793167,6783958,,5539792
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,20,loop cpp batch,14189416,5297292,,5488583
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,21,batch cpp loop,12137458,5190458,,5119375
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,22,cpp batch loop,20433292,5942625,,4869250
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,23,batch loop cpp,23987584,4845750,,16754334
+contacts,ContinuousContactManager.contactTest_each · 1 worker,256,24,loop batch cpp,19828875,8581500,,6254916
+contacts,Robot.contacts_each · 1 worker,256,1,loop cpp batch prepared,10864541,1638791,1335917,1317292
+contacts,Robot.contacts_each · 1 worker,256,2,batch cpp prepared loop,18232125,1593417,1337667,1230000
+contacts,Robot.contacts_each · 1 worker,256,3,batch loop prepared cpp,15711250,5008292,1627750,1491000
+contacts,Robot.contacts_each · 1 worker,256,4,loop cpp prepared batch,9888583,2795458,1441208,1255792
+contacts,Robot.contacts_each · 1 worker,256,5,cpp prepared loop batch,9089625,2615209,1528375,1295042
+contacts,Robot.contacts_each · 1 worker,256,6,cpp batch loop prepared,10077334,2979083,2740917,3570292
+contacts,Robot.contacts_each · 1 worker,256,7,loop prepared batch cpp,7942083,1745834,1378542,1238416
+contacts,Robot.contacts_each · 1 worker,256,8,batch prepared loop cpp,7730834,1664792,1450500,1238333
+contacts,Robot.contacts_each · 1 worker,256,9,loop batch cpp prepared,7504417,1709959,1338250,1232292
+contacts,Robot.contacts_each · 1 worker,256,10,loop batch prepared cpp,7733708,1771875,1395500,1254625
+contacts,Robot.contacts_each · 1 worker,256,11,cpp loop prepared batch,7441042,1637125,1337250,1221208
+contacts,Robot.contacts_each · 1 worker,256,12,cpp loop batch prepared,7479041,1632125,1762500,1217000
+contacts,Robot.contacts_each · 1 worker,256,13,batch prepared cpp loop,7609417,3768959,2024708,1220167
+contacts,Robot.contacts_each · 1 worker,256,14,prepared batch loop cpp,7440083,1695625,1329375,1234125
+contacts,Robot.contacts_each · 1 worker,256,15,prepared loop batch cpp,7468875,1679708,1355208,1223000
+contacts,Robot.contacts_each · 1 worker,256,16,prepared batch cpp loop,11606000,2086209,1295875,4255708
+contacts,Robot.contacts_each · 1 worker,256,17,prepared loop cpp batch,8195208,2206833,2097584,1993000
+contacts,Robot.contacts_each · 1 worker,256,18,prepared cpp batch loop,9622250,3413334,1573917,1977250
+contacts,Robot.contacts_each · 1 worker,256,19,batch loop cpp prepared,12392625,5386834,1329833,1272667
+contacts,Robot.contacts_each · 1 worker,256,20,cpp prepared batch loop,7555292,1707166,1303542,1248917
+contacts,Robot.contacts_each · 1 worker,256,21,cpp batch prepared loop,7527750,1647000,1324500,1238084
+contacts,Robot.contacts_each · 1 worker,256,22,prepared cpp loop batch,7709083,1654292,1296417,1227250
+contacts,Robot.contacts_each · 1 worker,256,23,batch cpp loop prepared,7814417,1612458,1284625,1223917
+contacts,Robot.contacts_each · 1 worker,256,24,loop prepared cpp batch,7381000,2088834,1277750,1572708
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,1,cpp loop batch,1753750,1517125,,619000
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,2,loop cpp batch,1648875,836958,,1100334
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,3,batch cpp loop,2318875,1864083,,8254708
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,4,cpp batch loop,3135708,2117417,,5562542
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,5,batch loop cpp,1613083,1158667,,1337417
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,6,loop batch cpp,1813750,1228708,,1392208
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,7,cpp loop batch,2585500,3301667,,7292333
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,8,loop cpp batch,2767958,1613375,,3738333
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,9,batch cpp loop,4809916,6010375,,7934833
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,10,cpp batch loop,1827542,2196834,,1202458
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,11,batch loop cpp,1608500,1514042,,1001042
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,12,loop batch cpp,2428042,2148958,,955041
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,13,cpp loop batch,2475000,2042000,,937125
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,14,loop cpp batch,2597375,2224959,,1532250
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,15,batch cpp loop,2194458,658625,,625958
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,16,cpp batch loop,2935000,1133416,,765084
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,17,batch loop cpp,1615209,1282334,,1923875
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,18,loop batch cpp,2111875,1383292,,3647958
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,19,cpp loop batch,1793375,8581625,,1189208
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,20,loop cpp batch,4043917,7202833,,5709417
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,21,batch cpp loop,3285875,1792000,,904417
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,22,cpp batch loop,1741959,23974125,,1852792
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,23,batch loop cpp,3239791,1548625,,3956333
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, compact",256,24,loop batch cpp,3535208,9694083,,9900750
+contacts,"ContactTestEach.run · 4 workers, compact",256,1,cpp loop batch,2431916,11778000,,4247917
+contacts,"ContactTestEach.run · 4 workers, compact",256,2,loop cpp batch,2241334,703916,,1768416
+contacts,"ContactTestEach.run · 4 workers, compact",256,3,batch cpp loop,2881458,729125,,1736958
+contacts,"ContactTestEach.run · 4 workers, compact",256,4,cpp batch loop,1644792,1276875,,1329959
+contacts,"ContactTestEach.run · 4 workers, compact",256,5,batch loop cpp,3224958,2062875,,751333
+contacts,"ContactTestEach.run · 4 workers, compact",256,6,loop batch cpp,2961208,2268875,,616542
+contacts,"ContactTestEach.run · 4 workers, compact",256,7,cpp loop batch,1897291,1295167,,561875
+contacts,"ContactTestEach.run · 4 workers, compact",256,8,loop cpp batch,1749250,836333,,1936416
+contacts,"ContactTestEach.run · 4 workers, compact",256,9,batch cpp loop,2696417,5846333,,1022416
+contacts,"ContactTestEach.run · 4 workers, compact",256,10,cpp batch loop,2295792,3722709,,10646375
+contacts,"ContactTestEach.run · 4 workers, compact",256,11,batch loop cpp,2327708,11134375,,1090500
+contacts,"ContactTestEach.run · 4 workers, compact",256,12,loop batch cpp,1966084,4895458,,11781708
+contacts,"ContactTestEach.run · 4 workers, compact",256,13,cpp loop batch,1526542,1087125,,2754625
+contacts,"ContactTestEach.run · 4 workers, compact",256,14,loop cpp batch,4448083,511458,,3524125
+contacts,"ContactTestEach.run · 4 workers, compact",256,15,batch cpp loop,1514417,411792,,695292
+contacts,"ContactTestEach.run · 4 workers, compact",256,16,cpp batch loop,6304458,4851667,,2365583
+contacts,"ContactTestEach.run · 4 workers, compact",256,17,batch loop cpp,2391750,1351125,,749250
+contacts,"ContactTestEach.run · 4 workers, compact",256,18,loop batch cpp,2280416,923458,,1979166
+contacts,"ContactTestEach.run · 4 workers, compact",256,19,cpp loop batch,6656958,996208,,2210500
+contacts,"ContactTestEach.run · 4 workers, compact",256,20,loop cpp batch,2003167,302625,,403708
+contacts,"ContactTestEach.run · 4 workers, compact",256,21,batch cpp loop,3474500,434458,,561292
+contacts,"ContactTestEach.run · 4 workers, compact",256,22,cpp batch loop,1509334,532042,,1006000
+contacts,"ContactTestEach.run · 4 workers, compact",256,23,batch loop cpp,1688583,437541,,580583
+contacts,"ContactTestEach.run · 4 workers, compact",256,24,loop batch cpp,2225625,2286583,,1018916
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,1,cpp loop batch,1869375,1781917,,703667
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,2,loop cpp batch,1454250,1961292,,883375
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,3,batch cpp loop,1709292,2596542,,1625334
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,4,cpp batch loop,2367542,3508625,,2654459
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,5,batch loop cpp,3248125,4535000,,1599000
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,6,loop batch cpp,4019708,1454375,,740584
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,7,cpp loop batch,4075292,956916,,3183709
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,8,loop cpp batch,3537333,3851583,,1859667
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,9,batch cpp loop,3186792,1604083,,1864542
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,10,cpp batch loop,3447625,3243541,,14054541
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,11,batch loop cpp,2502750,2554792,,1509292
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,12,loop batch cpp,1724959,1098292,,3839667
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,13,cpp loop batch,1681500,2675167,,6622792
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,14,loop cpp batch,1739375,4497959,,4120583
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,15,batch cpp loop,2624917,5936166,,1285208
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,16,cpp batch loop,2268583,2669416,,8565709
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,17,batch loop cpp,1614042,1961458,,1710292
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,18,loop batch cpp,1818417,1167750,,980917
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,19,cpp loop batch,1576875,1521458,,649959
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,20,loop cpp batch,2792583,1644917,,2113875
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,21,batch cpp loop,1887709,4657583,,1067958
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,22,cpp batch loop,2731542,3560500,,1764625
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,23,batch loop cpp,1951041,3602458,,1337667
+contacts,"DiscreteContactManager.contactTest_each · 4 workers, full",256,24,loop batch cpp,1992833,980875,,2406500
+contacts,"ContactTestEach.run · 4 workers, full",256,1,cpp loop batch,1705667,1281750,,387958
+contacts,"ContactTestEach.run · 4 workers, full",256,2,loop cpp batch,2023542,374375,,4551250
+contacts,"ContactTestEach.run · 4 workers, full",256,3,batch cpp loop,1488416,500708,,383167
+contacts,"ContactTestEach.run · 4 workers, full",256,4,cpp batch loop,4587167,2400750,,2282458
+contacts,"ContactTestEach.run · 4 workers, full",256,5,batch loop cpp,1633833,16451500,,2089500
+contacts,"ContactTestEach.run · 4 workers, full",256,6,loop batch cpp,1930542,527209,,457708
+contacts,"ContactTestEach.run · 4 workers, full",256,7,cpp loop batch,1721041,801875,,692708
+contacts,"ContactTestEach.run · 4 workers, full",256,8,loop cpp batch,3090208,464167,,2100167
+contacts,"ContactTestEach.run · 4 workers, full",256,9,batch cpp loop,1591375,476750,,278042
+contacts,"ContactTestEach.run · 4 workers, full",256,10,cpp batch loop,2616375,669958,,831291
+contacts,"ContactTestEach.run · 4 workers, full",256,11,batch loop cpp,1972791,760083,,19396291
+contacts,"ContactTestEach.run · 4 workers, full",256,12,loop batch cpp,1783958,2520959,,7529458
+contacts,"ContactTestEach.run · 4 workers, full",256,13,cpp loop batch,1530167,426625,,1805459
+contacts,"ContactTestEach.run · 4 workers, full",256,14,loop cpp batch,1471583,1282250,,809792
+contacts,"ContactTestEach.run · 4 workers, full",256,15,batch cpp loop,1933000,3334416,,564583
+contacts,"ContactTestEach.run · 4 workers, full",256,16,cpp batch loop,1577208,1080417,,497625
+contacts,"ContactTestEach.run · 4 workers, full",256,17,batch loop cpp,2484208,597625,,654458
+contacts,"ContactTestEach.run · 4 workers, full",256,18,loop batch cpp,1475292,1419375,,1414417
+contacts,"ContactTestEach.run · 4 workers, full",256,19,cpp loop batch,2551459,1910292,,428458
+contacts,"ContactTestEach.run · 4 workers, full",256,20,loop cpp batch,1783917,2269667,,598500
+contacts,"ContactTestEach.run · 4 workers, full",256,21,batch cpp loop,1587000,594500,,510292
+contacts,"ContactTestEach.run · 4 workers, full",256,22,cpp batch loop,2585500,668958,,515834
+contacts,"ContactTestEach.run · 4 workers, full",256,23,batch loop cpp,3065667,7924292,,2323625
+contacts,"ContactTestEach.run · 4 workers, full",256,24,loop batch cpp,3214459,2361041,,1509291
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,1,cpp loop batch,14785417,4148708,,3156250
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,2,loop cpp batch,18983750,8205791,,4474583
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,3,batch cpp loop,12188458,7277375,,4345416
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,4,cpp batch loop,10287958,3566459,,2829667
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,5,batch loop cpp,10159125,2456292,,2502000
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,6,loop batch cpp,10768375,2310375,,2808125
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,7,cpp loop batch,10086917,4131583,,1798375
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,8,loop cpp batch,10836917,3337416,,2668375
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,9,batch cpp loop,12595250,2420042,,3402541
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,10,cpp batch loop,20342375,3378833,,2999583
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,11,batch loop cpp,12001666,3409125,,3252834
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,12,loop batch cpp,12769000,4689667,,3071083
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,13,cpp loop batch,15499583,8329750,,5976125
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,14,loop cpp batch,13214083,2478459,,2860083
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,15,batch cpp loop,10114750,3408083,,5078375
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,16,cpp batch loop,10270041,4664917,,3760750
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,17,batch loop cpp,11020084,5150667,,1962083
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,18,loop batch cpp,10162333,3693334,,5986750
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,19,cpp loop batch,10110958,6218750,,2965667
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,20,loop cpp batch,20123959,3834792,,13939333
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,21,batch cpp loop,11216292,3944458,,6698209
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,22,cpp batch loop,10164291,2147792,,2136000
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,23,batch loop cpp,18154750,3864541,,3595667
+contacts,ContinuousContactManager.contactTest_each · 4 workers,256,24,loop batch cpp,15294792,3511542,,5489958
+contacts,Robot.contacts_each · 4 workers,256,1,loop cpp batch prepared,13599292,2123666,1861917,1042292
+contacts,Robot.contacts_each · 4 workers,256,2,batch cpp prepared loop,9449333,4080167,1660291,3855625
+contacts,Robot.contacts_each · 4 workers,256,3,batch loop prepared cpp,10365958,2716333,1501917,2354541
+contacts,Robot.contacts_each · 4 workers,256,4,loop cpp prepared batch,13420875,2155375,1723292,1254166
+contacts,Robot.contacts_each · 4 workers,256,5,cpp prepared loop batch,14649917,3074833,2241000,4649333
+contacts,Robot.contacts_each · 4 workers,256,6,cpp batch loop prepared,9862958,2310208,5132125,1199417
+contacts,Robot.contacts_each · 4 workers,256,7,loop prepared batch cpp,15039708,4635916,1513750,3476625
+contacts,Robot.contacts_each · 4 workers,256,8,batch prepared loop cpp,11762750,8092041,2522958,2933541
+contacts,Robot.contacts_each · 4 workers,256,9,loop batch cpp prepared,15530541,2285083,1412958,1050750
+contacts,Robot.contacts_each · 4 workers,256,10,loop batch prepared cpp,8767583,2164750,1418750,1277875
+contacts,Robot.contacts_each · 4 workers,256,11,cpp loop prepared batch,10334334,2553125,1584833,1602250
+contacts,Robot.contacts_each · 4 workers,256,12,cpp loop batch prepared,9039834,1691167,1285292,1528750
+contacts,Robot.contacts_each · 4 workers,256,13,batch prepared cpp loop,12380000,2264958,1304167,927959
+contacts,Robot.contacts_each · 4 workers,256,14,prepared batch loop cpp,12509958,3054375,1377541,1754167
+contacts,Robot.contacts_each · 4 workers,256,15,prepared loop batch cpp,11317500,1690541,1633750,2038625
+contacts,Robot.contacts_each · 4 workers,256,16,prepared batch cpp loop,12135167,6136458,1928584,1904084
+contacts,Robot.contacts_each · 4 workers,256,17,prepared loop cpp batch,10537709,7214542,3633042,2074375
+contacts,Robot.contacts_each · 4 workers,256,18,prepared cpp batch loop,9436959,1580833,2460125,2205500
+contacts,Robot.contacts_each · 4 workers,256,19,batch loop cpp prepared,12356167,5597584,1123250,1334792
+contacts,Robot.contacts_each · 4 workers,256,20,cpp prepared batch loop,9401042,1810250,1283125,2076208
+contacts,Robot.contacts_each · 4 workers,256,21,cpp batch prepared loop,11234708,1969792,1192708,1928750
+contacts,Robot.contacts_each · 4 workers,256,22,prepared cpp loop batch,10226166,1442791,1509125,1644083
+contacts,Robot.contacts_each · 4 workers,256,23,batch cpp loop prepared,9771917,1537375,1652542,1164208
+contacts,Robot.contacts_each · 4 workers,256,24,loop prepared cpp batch,8186375,1817958,1110917,1008250
+planning,TaskComposer.plan_each · TrajOptPipeline,1,1,loop cpp batch prepared,557334000,483923583,428406083,512704042
+planning,TaskComposer.plan_each · TrajOptPipeline,1,2,batch cpp prepared loop,444236750,660116375,432355167,436879417
+planning,TaskComposer.plan_each · TrajOptPipeline,1,3,batch loop prepared cpp,436703500,432316291,424968375,483659958
+planning,TaskComposer.plan_each · TrajOptPipeline,1,4,loop cpp prepared batch,437014334,720810750,623069042,490972750
+planning,TaskComposer.plan_each · TrajOptPipeline,1,5,cpp prepared loop batch,525600917,531637709,551614541,687052542
+planning,TaskComposer.plan_each · TrajOptPipeline,1,6,cpp batch loop prepared,617569584,551413209,513244083,538277584
+planning,TaskComposer.plan_each · TrajOptPipeline,1,7,loop prepared batch cpp,456928833,440036459,486508250,449322208
+planning,TaskComposer.plan_each · TrajOptPipeline,1,8,batch prepared loop cpp,490850709,543534500,530627750,553355666
+planning,TaskComposer.plan_each · TrajOptPipeline,1,9,loop batch cpp prepared,526684084,521537375,442153042,430846250
+planning,TaskComposer.plan_each · TrajOptPipeline,1,10,loop batch prepared cpp,489104625,502310125,544366875,582705292
+planning,TaskComposer.plan_each · TrajOptPipeline,1,11,cpp loop prepared batch,543821083,589002292,554270792,574110000
+planning,TaskComposer.plan_each · TrajOptPipeline,1,12,cpp loop batch prepared,597025541,832995083,700464708,488800750
+planning,TaskComposer.plan_each · TrajOptPipeline,1,13,batch prepared cpp loop,644575083,551568125,606881583,543493542
+planning,TaskComposer.plan_each · TrajOptPipeline,1,14,prepared batch loop cpp,477033250,525659709,441156791,506188834
+planning,TaskComposer.plan_each · TrajOptPipeline,1,15,prepared loop batch cpp,474310667,506557333,462038584,498085209
+planning,TaskComposer.plan_each · TrajOptPipeline,1,16,prepared batch cpp loop,555812333,596443333,531032416,485369125
+planning,TaskComposer.plan_each · TrajOptPipeline,1,17,prepared loop cpp batch,536908542,497702167,476177209,569417042
+planning,TaskComposer.plan_each · TrajOptPipeline,1,18,prepared cpp batch loop,719141000,628267208,587382167,561300417
+planning,TaskComposer.plan_each · TrajOptPipeline,1,19,batch loop cpp prepared,588764750,678510958,820534292,670918334
+planning,TaskComposer.plan_each · TrajOptPipeline,1,20,cpp prepared batch loop,637970083,682177209,785497208,716107167
+planning,TaskComposer.plan_each · TrajOptPipeline,1,21,cpp batch prepared loop,693452834,892974041,661550667,711610000
+planning,TaskComposer.plan_each · TrajOptPipeline,1,22,prepared cpp loop batch,611652250,587845875,840756500,629620959
+planning,TaskComposer.plan_each · TrajOptPipeline,1,23,batch cpp loop prepared,586270875,469324875,593985791,613974917
+planning,TaskComposer.plan_each · TrajOptPipeline,1,24,loop prepared cpp batch,551405083,489663334,573215792,528195416
+planning,TaskComposer.plan_each · TrajOptPipeline,4,1,loop cpp batch prepared,2865484291,577201416,522277917,559484917
+planning,TaskComposer.plan_each · TrajOptPipeline,4,2,batch cpp prepared loop,2447841625,578534541,516700792,590913625
+planning,TaskComposer.plan_each · TrajOptPipeline,4,3,batch loop prepared cpp,2051762625,498671458,705842291,520700375
+planning,TaskComposer.plan_each · TrajOptPipeline,4,4,loop cpp prepared batch,2166468833,602593375,536916792,575560792
+planning,TaskComposer.plan_each · TrajOptPipeline,4,5,cpp prepared loop batch,2042073791,537273625,516579541,584828875
+planning,TaskComposer.plan_each · TrajOptPipeline,4,6,cpp batch loop prepared,2230069792,639112459,462123292,514163667
+planning,TaskComposer.plan_each · TrajOptPipeline,4,7,loop prepared batch cpp,2074059292,603561541,767729834,703591500
+planning,TaskComposer.plan_each · TrajOptPipeline,4,8,batch prepared loop cpp,2076539708,571131542,593363667,704501417
+planning,TaskComposer.plan_each · TrajOptPipeline,4,9,loop batch cpp prepared,2009250458,523875667,438640541,626494042
+planning,TaskComposer.plan_each · TrajOptPipeline,4,10,loop batch prepared cpp,2432904458,752316042,654677916,490816334
+planning,TaskComposer.plan_each · TrajOptPipeline,4,11,cpp loop prepared batch,2024088458,671029916,604658667,507890458
+planning,TaskComposer.plan_each · TrajOptPipeline,4,12,cpp loop batch prepared,2182888959,532721750,544868834,594637375
+planning,TaskComposer.plan_each · TrajOptPipeline,4,13,batch prepared cpp loop,2260827917,527195708,535034250,661629542
+planning,TaskComposer.plan_each · TrajOptPipeline,4,14,prepared batch loop cpp,2332462584,608608500,534897084,558591875
+planning,TaskComposer.plan_each · TrajOptPipeline,4,15,prepared loop batch cpp,2062978583,584501958,910200791,721384417
+planning,TaskComposer.plan_each · TrajOptPipeline,4,16,prepared batch cpp loop,2077634000,606780250,489902292,566387708
+planning,TaskComposer.plan_each · TrajOptPipeline,4,17,prepared loop cpp batch,2117947834,712750000,498508875,1038991250
+planning,TaskComposer.plan_each · TrajOptPipeline,4,18,prepared cpp batch loop,2133373875,532978625,645215333,508974417
+planning,TaskComposer.plan_each · TrajOptPipeline,4,19,batch loop cpp prepared,1836304209,447809833,607896791,473024459
+planning,TaskComposer.plan_each · TrajOptPipeline,4,20,cpp prepared batch loop,1757771459,439824958,431448458,474874750
+planning,TaskComposer.plan_each · TrajOptPipeline,4,21,cpp batch prepared loop,1905445833,467874917,444668167,443460667
+planning,TaskComposer.plan_each · TrajOptPipeline,4,22,prepared cpp loop batch,2007823750,486523166,525118500,449643875
+planning,TaskComposer.plan_each · TrajOptPipeline,4,23,batch cpp loop prepared,1897179166,484096625,487132959,445394667
+planning,TaskComposer.plan_each · TrajOptPipeline,4,24,loop prepared cpp batch,1845681709,533853292,542039792,718074375
+planning,TaskComposer.plan_each · OMPLPipeline,1,1,loop cpp batch prepared,474926416,797681791,441492167,466780292
+planning,TaskComposer.plan_each · OMPLPipeline,1,2,batch cpp prepared loop,560543708,449371875,690257042,444920458
+planning,TaskComposer.plan_each · OMPLPipeline,1,3,batch loop prepared cpp,540064542,473208375,557289209,521595083
+planning,TaskComposer.plan_each · OMPLPipeline,1,4,loop cpp prepared batch,495057709,470182125,459002792,577188542
+planning,TaskComposer.plan_each · OMPLPipeline,1,5,cpp prepared loop batch,426859333,444811333,558647625,458433166
+planning,TaskComposer.plan_each · OMPLPipeline,1,6,cpp batch loop prepared,474868667,643133583,478587458,480226958
+planning,TaskComposer.plan_each · OMPLPipeline,1,7,loop prepared batch cpp,420290209,477701500,488231083,449817541
+planning,TaskComposer.plan_each · OMPLPipeline,1,8,batch prepared loop cpp,446378583,440749750,425766542,444102792
+planning,TaskComposer.plan_each · OMPLPipeline,1,9,loop batch cpp prepared,450893666,442695292,599289500,520668125
+planning,TaskComposer.plan_each · OMPLPipeline,1,10,loop batch prepared cpp,595192708,562365459,506107833,457369417
+planning,TaskComposer.plan_each · OMPLPipeline,1,11,cpp loop prepared batch,482931042,474678875,444284833,439999375
+planning,TaskComposer.plan_each · OMPLPipeline,1,12,cpp loop batch prepared,483286500,457718750,477049666,459091958
+planning,TaskComposer.plan_each · OMPLPipeline,1,13,batch prepared cpp loop,554828458,491089000,556676459,613073333
+planning,TaskComposer.plan_each · OMPLPipeline,1,14,prepared batch loop cpp,464307417,528502708,503742083,600547042
+planning,TaskComposer.plan_each · OMPLPipeline,1,15,prepared loop batch cpp,838877958,601978083,728042333,840766917
+planning,TaskComposer.plan_each · OMPLPipeline,1,16,prepared batch cpp loop,510330500,697846541,893266458,661752500
+planning,TaskComposer.plan_each · OMPLPipeline,1,17,prepared loop cpp batch,672631334,484239500,547147333,436803708
+planning,TaskComposer.plan_each · OMPLPipeline,1,18,prepared cpp batch loop,517534167,511157167,593822709,442287708
+planning,TaskComposer.plan_each · OMPLPipeline,1,19,batch loop cpp prepared,494708500,603273291,492159750,570426250
+planning,TaskComposer.plan_each · OMPLPipeline,1,20,cpp prepared batch loop,456542625,447558708,421036875,439926000
+planning,TaskComposer.plan_each · OMPLPipeline,1,21,cpp batch prepared loop,449282834,463270958,429701833,573302834
+planning,TaskComposer.plan_each · OMPLPipeline,1,22,prepared cpp loop batch,560188083,550162917,483720750,564637250
+planning,TaskComposer.plan_each · OMPLPipeline,1,23,batch cpp loop prepared,454266500,502103500,479637334,508769667
+planning,TaskComposer.plan_each · OMPLPipeline,1,24,loop prepared cpp batch,519398958,521338875,517537875,488969375
+planning,TaskComposer.plan_each · OMPLPipeline,4,1,loop cpp batch prepared,1903898958,535009375,480757625,739544958
+planning,TaskComposer.plan_each · OMPLPipeline,4,2,batch cpp prepared loop,1886998667,455919833,510177125,441705250
+planning,TaskComposer.plan_each · OMPLPipeline,4,3,batch loop prepared cpp,2315515708,545203542,502745334,555074167
+planning,TaskComposer.plan_each · OMPLPipeline,4,4,loop cpp prepared batch,2177897834,650865042,609121833,499993166
+planning,TaskComposer.plan_each · OMPLPipeline,4,5,cpp prepared loop batch,2122629792,489007292,602527625,674662000
+planning,TaskComposer.plan_each · OMPLPipeline,4,6,cpp batch loop prepared,2089921250,583121250,545266583,490368208
+planning,TaskComposer.plan_each · OMPLPipeline,4,7,loop prepared batch cpp,2582038917,514169333,475454833,503999209
+planning,TaskComposer.plan_each · OMPLPipeline,4,8,batch prepared loop cpp,2439828500,520156000,518169459,637533000
+planning,TaskComposer.plan_each · OMPLPipeline,4,9,loop batch cpp prepared,3330923042,827219833,665594083,670383417
+planning,TaskComposer.plan_each · OMPLPipeline,4,10,loop batch prepared cpp,2019293583,542852042,468762834,457306125
+planning,TaskComposer.plan_each · OMPLPipeline,4,11,cpp loop prepared batch,1776628333,444341917,432837667,515856291
+planning,TaskComposer.plan_each · OMPLPipeline,4,12,cpp loop batch prepared,1847311791,481505042,427041750,434868334
+planning,TaskComposer.plan_each · OMPLPipeline,4,13,batch prepared cpp loop,1730771250,446836125,466589958,442119250
+planning,TaskComposer.plan_each · OMPLPipeline,4,14,prepared batch loop cpp,1875034541,432282834,454169375,430549042
+planning,TaskComposer.plan_each · OMPLPipeline,4,15,prepared loop batch cpp,2115685292,482227125,434002958,451693459
+planning,TaskComposer.plan_each · OMPLPipeline,4,16,prepared batch cpp loop,2242051917,564014708,463452250,472444667
+planning,TaskComposer.plan_each · OMPLPipeline,4,17,prepared loop cpp batch,1989283208,616950333,478899417,472090208
+planning,TaskComposer.plan_each · OMPLPipeline,4,18,prepared cpp batch loop,2648205834,477263666,476712250,537959625
+planning,TaskComposer.plan_each · OMPLPipeline,4,19,batch loop cpp prepared,1969697584,548731833,671253750,491524916
+planning,TaskComposer.plan_each · OMPLPipeline,4,20,cpp prepared batch loop,1991894542,593255792,561863583,543741917
+planning,TaskComposer.plan_each · OMPLPipeline,4,21,cpp batch prepared loop,2017269417,448681917,451862208,476970375
+planning,TaskComposer.plan_each · OMPLPipeline,4,22,prepared cpp loop batch,2401803458,524223167,499783875,556164667
+planning,TaskComposer.plan_each · OMPLPipeline,4,23,batch cpp loop prepared,2503570667,490511542,595995500,471705666
+planning,TaskComposer.plan_each · OMPLPipeline,4,24,loop prepared cpp batch,2176978000,1565344417,454171250,533688958
+million,calcFwdKin_each,1000000,1,cpp loop batch,3509227584,546382917,,646609334
+million,calcFwdKin_each,1000000,2,loop cpp batch,3597293292,641122375,,593635959
+million,calcFwdKin_each,1000000,3,batch cpp loop,3680925042,644596458,,679701042
+million,calcFwdKin_each,1000000,4,cpp batch loop,3476633042,622692167,,541363916
+million,calcFwdKin_each,1000000,5,batch loop cpp,3717211375,616444125,,505412875
+million,calcFwdKin_each,1000000,6,loop batch cpp,3364811125,592567042,,575839334
+million,calcFwdKin_each,1000000,7,cpp loop batch,4576309500,902462417,,579699166
+million,calcFwdKin_each,1000000,8,loop cpp batch,4505245625,1038302667,,939306541
+million,calcFwdKin_each,1000000,9,batch cpp loop,5985813166,1279530500,,956085833
+million,calcFwdKin_each,1000000,10,cpp batch loop,4400378375,796177959,,798440042
+million,calcFwdKin_each,1000000,11,batch loop cpp,3135925958,652434458,,512694750
+million,calcFwdKin_each,1000000,12,loop batch cpp,3261389041,627874709,,471613750
+million,calcFwdKin_each,1000000,13,cpp loop batch,2848163167,467486292,,469785917
+million,calcFwdKin_each,1000000,14,loop cpp batch,2896105208,891584333,,760375292
+million,calcFwdKin_each,1000000,15,batch cpp loop,6059986875,867577333,,980751292
+million,calcFwdKin_each,1000000,16,cpp batch loop,2937603375,699704000,,772781458
+million,calcFwdKin_each,1000000,17,batch loop cpp,3043169542,490011125,,516615458
+million,calcFwdKin_each,1000000,18,loop batch cpp,3124454916,484954250,,536283750
+million,calcFwdKin_each,1000000,19,cpp loop batch,3156510625,540220500,,598209125
+million,calcFwdKin_each,1000000,20,loop cpp batch,3769884292,574298167,,570529250
+million,calcFwdKin_each,1000000,21,batch cpp loop,4160687750,516175041,,581069833
+million,calcFwdKin_each,1000000,22,cpp batch loop,3626569125,683287458,,637688291
+million,calcFwdKin_each,1000000,23,batch loop cpp,3295358292,537758542,,490214667
+million,calcFwdKin_each,1000000,24,loop batch cpp,3075724125,505494250,,813914125
+million,calcJacobian_each,1000000,1,cpp loop batch,2303232833,828305500,,749094416
+million,calcJacobian_each,1000000,2,loop cpp batch,2530945833,805054417,,921159417
+million,calcJacobian_each,1000000,3,batch cpp loop,2424937041,861000916,,803719792
+million,calcJacobian_each,1000000,4,cpp batch loop,4167580958,826693375,,799587375
+million,calcJacobian_each,1000000,5,batch loop cpp,2926713666,1506766375,,787712375
+million,calcJacobian_each,1000000,6,loop batch cpp,2553420625,932693042,,818592750
+million,calcJacobian_each,1000000,7,cpp loop batch,2315264292,778155458,,760898084
+million,calcJacobian_each,1000000,8,loop cpp batch,2212078416,776778542,,734050250
+million,calcJacobian_each,1000000,9,batch cpp loop,2419849625,909229542,,736217792
+million,calcJacobian_each,1000000,10,cpp batch loop,2339007625,894572500,,1176168500
+million,calcJacobian_each,1000000,11,batch loop cpp,2247120416,800252916,,814974000
+million,calcJacobian_each,1000000,12,loop batch cpp,2479356250,818316750,,816497666
+million,calcJacobian_each,1000000,13,cpp loop batch,2187165791,796710625,,761657209
+million,calcJacobian_each,1000000,14,loop cpp batch,2620766083,793827333,,1142407250
+million,calcJacobian_each,1000000,15,batch cpp loop,2371087125,862371084,,807830459
+million,calcJacobian_each,1000000,16,cpp batch loop,2267349958,771940500,,769865375
+million,calcJacobian_each,1000000,17,batch loop cpp,2222493334,855635166,,734474250
+million,calcJacobian_each,1000000,18,loop batch cpp,2803361417,1321350583,,831780000
+million,calcJacobian_each,1000000,19,cpp loop batch,2420447208,746160750,,913087208
+million,calcJacobian_each,1000000,20,loop cpp batch,2195223167,747206583,,716463292
+million,calcJacobian_each,1000000,21,batch cpp loop,2302089917,757145334,,744395458
+million,calcJacobian_each,1000000,22,cpp batch loop,2600367958,799546750,,826574084
+million,calcJacobian_each,1000000,23,batch loop cpp,2591858334,820696417,,1157470500
+million,calcJacobian_each,1000000,24,loop batch cpp,3161857541,942106125,,797473583
+million,calcInvKin_each · one seed,1000000,1,cpp loop batch,6801802667,1955114541,,1408507041
+million,calcInvKin_each · one seed,1000000,2,loop cpp batch,9142396791,2090697542,,1829283666
+million,calcInvKin_each · one seed,1000000,3,batch cpp loop,8095726167,1471677042,,1417584417
+million,calcInvKin_each · one seed,1000000,4,cpp batch loop,6668046583,2127842000,,1362588708
+million,calcInvKin_each · one seed,1000000,5,batch loop cpp,7731162750,1643976792,,3932095792
+million,calcInvKin_each · one seed,1000000,6,loop batch cpp,15329422375,2741936250,,2352173042
+million,calcInvKin_each · one seed,1000000,7,cpp loop batch,10980000625,3912648125,,2336701917
+million,calcInvKin_each · one seed,1000000,8,loop cpp batch,10047046833,1967610250,,1893710667
+million,calcInvKin_each · one seed,1000000,9,batch cpp loop,6308705334,1809873834,,1597269625
+million,calcInvKin_each · one seed,1000000,10,cpp batch loop,7132362875,1417793708,,1308302417
+million,calcInvKin_each · one seed,1000000,11,batch loop cpp,5801724167,1589604917,,1268605500
+million,calcInvKin_each · one seed,1000000,12,loop batch cpp,5497649250,1482143500,,1237460708
+million,calcInvKin_each · one seed,1000000,13,cpp loop batch,5895845667,1323240917,,1208209584
+million,calcInvKin_each · one seed,1000000,14,loop cpp batch,5523617083,1516357625,,1358498084
+million,calcInvKin_each · one seed,1000000,15,batch cpp loop,6267262125,1358281083,,1203424166
+million,calcInvKin_each · one seed,1000000,16,cpp batch loop,6613714208,1995882417,,1197873208
+million,calcInvKin_each · one seed,1000000,17,batch loop cpp,6470132292,1610552500,,1175865167
+million,calcInvKin_each · one seed,1000000,18,loop batch cpp,5750343042,1438161292,,1407050083
+million,calcInvKin_each · one seed,1000000,19,cpp loop batch,8443223167,2388938875,,1242756792
+million,calcInvKin_each · one seed,1000000,20,loop cpp batch,7781527250,2830222166,,1785910833
+million,calcInvKin_each · one seed,1000000,21,batch cpp loop,6339614584,2712769959,,1771821292
+million,calcInvKin_each · one seed,1000000,22,cpp batch loop,6561462625,1597237375,,1518958375
+million,calcInvKin_each · one seed,1000000,23,batch loop cpp,6190660916,1431336291,,1266523666
+million,calcInvKin_each · one seed,1000000,24,loop batch cpp,6094100666,1452547375,,1233439916
+million,Isometry3d.apply_points,1000000,1,cpp loop batch,1050603625,4571208,,2419208
+million,Isometry3d.apply_points,1000000,2,loop cpp batch,1200016709,3181458,,2812042
+million,Isometry3d.apply_points,1000000,3,batch cpp loop,1227318750,3573375,,4088416
+million,Isometry3d.apply_points,1000000,4,cpp batch loop,1074055334,3576792,,3153000
+million,Isometry3d.apply_points,1000000,5,batch loop cpp,1032697208,3064250,,2540167
+million,Isometry3d.apply_points,1000000,6,loop batch cpp,961626041,2912917,,2432834
+million,Isometry3d.apply_points,1000000,7,cpp loop batch,1009710334,9419667,,2442917
+million,Isometry3d.apply_points,1000000,8,loop cpp batch,1068244542,3741959,,3196750
+million,Isometry3d.apply_points,1000000,9,batch cpp loop,1029372833,3238500,,2862916
+million,Isometry3d.apply_points,1000000,10,cpp batch loop,978506416,3459417,,3129500
+million,Isometry3d.apply_points,1000000,11,batch loop cpp,929830959,3009000,,2303917
+million,Isometry3d.apply_points,1000000,12,loop batch cpp,937140458,4130708,,2603167
+million,Isometry3d.apply_points,1000000,13,cpp loop batch,970232417,3121500,,3440583
+million,Isometry3d.apply_points,1000000,14,loop cpp batch,974727667,3055041,,2521500
+million,Isometry3d.apply_points,1000000,15,batch cpp loop,929393042,2959750,,3102500
+million,Isometry3d.apply_points,1000000,16,cpp batch loop,972050625,3721709,,3352834
+million,Isometry3d.apply_points,1000000,17,batch loop cpp,971711708,3320875,,2420875
+million,Isometry3d.apply_points,1000000,18,loop batch cpp,952247625,3688584,,3075292
+million,Isometry3d.apply_points,1000000,19,cpp loop batch,965648042,3353417,,3252458
+million,Isometry3d.apply_points,1000000,20,loop cpp batch,933548834,3555333,,2495625
+million,Isometry3d.apply_points,1000000,21,batch cpp loop,952293875,3059541,,2960791
+million,Isometry3d.apply_points,1000000,22,cpp batch loop,955490541,3524167,,2634500
+million,Isometry3d.apply_points,1000000,23,batch loop cpp,977887625,3097666,,2940125
+million,Isometry3d.apply_points,1000000,24,loop batch cpp,999706417,2903334,,2669583
