@@ -135,6 +135,7 @@ class StateWindow:
 
     def __init__(self, limits: LimitsRad) -> None:
         self.limits = limits
+        self.epoch = 0
         self._last_local = RosNs(0)
         self._last_stamp = RosNs(0)
         self.latest: tuple[RosNs, SteadyNs, AnglesRad] | None = None
@@ -144,9 +145,11 @@ class StateWindow:
         """Only a clock discontinuity permits an earlier timestamp."""
         self._last_local = RosNs(0)
         self._last_stamp = RosNs(0)
+        self.epoch += 1
         self.invalidate()
 
-    def _track_clock(self, now: Instant) -> None:
+    def track_clock(self, now: Instant) -> None:
+        """Record a local reading, including the one at goal acceptance."""
         # Jazzy's jump callback misses system clock steps. Only a local reading
         # can distinguish a rewind from a delayed encoder packet.
         if now.ros < self._last_local:
@@ -159,7 +162,7 @@ class StateWindow:
         self.origin = None
 
     def observe(self, msg: JointState, now: Instant) -> None:
-        self._track_clock(now)
+        self.track_clock(now)
         try:
             q = angles(msg, self.limits, now)
             stamp = _stamp(msg)
@@ -193,12 +196,12 @@ class StateWindow:
         return q
 
     def begin(self, now: Instant) -> AnglesRad:
-        self._track_clock(now)
+        self.track_clock(now)
         self.origin = self._current(now)
         return self.origin
 
     def confirm(self, now: Instant) -> None:
-        self._track_clock(now)
+        self.track_clock(now)
         if self.origin is None:
             raise MotionChanged("State changed or tracking was lost while planning")
         self._current(now)

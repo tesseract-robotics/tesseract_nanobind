@@ -3,11 +3,14 @@
 import pytest
 import test_action
 from builtin_interfaces.msg import Time as Stamp
+from rclpy.action.server import ServerGoalHandle
 from rclpy.clock import ROSClock
 from rclpy.clock_type import ClockType
 from rclpy.parameter import Parameter
+from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
+from tesseract_preview_msgs.action import PreviewJointMotion as Motion
 
 from demo import check_confirmation
 from preview_contract import (
@@ -113,3 +116,44 @@ def test_goal_and_measurement_share_simulated_time_after_rewind(cell: test_actio
     assert not result.failure and result.start == start
     assert result.trajectory.header.stamp == confirmation.header.stamp == Stamp(sec=1, nanosec=1)
     check_confirmation({NS_PER_SECOND: start, NS_PER_SECOND + 1: confirmation}, result, goal.stamp)
+
+
+@pytest.mark.parametrize("callback", [True, False], ids=["jump", "local-step"])
+def test_rewind_before_queued_execution_aborts_before_planning(
+    cell: test_action.Cell, callback: bool
+) -> None:
+    ready = Future()
+
+    async def queued(handle: ServerGoalHandle) -> Motion.Result:
+        await ready
+        return await cell.preview.execute(handle)
+
+    cell.preview.server.register_execute_callback(queued)
+    cell.watch()
+    cell.release.set()
+    setting = Parameter("use_sim_time", value=True)  # type: ignore[no-untyped-call]
+    for node in (cell.driver, cell.node):
+        assert node.set_parameters([setting])[0].successful
+
+    def advance(ns: int) -> None:
+        for node in (cell.driver, cell.node):
+            clock = node.get_clock()
+            assert isinstance(clock, ROSClock)
+            clock.set_ros_time_override(Time(nanoseconds=ns, clock_type=ClockType.ROS_TIME))
+
+    advance(11 * NS_PER_SECOND)
+    if callback:
+        cell.state()
+    else:
+        # Without a jump callback the acceptance reading is the only pre-step sample.
+        cell.preview.jumps.unregister()
+    goal = cell.request()
+    assert goal.accepted and goal.stamp == Stamp(sec=11)
+    advance(NS_PER_SECOND)
+    cell.state()
+    ready.set_result(None)
+    cell.until(lambda: cell.preview.awaiting_confirmation or not cell.preview.busy)
+    advance(NS_PER_SECOND + 1)
+    cell.state()
+    cell.failure(goal, "MotionChanged")
+    assert not cell.requests
