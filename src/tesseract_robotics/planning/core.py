@@ -656,11 +656,13 @@ class Robot:
     ) -> None:
         """Check samples and necessary bounds without retiming or moving the scene.
 
-        Supply strictly increasing times in seconds and one pair of positive
-        limits per named axis (m or rad). This checks supplied derivatives,
+        Supply nondecreasing times in seconds with at least two distinct instants
+        and one pair of positive limits per named axis (m or rad). Repeated times
+        require identical positions and derivatives, including which derivatives
+        are present, after joint alignment. This checks supplied derivatives,
         interval speeds, three-point acceleration bounds and the time needed
-        to ramp between known velocities. Equal adjacent configurations mean
-        a stationary dwell with zero endpoint velocities and accelerations.
+        to ramp between known velocities. Equal configurations over a positive
+        interval mean a dwell with zero endpoint velocities and accelerations.
         Other missing velocities do not imply rest.
 
         TCP limits apply to the offset tool in the supplied working frame
