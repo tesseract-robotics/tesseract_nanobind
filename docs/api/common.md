@@ -66,7 +66,10 @@ rotated = pose.apply_directions(points)  # rotation only, no translation
 ```
 
 `apply_points` and `apply_directions` take an `(N, 3)` array, including `N = 0` and strided views
-such as `a[:, :3]`, and return a new `(N, 3)` float64 array. A single point stays `pose * p`; a
+such as `a[:, :3]`, and return a new `(N, 3)` float64 array. A broadcast view like
+`np.broadcast_to(points[:1], (N, 3))` transforms the first point `N` times.
+The binding copies repeated rows or columns when Eigen needs dense storage.
+A single point stays `pose * p`; a
 `(3,)` array passed to `apply_points` raises `TypeError`. Each row is computed exactly as
 `pose * p` computes it, so the results agree bit for bit. A Python loop over `pose * p` costs about
 1 µs per point; `apply_points` costs about 1 µs per call up to a few dozen points.

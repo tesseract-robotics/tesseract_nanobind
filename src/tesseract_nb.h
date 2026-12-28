@@ -25,6 +25,7 @@
 // NameId, LinkTag, JointTag (name-keyed map caster)
 #include <tesseract/common/types.h>
 #include <cerrno>
+#include <cstdint>
 
 // Eigen
 #include <Eigen/Core>
@@ -98,14 +99,47 @@ struct type_caster<ndarray<Scalar, numpy, shape<Is...>, Order>>
 
   NB_TYPE_CASTER(Array, IOName)
 
+  // Eigen::Ref interprets a zero outer stride as contiguous, while NumPy means
+  // repeat this row or column. Repack only views that Eigen cannot read as-is.
+  // A mutable map must always write into its caller's storage, never into a copy.
+  bool accept(StockCaster& stock, uint32_t flags, cleanup_list* cleanup) noexcept
+  {
+    auto& input = stock.value;
+    if (input.device_type() != device::cpu::value)
+      return false;
+    const auto address = reinterpret_cast<std::uintptr_t>(input.data_handle()) + input.byte_offset();
+    bool needs_copy = address % alignof(Plain) != 0;
+    if constexpr (std::is_same_v<Order, unused>)
+      for (size_t axis = 0; axis < input.ndim(); ++axis)
+        needs_copy |= input.stride(axis) == 0 && input.shape(axis) > 1;
+    if (!needs_copy || input.size() == 0)
+    {
+      value = Value(input);
+      return true;
+    }
+    if (!std::is_const_v<Scalar> || !(flags & (uint8_t)cast_flags::convert))
+      return false;
+    try
+    {
+      // numpy.array with copy=True also realigns contiguous but unaligned samples.
+      object packed = module_::import_("numpy").attr("array")(input.cast(), arg("copy") = true);
+      StockCaster owned;
+      if (!owned.from_python(packed, flags, cleanup))
+        return false;
+      value = Value(owned.value);
+      return true;
+    }
+    catch (const python_error&)
+    {
+      return false;  // Let overload resolution report the incompatible argument.
+    }
+  }
+
   bool from_python(handle src, uint32_t flags, cleanup_list* cleanup) noexcept
   {
     StockCaster stock;
     if (stock.from_python(src, flags, cleanup))
-    {
-      value = Value(stock.value);
-      return true;
-    }
+      return accept(stock, flags, cleanup);
     if constexpr (AcceptsSequence)
     {
       if (!(flags & (uint8_t)cast_flags::convert) || !PySequence_Check(src.ptr()) || PyUnicode_Check(src.ptr()) ||
@@ -129,10 +163,7 @@ struct type_caster<ndarray<Scalar, numpy, shape<Is...>, Order>>
         return false;
       }
       if (stock.from_python(array, flags, cleanup))
-      {
-        value = Value(stock.value);
-        return true;
-      }
+        return accept(stock, flags, cleanup);
     }
     return false;
   }
