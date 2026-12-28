@@ -45,7 +45,7 @@ std::string unknown_names(const std::vector<Id>& ids, const std::vector<Id>& all
     for (const auto& id : ids) {
         if (std::find(allowed.begin(), allowed.end(), id) == allowed.end()) {
             if (!unknown.empty()) unknown += ", ";
-            unknown += id.name();
+            unknown += id.isValid() ? id.name() : "''";
         }
     }
     return unknown;
@@ -171,6 +171,7 @@ NB_MODULE(state_solver, m) {
                                            const tc::JointIdTransformMap& floating_joint_values) {
         validate_names_values(self, joint_ids, joint_values, "setState");
         validate_floating_joint_ids(self, floating_joint_values, "setState");
+        require_distinct_joint_columns(joint_ids, "setState");
         self.setState(joint_ids, joint_values, floating_joint_values);
     };
 
@@ -198,6 +199,7 @@ NB_MODULE(state_solver, m) {
                             const tc::JointIdTransformMap& floating_joint_values) {
             validate_names_values(self, joint_ids, joint_values, "getState");
             validate_floating_joints(self, floating_joint_values, "getState");
+            require_distinct_joint_columns(joint_ids, "getState");
             require_finite_joint_values(joint_values, joint_ids, "getState");
             return self.getState(joint_ids, joint_values, floating_joint_values);
         }, "joint_ids"_a, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
@@ -234,6 +236,7 @@ NB_MODULE(state_solver, m) {
                                      const tc::JointIdTransformMap& floating_joint_values) {
             validate_names_values(self, joint_ids, joint_values, "getLinkTransforms");
             validate_floating_joints(self, floating_joint_values, "getLinkTransforms");
+            require_distinct_joint_columns(joint_ids, "getLinkTransforms");
             require_finite_joint_values(joint_values, joint_ids, "getLinkTransforms");
             tc::LinkIdTransformMap link_transforms;
             self.getLinkTransforms(link_transforms, joint_ids, joint_values, floating_joint_values);
@@ -249,6 +252,7 @@ NB_MODULE(state_solver, m) {
             validate_names_values(self, joint_ids, joint_values, "getJacobian");
             validate_floating_joints(self, floating_joint_values, "getJacobian");
             require_link(self, link_id, "getJacobian");
+            require_distinct_joint_columns(joint_ids, "getJacobian");
             require_finite_joint_values(joint_values, joint_ids, "getJacobian");
             return self.getJacobian(joint_ids, joint_values, link_id, floating_joint_values);
         }, "joint_ids"_a, "joint_values"_a, "link_id"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})

@@ -76,6 +76,10 @@ struct NonFiniteJointValueError : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };
 
+struct DuplicateJointError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 // [components] a twist / transform error: 3 linear + 3 angular
 constexpr Eigen::Index TWIST_SIZE = 6;
 
@@ -266,6 +270,8 @@ NB_MODULE(_common, m) {
     register_python_error_translator();  // ResourceLocator trampoline
     nb::exception<NonFiniteJointValueError>(m, "NonFiniteJointValueError", PyExc_ValueError)
         .attr("__doc__") = "A joint value or floating joint pose is NaN or infinite, so no pose is defined for it.";
+    nb::exception<DuplicateJointError>(m, "DuplicateJointError", PyExc_ValueError)
+        .attr("__doc__") = "A joint was assigned more than once in the same input.";
 
     // ========== Identity types (bound first: every link/joint-addressing API below takes them) ==========
     bindNameId<tesseract::common::LinkTag>(m, "LinkId");

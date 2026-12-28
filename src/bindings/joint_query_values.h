@@ -3,6 +3,31 @@
 #include "tesseract_nb.h"
 
 #include <cmath>
+#include <unordered_map>
+
+[[noreturn]] inline void raise_joint_query_error(const char* type_name, const std::string& message)
+{
+    // The bindings are separate extension modules. Use common's class even in GIL-released queries.
+    nb::gil_scoped_acquire gil;
+    const nb::object type = nb::module_::import_("tesseract_robotics.common._common").attr(type_name);
+    PyErr_SetString(type.ptr(), message.c_str());
+    throw nb::python_error();
+}
+
+// Each input column assigns a joint. Output selections may repeat a joint.
+inline void require_distinct_joint_columns(const std::vector<tesseract::common::JointId>& ids,
+                                           const char* caller)
+{
+    std::unordered_map<tesseract::common::JointId, std::size_t> first;
+    first.reserve(ids.size());
+    for (std::size_t col = 0; col < ids.size(); ++col) {
+        const auto [it, inserted] = first.emplace(ids[col], col);
+        if (!inserted)
+            raise_joint_query_error("DuplicateJointError",
+                                    std::string(caller) + ": duplicate joint '" + ids[col].name() +
+                                    "' in columns " + std::to_string(it->second) + " and " + std::to_string(col));
+    }
+}
 
 [[noreturn]] inline void raise_nonfinite_joint_value(const tesseract::common::JointId& joint_id,
                                                     const char* caller, std::optional<Eigen::Index> row)
@@ -11,13 +36,7 @@
     if (row)
         message += "row " + std::to_string(*row) + ": ";
     message += "joint '" + joint_id.name() + "' must be finite";
-
-    // Match raise_not_rotation: the bindings are separate extension modules, so raise the one
-    // Python class from common directly. Some callers release the GIL around the query.
-    nb::gil_scoped_acquire gil;
-    const nb::object type = nb::module_::import_("tesseract_robotics.common._common").attr("NonFiniteJointValueError");
-    PyErr_SetString(type.ptr(), message.c_str());
-    throw nb::python_error();
+    raise_joint_query_error("NonFiniteJointValueError", message);
 }
 
 // The caller has already checked that the joint IDs and vector (or batch columns) agree.

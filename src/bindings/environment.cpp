@@ -63,6 +63,21 @@ using LocatorPtr = std::shared_ptr<const tc::ResourceLocator>;
 // alongside the summary instead: Python gets (ContactTrajectoryResults, list[ContactResultMap]).
 using CheckTrajectoryResult = std::pair<tcol::ContactTrajectoryResults, std::vector<tcol::ContactResultMap>>;
 
+void validate_active_joint_ids(const std::vector<tc::JointId>& active,
+                               const std::vector<tc::JointId>& ids,
+                               const std::string& caller)
+{
+    std::string unknown;
+    for (const auto& id : ids) {
+        if (std::find(active.begin(), active.end(), id) == active.end()) {
+            if (!unknown.empty()) unknown += ", ";
+            unknown += id.isValid() ? id.name() : "''";
+        }
+    }
+    if (!unknown.empty())
+        throw std::invalid_argument(caller + ": unknown or non-active joint ids: " + unknown);
+}
+
 // The trajectory loop is pure C++ and can run for seconds, so the GIL is released for it.
 // Released in-body rather than via call_guard so the result is cast back with the GIL held.
 template <typename Manager>
@@ -74,6 +89,12 @@ CheckTrajectoryResult check_trajectory(Manager& manager,
 {
     CheckTrajectoryResult out;
     nb::gil_scoped_release release;
+    // Validate the columns before the solver can move any collision object.
+    if (static_cast<Eigen::Index>(joint_ids.size()) != traj.cols())
+        throw std::invalid_argument("checkTrajectory: joint_ids length (" + std::to_string(joint_ids.size()) +
+                                    ") != traj columns (" + std::to_string(traj.cols()) + ")");
+    validate_active_joint_ids(state_solver.getActiveJointIds(), joint_ids, "checkTrajectory");
+    require_distinct_joint_columns(joint_ids, "checkTrajectory");
     out.first = te::checkTrajectory(out.second, manager, state_solver, joint_ids, traj, config);
     return out;
 }
@@ -149,22 +170,6 @@ tcol::ContactResultMap check_trajectory_segment(tcol::ContinuousContactManager& 
 // (M, N) joint states as numpy holds them: one state per row.
 using RowMajorXd = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
-void validate_set_state_joint_ids(const te::Environment& env,
-                                    const std::vector<tc::JointId>& ids,
-                                    const std::string& caller = "setState")
-{
-    const std::vector<tc::JointId> active = env.getActiveJointIds();
-    std::string unknown;
-    for (const auto& id : ids) {
-        if (std::find(active.begin(), active.end(), id) == active.end()) {
-            if (!unknown.empty()) unknown += ", ";
-            unknown += id.name();
-        }
-    }
-    if (!unknown.empty())
-        throw std::invalid_argument(caller + ": unknown or non-active joint ids: " + unknown);
-}
-
 void validate_set_state(const te::Environment& env,
                         const std::vector<tc::JointId>& names,
                         const Eigen::Ref<const Eigen::VectorXd>& values,
@@ -173,7 +178,7 @@ void validate_set_state(const te::Environment& env,
     if (static_cast<Eigen::Index>(names.size()) != values.size())
         throw std::invalid_argument(caller + ": joint_ids length (" + std::to_string(names.size()) +
                                     ") != joint_values length (" + std::to_string(values.size()) + ")");
-    validate_set_state_joint_ids(env, names, caller);
+    validate_active_joint_ids(env.getActiveJointIds(), names, caller);
 }
 
 // gh-188: Environment has no floating-joint name accessor; the keys of
@@ -549,7 +554,7 @@ NB_MODULE(environment, m) {
     const auto get_state_map = [](const te::Environment& self,
                                   const tsg::SceneState::JointValues& joints,
                                   const tc::JointIdTransformMap& floating_joints) {
-        validate_set_state_joint_ids(self, keys_of(joints), "getState");
+        validate_active_joint_ids(self.getActiveJointIds(), keys_of(joints), "getState");
         validate_floating_joints(self, floating_joints, "getState");
         require_finite_joint_map(joints, "getState");
         return self.getState(joints, floating_joints);
@@ -562,6 +567,7 @@ NB_MODULE(environment, m) {
         nb::gil_scoped_release nogil;
         validate_set_state(self, joint_ids, joint_values, "getState");
         validate_floating_joints(self, floating_joints, "getState");
+        require_distinct_joint_columns(joint_ids, "getState");
         require_finite_joint_values(joint_values, joint_ids, "getState");
         return self.getState(joint_ids, joint_values, floating_joints);
     };
@@ -701,7 +707,7 @@ NB_MODULE(environment, m) {
                     throw std::invalid_argument("link_transforms_batch: joint_ids length (" +
                                                 std::to_string(joint_ids.size()) + ") != joint_values columns (" +
                                                 std::to_string(joint_values.cols()) + ")");
-                validate_set_state_joint_ids(self, joint_ids, "link_transforms_batch");
+                validate_active_joint_ids(self.getActiveJointIds(), joint_ids, "link_transforms_batch");
                 std::string unknown;
                 for (const auto& id : link_ids) {
                     if (!self.getLink(id)) {
@@ -711,6 +717,7 @@ NB_MODULE(environment, m) {
                 }
                 if (!unknown.empty())
                     throw std::invalid_argument("link_transforms_batch: unknown link ids: " + unknown);
+                require_distinct_joint_columns(joint_ids, "link_transforms_batch");
                 require_finite_joint_rows(joint_values, joint_ids, "link_transforms_batch");
                 data = std::make_unique<double[]>(16 * m * l);
                 for (std::size_t row = 0; row < m; ++row) {
@@ -735,13 +742,14 @@ NB_MODULE(environment, m) {
                             const tc::JointIdTransformMap& floating_joints) {
             validate_set_state(self, joint_ids, joint_values);  // GH #43
             validate_floating_joint_ids(self, floating_joints, "setState");
+            require_distinct_joint_columns(joint_ids, "setState");
             self.setState(joint_ids, joint_values, floating_joints);
         }, "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
            "Set `joint_values` for `joint_ids` (and floating-joint transforms).")
         .def("setState", [](te::Environment& self,
                             const tsg::SceneState::JointValues& joints,
                             const tc::JointIdTransformMap& floating_joints) {
-            validate_set_state_joint_ids(self, keys_of(joints));  // GH #43
+            validate_active_joint_ids(self.getActiveJointIds(), keys_of(joints), "setState");  // GH #43
             validate_floating_joint_ids(self, floating_joints, "setState");
             self.setState(joints, floating_joints);
         }, "joints"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
@@ -835,6 +843,7 @@ NB_MODULE(environment, m) {
             nb::gil_scoped_release nogil;
             validate_set_state(self, joint_ids, joint_values, "getLinkTransforms");
             validate_floating_joints(self, floating_joints, "getLinkTransforms");
+            require_distinct_joint_columns(joint_ids, "getLinkTransforms");
             require_finite_joint_values(joint_values, joint_ids, "getLinkTransforms");
             tc::LinkIdTransformMap link_transforms;
             self.getLinkTransforms(link_transforms, joint_ids, joint_values, floating_joints);

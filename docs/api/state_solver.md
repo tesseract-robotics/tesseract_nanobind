@@ -44,6 +44,12 @@ unknown link in `getJacobian` raises `KeyError`. Upstream `OFKTStateSolver` dere
 node for an unknown joint name (the GH #43 crash), so this validation is what keeps the process
 alive.
 
+When you pair names with values, each joint can be assigned only once.
+`setState`, `getState`, `getLinkTransforms` and `getJacobian` raise
+`common.DuplicateJointError` before using a repeated input column.
+The error identifies the joint and both zero-based column indices.
+`SceneState.getJointValues` can still return the same joint at multiple output positions.
+
 !!! note
     `KDLStateSolver` ignores `floating_joint_values`, and `setState(floating_joint_values)` /
     `getState(floating_joint_values)` raise `RuntimeError` (upstream: "not supported").

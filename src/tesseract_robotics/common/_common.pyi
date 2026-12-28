@@ -16,6 +16,9 @@ class NonFiniteJointValueError(ValueError):
     A joint value or floating joint pose is NaN or infinite, so no pose is defined for it.
     """
 
+class DuplicateJointError(ValueError):
+    """A joint was assigned more than once in the same input."""
+
 class LinkId:
     @overload
     def __init__(self) -> None: ...
