@@ -13,6 +13,7 @@ from rclpy.action.server import ServerGoalHandle
 from rclpy.clock import Clock, JumpThreshold, TimeJump
 from rclpy.clock_type import ClockType
 from rclpy.duration import Duration
+from rclpy.event_handler import QoSSubscriptionMatchedInfo, SubscriptionEventCallbacks
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -62,7 +63,7 @@ class Stopping(PreviewError):
 
 
 class StateSourceError(PreviewError):
-    """The measured state must come from one observable publisher."""
+    """Discovery must report one stable encoder endpoint."""
 
 
 def _deadline(request: Motion.Goal, accepted: SteadyNs) -> SteadyNs:
@@ -91,7 +92,11 @@ class Preview:
         self.output = node.create_publisher(JointTrajectory, "~/trajectory", 1)
         self._publishers = node.get_publishers_info_by_topic
         self._subscription = node.create_subscription(
-            JointState, "joint_states", self.on_state, qos_profile_sensor_data
+            JointState,
+            "joint_states",
+            self.on_state,
+            qos_profile_sensor_data,
+            event_callbacks=SubscriptionEventCallbacks(matched=self.on_match),
         )
         self.timer = node.create_timer(
             POLL_S, self.notify, clock=Clock(clock_type=ClockType.STEADY_TIME)
@@ -169,6 +174,14 @@ class Preview:
         self.states.reset()
         self.notify()
 
+    def on_match(self, event: QoSSubscriptionMatchedInfo) -> None:
+        """A transient second writer may disappear before the next graph query."""
+        # total_count includes matches that have already disconnected. The first
+        # writer establishes the stream. Any later change breaks tracking.
+        if event.current_count != 1 or event.total_count > 1:
+            self.states.invalidate()
+            self.notify()
+
     def _publisher(self) -> tuple[int, ...]:
         # Jazzy exposes endpoint IDs through graph discovery, not the sample callback.
         # This checks the observed graph. It cannot authenticate an individual packet.
@@ -233,11 +246,14 @@ class Preview:
         self.timer.reset()
         try:
             assert self.accepted is not None
+            if handle.is_cancel_requested:
+                raise Cancelled("Cancelled before request validation")
             request: Motion.Goal = handle.request
             deadline = _deadline(request, self.accepted)
             target = named_target(request.joint_names, request.positions_rad, self.states.limits)
+            source = self._publisher()
             start = self.states.begin(self._check(handle, deadline))
-            if self._publisher() != self._source:
+            if source != self._source:
                 raise StateSourceError("Joint state publisher changed before planning")
             reply.start = self._sample
             handle.publish_feedback(Motion.Feedback(start=reply.start))

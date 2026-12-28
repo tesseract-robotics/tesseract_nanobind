@@ -31,8 +31,10 @@ The only Tesseract names in `ldd` should be generated `libtesseract_preview_msgs
 libraries. The client checks for one publisher and zero subscribers on
 `/cell/display`. It publishes a 20 Hz simulated encoder on `/cell/encoders`, then
 alternates two independently permuted six-axis goals on `/cell/query`. The action
-feedback subscription retains the wire UUID even if feedback arrives before the
-client receives its goal handle. Before saving a result, the client checks that
+feedback subscription keeps early snapshots by UUID while waiting for the
+goal handle. The bounded history holds four UUIDs. Overflow stops the capture.
+Feedback from another goal cannot satisfy this request. The client rejects
+missing or duplicate matching snapshots. Before saving a result, it checks that
 the confirmation comes from its encoder stream and follows both the start and
 the server's goal acceptance in ROS time. The acceptance stamp belongs to the
 live action exchange and is absent from the saved result.
@@ -46,6 +48,16 @@ extracts both native plans. It checks every joint name, timestamp, position,
 velocity and acceleration. A display warning is reported separately and leaves
 all motion checks in place. Run `pixi run test --testmon-noselect` there for the
 failure and recovery cases. Stop the server with Ctrl+C when finished.
+
+To exercise feedback races separately, run the following command from the
+example directory in the second shell. A scripted peer on localhost domain 83
+delays acknowledgments, sends unrelated feedback, and checks that missing or
+duplicate matching feedback prevents capture. The peer uses the Python server
+workspace and launches the isolated C++ binary.
+
+```bash
+pixi run test-feedback "$client_dir/build/capture"
+```
 
 ## Measured from the client
 

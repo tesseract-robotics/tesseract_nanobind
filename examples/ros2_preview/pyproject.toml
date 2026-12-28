@@ -55,6 +55,7 @@ demo = {cmd = "python demo.py", depends-on = ["interfaces"], env = {ROS_AUTOMATI
 preview = {cmd = "python -m preview", depends-on = ["interfaces"]}
 verify = {cmd = "python verify_cpp.py", depends-on = ["interfaces"]}
 test = {cmd = "python -m pytest -n auto --testmon -q tests", depends-on = ["interfaces"], env = {ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST", ROS_DOMAIN_ID = "82", PYTEST_XDIST_AUTO_NUM_WORKERS = "3"}}
+test-feedback = {cmd = "python -m pytest -n auto --testmon --testmon-noselect -q client/tests --capture-client", depends-on = ["interfaces"], env = {ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST", ROS_DOMAIN_ID = "83", PYTEST_XDIST_AUTO_NUM_WORKERS = "2"}}
 typecheck = {cmd = "mypy --strict .", depends-on = ["interfaces"]}
 lint = "ruff check ."
 
