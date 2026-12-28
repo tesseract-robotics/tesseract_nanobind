@@ -1,4 +1,4 @@
-"""The demo manifest: one entry per viewer example, published or excluded with a reason.
+"""The demo manifest covers the top-level and low-level viewers.
 
 Standard library only: the docs build reads this without installing the package.
 """
@@ -74,6 +74,13 @@ class Entry:
     static: bool = False
     # The heading on `page` that the examples gallery's card links to, as its URL fragment.
     anchor: str | None = None
+    lowlevel: bool = False
+
+    @property
+    def source_path(self) -> Path:
+        """Path relative to tesseract_robotics/examples, also used in source links."""
+        folder = Path("lowlevel") if self.lowlevel else Path()
+        return folder / f"{self.module}.py"
 
     @classmethod
     def build(cls, raw: dict[str, Any]) -> Entry:
@@ -112,6 +119,7 @@ class Entry:
             raw.get("floor_size_m"),
             raw.get("static", False),
             raw.get("anchor"),
+            raw.get("lowlevel", False),
         )
 
 
@@ -132,7 +140,7 @@ def load_manifest(path: Path = MANIFEST_PATH) -> list[Entry]:
 def viewer_examples(examples_dir: Path) -> set[str]:
     """Find viewer calls, including subclasses such as CutViewer, without importing demos."""
     examples = set()
-    for path in examples_dir.glob("*.py"):
+    for path in examples_dir.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
             if not isinstance(node, ast.Call):
                 continue

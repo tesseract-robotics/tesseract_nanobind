@@ -3,27 +3,39 @@
   "lock_version": 1,
   "posters": {
     "abb_irb2400_viewer": "39eb6b66daa4adc6c2e4be174b3b865961d65af2d9ea5964078645f2b3386564",
+    "basic_cartesian_c_api_example": "f620942271737b6be3451568c1067b6239172a745e424ada092428747567fa39",
     "basic_cartesian_example": "f1e735b6b0d2dd69fafb025d9a1da3fdd90d26ba820532ea777f223bef009de2",
+    "car_seat_c_api_example": "eb0a3f7e9e5154c9813fb78ebd6b4f268aaa502d97fb0095cb653216b9244dfb",
     "car_seat_example": "00feead9debcbc5fa2b935cab5721566293ebce33784a2a9f209911c399ce41e",
     "chain_example": "4ad560021b64bb43397e160f44264a4fbf0ff6622ac313260ec082d2d0851c99",
+    "descartes_raster_c_api_example": "fa85bda8211049d34223abcd12360550368bdeb9120e077bc40f815c4dbd70da",
     "diff_drive_mobile_manipulator_example": "bf829b0f42d7d6d87e03ba125fc1daaf29b7bf27cbfce641bfed01b214dab6d7",
     "freespace_clearance_objective_example": "994a27ecefd29511d38d73c4eb54a443fa2bdb3ca68851ef17e143f1c0b5c6f8",
     "freespace_hybrid_example": "16f6a9e86c804026809d8961bf89e83d1f5a81e679d0e6b05d66a231c502e876",
+    "freespace_ompl_c_api_example": "840aa72773bd0a1e3f7d31e01bec363117eda340e654c9c07514b28dbca4155c",
     "freespace_ompl_example": "f5246c50f1c0b31fc7f25faf2ca1f4636f3adc1277f32e66a3455db582e9faa8",
     "geometry_showcase_example": "e6b3e7f28897851b33bd3357d7f1f360560affe1b852a844be9aa13f704f56a8",
+    "glass_upright_c_api_example": "5c839cb1d71cc2aa6d18a9120a45e0b52e2af58f08d58c4969c38e95e27b1614",
     "glass_upright_example": "935aa3c9a2361f93409fa3d935393584bf25e858910505edee56ce0a61012ca6",
     "online_planning_example": "cd99aa2f6f4aa247f6145f778145a84c7c8b01c0239d47265f7269f2be8faf84",
     "online_planning_sqp_example": "2d11fb34d9b7ee5dcb0c446f56935d90560f302caa0e14ea81320e2a4a8d604b",
+    "pick_and_place_c_api_example": "bf1325f750dc9ce5eec26808328c488eae2528a89a60e72f4d42bb2381356f39",
     "pick_and_place_example": "1d476a01ae03decf8326747b1c80d1c5ec7e19fc4870cb598b03262a800202c7",
     "pipe_cut_example": "354677202a2e6380329a28cd4cbad3d3145066afb8b10b3881467099cd524439",
     "pointcloud_octree_collision_example": "c6f1667650fed631005f2efa8d42b2f9d424c136b71b58c6a38ae9b7f561204e",
+    "puzzle_piece_auxillary_axes_c_api_example": "a636c572cb0cbb1b52f013e166cb306a9ea58031757ab7162e257f9b3daaf6ab",
     "puzzle_piece_auxillary_axes_example": "c39d9987ab6247ecccc652eac1cffff035f31d16785f03c99cca027eed83c242",
+    "puzzle_piece_c_api_example": "c48db299cba30fe0a89937d6ceda191f7e1fb1c1517b624ded9de976ae460bc7",
     "python_constraints_example": "968e0b2cb9247437aa92627ca52e6b2d64143db3f1f57b7ad663f9177be9dd30",
     "raster_example": "ddb6ec3673c1cbf1bb84423bc0df855d9ddb370e71601ec678c62ae7a6b42684",
+    "scene_graph_c_api_example": "c0dd8e7c27a01ff7a215f071f3f3844b9f606599dcc24c763733c510cad02429",
     "scene_graph_example": "3072b84df3343d6bc8a437c8073920b4ea3521fd50ac026bbb12eb650679821d",
     "sdf_collision_example": "0691c49222f81abc619b16e60243361d1551b1142a7c259fb437e817338bbaec",
     "shapes_viewer": "524cb376fae42a9f685998139f8af44551f3a41d47fe154bf97ca44b77261de9",
     "tesseract_material_mesh_viewer": "75a5db7e08bae9b87b87fd36f3723c8ca9a31e59ff3af870e6e40e57ae66cf43",
+    "tesseract_planning_composer_c_api_example": "a89cf7abf3831286f720d06d95f60dde19a424ad9bc3a448e9d4219567fb74c8",
+    "tesseract_planning_lowlevel_c_api_example": "d23124fb6086ce60327e4b09bacbcd9896492b8aea4aa46bb01eb85cb90d5e7b",
+    "tesseract_planning_lowlevel_trajopt_ifopt_example": "c1607054553810bfeeb18264e7fc58520c5f33a2eaf038f630c01576533a361c",
     "twc_workcell_positioner_viewer": "118c71ca123af65e070192a2e8d0d5e240254b5ca33af5f4ee5abfeda87cd6d5"
   },
   "recordings": {
@@ -36,6 +48,15 @@
       "recording_sha256": "2f4b9383b48bb3f3b337ed0946ff4117386fb9e965ce6ab7dff0d70575b3a8df",
       "size_bytes": 218764
     },
+    "basic_cartesian_c_api_example": {
+      "identity": {
+        "inputs_sha256": "6577b9b6dc39dccb766645852e1456fb61bdeab6faf4476061f69a56898dcf21",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "3e95f91bde6b31706269cb7c2c78c37b65063f307df142667d71d85ccc4ec274",
+      "size_bytes": 1200333
+    },
     "basic_cartesian_example": {
       "identity": {
         "inputs_sha256": "36d93e21546d31e3be74f78e6d97ec70fd2ede027d07749460b6e95f73b013d6",
@@ -44,6 +65,15 @@
       },
       "recording_sha256": "1430c783f04a1273503e6325248a1a6898c4e89efc7d02a36bcb70a5beebc9f6",
       "size_bytes": 1201464
+    },
+    "car_seat_c_api_example": {
+      "identity": {
+        "inputs_sha256": "45a5047d98d9d4b9a6c1f61e2b8a8953e626c7b70e8205a1c0c7e19694136a1a",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "d839cd5cf6ee5537dfbe2654196f6b48a358ccdc723108bb0fbb8d082c8d9a80",
+      "size_bytes": 15103571
     },
     "car_seat_example": {
       "identity": {
@@ -62,6 +92,15 @@
       },
       "recording_sha256": "2e298b99ce9242c2e10f01611bf744ac9a206f5c2fee176da286e52d34726a72",
       "size_bytes": 270894
+    },
+    "descartes_raster_c_api_example": {
+      "identity": {
+        "inputs_sha256": "4a6cf0d82fb4f5d5c342382608298634db8f48b924382ebdf5163dad4b225c4c",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "b212e0ebba994092336bcf214b643d23539d582dacaae59b34dfff1ff1f729d9",
+      "size_bytes": 197673
     },
     "diff_drive_mobile_manipulator_example": {
       "identity": {
@@ -90,6 +129,15 @@
       "recording_sha256": "b85803c333ef6943d205979d2df80a867e5af88eac462dc015243a027f04f712",
       "size_bytes": 1202015
     },
+    "freespace_ompl_c_api_example": {
+      "identity": {
+        "inputs_sha256": "568edc302963a28f52d71c7a3ca04ce32651b27e6477ec387b06ecf34fc49e2d",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "4989f13e0569d0cc8c65fda8620671d4dff83958a7d5dba614d56db782d17879",
+      "size_bytes": 1315030
+    },
     "freespace_ompl_example": {
       "identity": {
         "inputs_sha256": "33745cd0d40b447047d485f10fe7fc4758d6cf4aab29caecbea8af61042d8343",
@@ -107,6 +155,15 @@
       },
       "recording_sha256": "bce2acc2f013fd0f93e20322658413f0befebf9713b49478baf385e33cbc056e",
       "size_bytes": 1143968
+    },
+    "glass_upright_c_api_example": {
+      "identity": {
+        "inputs_sha256": "ead2296d8fb884f522fd1e64e832dc7203043446daa32c524c12fd1183ba7db5",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "f744a0d333b3ab8fe5dcac5cee293e53665ee18e7e25ba35f0ea9d4f37a1324c",
+      "size_bytes": 1144028
     },
     "glass_upright_example": {
       "identity": {
@@ -135,6 +192,15 @@
       "recording_sha256": "10e72c515c85f7c1ccdd9211ff2b0c3a7637bb0bfa77a0e0d4c8d3233645ebcb",
       "size_bytes": 265571
     },
+    "pick_and_place_c_api_example": {
+      "identity": {
+        "inputs_sha256": "59e665ff6f71fff474b4c28ba22c3b4a70829b1b2a384d6abc55adef789b11fa",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "f1133a341e691d73d9463b7cfb2091d3c94bf4b39c6b1661d938061f75056ac0",
+      "size_bytes": 4353342
+    },
     "pick_and_place_example": {
       "identity": {
         "inputs_sha256": "0c9823caade3f4b07ba4ba9488008dd00c29eb9a4a8bf073a426e88172e6feab",
@@ -162,6 +228,15 @@
       "recording_sha256": "886cac9043fc0eef001f05b43fc3f0cc53ec6307a9bb0958b32029a667f569f6",
       "size_bytes": 210878
     },
+    "puzzle_piece_auxillary_axes_c_api_example": {
+      "identity": {
+        "inputs_sha256": "653c1f1ec8753b191d77e57872e53991fb4aec6137bfa58f6aced7765bb68c03",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "c9abcc3477eb675c6536d9b39333ca7e158f417d2db9dd9ed220fcb77526a488",
+      "size_bytes": 2557473
+    },
     "puzzle_piece_auxillary_axes_example": {
       "identity": {
         "inputs_sha256": "ec46d3325382abe7d52c8c0b9379bdf40c2aaade097c6b35652f22921ac1bee6",
@@ -170,6 +245,15 @@
       },
       "recording_sha256": "b08059bdf72f3e1a62cce627704bd7f78e27fa0985c46ae13c4dd6a5018e8f23",
       "size_bytes": 2557187
+    },
+    "puzzle_piece_c_api_example": {
+      "identity": {
+        "inputs_sha256": "dc61a8c07f8d1d18e06d64d10570a0c31587fbbe7cabd5713d00bd065474e64e",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "9a03dfe98833a5c4295e0efbb7e4a67fbe7aa29a31d3fd9b2aba691bcd74acc3",
+      "size_bytes": 2253629
     },
     "python_constraints_example": {
       "identity": {
@@ -188,6 +272,15 @@
       },
       "recording_sha256": "f3b15f0bb979d228b83caf275c6c97b76b3d40581ec1b3a966d1acddc4b74fef",
       "size_bytes": 275788
+    },
+    "scene_graph_c_api_example": {
+      "identity": {
+        "inputs_sha256": "dde2f7658c770439446049b3ef86afaa71754f8fad094e89917f1765c350ef6d",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "f11934f2065481f0de87c3f67a73a83a777e413290d32f13b320683ca8ceeb41",
+      "size_bytes": 1108286
     },
     "scene_graph_example": {
       "identity": {
@@ -224,6 +317,33 @@
       },
       "recording_sha256": "8a724e4639b1158cf0d0b0837ad501fe109c085278258e59b32e96f005b15556",
       "size_bytes": 37425
+    },
+    "tesseract_planning_composer_c_api_example": {
+      "identity": {
+        "inputs_sha256": "3ee8e7712e8fbc6ffe61be49a088cd5406829b04da176476975373a392d73c8c",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "a65773cb994b6a5d921e1743a0528107455cf0ca4bddbca0f060e137791ba6ff",
+      "size_bytes": 200204
+    },
+    "tesseract_planning_lowlevel_c_api_example": {
+      "identity": {
+        "inputs_sha256": "99f3368f955cb985da5e597f0a42920174699d53b28af1dcbf6c7b84b8ff5ead",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "fcdbc690e7fa0d5aaac7ec6f730234694e7709da3ba34aa8076c1aa060dcf05f",
+      "size_bytes": 207793
+    },
+    "tesseract_planning_lowlevel_trajopt_ifopt_example": {
+      "identity": {
+        "inputs_sha256": "b18a6a8acfb83a92ea30b8f7db490bdea14217ad999fc30d43949d22316fa218",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "c2a1f2f7a16c8b71369fd56d0794e461526e90ee43972fcd44a99882e723df07",
+      "size_bytes": 233905
     },
     "twc_workcell_positioner_viewer": {
       "identity": {

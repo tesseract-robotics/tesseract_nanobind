@@ -77,8 +77,9 @@ path and discards any pending result. The preview sends no controller commands.
     pixi run rviz diff_drive_mobile_manipulator
     ```
 
-    Choose from **34 views**, including the 22 gallery scenes and 12 low-level
-    examples. `--at` holds a pose in seconds. Static scenes stay still.
+    Choose from **34 views** covering 22 standard scenes and
+    [12 low-level examples](low-level.md). The [laser cutter](tcp-path.md) runs
+    in the browser. `--at` holds a pose in seconds. Static scenes stay still.
     The untimed Descartes raster displays ten waypoints per second.
 
     The workcell with a positioner also needs its model submodule.

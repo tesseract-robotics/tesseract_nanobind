@@ -1,4 +1,4 @@
-# Demo manifest: every top-level viewer example, published or excluded with a reason.
+# Every browser demo, including the low-level binding examples.
 # `page` is the docs page, under docs/, whose section includes the player.
 # `title`, `blurb` and `anchor` (the heading on `page` it links to) make a published entry's card
 # in the examples gallery, which `players.py` writes.
@@ -289,4 +289,162 @@ floor_size_m = 18.0
 [example.camera]
 position = [8.5, 8.0, 5.0]
 look_at = [0.0, -0.8, 0.9]
+fov_rad = 0.6109
+
+[[example]]
+module = "pick_and_place_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Pick and place"
+blurb = "At grasp, the box changes parent from the workcell to the tool. Follow it onto the shelf."
+status = "published"
+anchor = "pick-and-place"
+[example.camera]
+position = [3.0, -0.65, 2.1]
+look_at = [0.05, 0.28, 1.12]
+fov_rad = 0.6109
+
+[[example]]
+module = "car_seat_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Car seat on a rail"
+blurb = "The arm grasps a seat and carries it through the door opening. The rail and arm move together."
+status = "published"
+anchor = "car-seat-on-a-rail"
+floor_size_m = 20.0
+[example.camera]
+position = [-3.16, 6.85, 4.77]
+look_at = [0.81, -0.04, 0.55]
+fov_rad = 0.6109
+
+[[example]]
+module = "freespace_ompl_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "OMPL around a sphere"
+blurb = "Watch the arm swing past the sphere on a path planned with OMPL."
+status = "published"
+anchor = "ompl-around-a-sphere"
+[example.camera]
+position = [0.9, -2.1, 1.1]
+look_at = [0.3, 0.0, 0.6]
+fov_rad = 0.6109
+
+[[example]]
+module = "basic_cartesian_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Cartesian motion"
+blurb = "Follow a Cartesian tool path past an octree obstacle."
+status = "published"
+anchor = "cartesian-motion"
+[example.camera]
+position = [1.72, -2.25, 1.85]
+look_at = [0.54, 0.0, 0.57]
+fov_rad = 0.6109
+
+[[example]]
+module = "glass_upright_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Keep a glass upright"
+blurb = "Follow the tool axes as the wrist translates under an orientation constraint."
+status = "published"
+anchor = "keep-a-glass-upright"
+[example.camera]
+position = [1.85, -1.32, 1.26]
+look_at = [0.3, 0.0, 0.48]
+fov_rad = 0.6109
+
+[[example]]
+module = "descartes_raster_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Descartes raster"
+blurb = "Trace successive passes across the workpiece. This geometric path plays at ten waypoints per second."
+status = "published"
+anchor = "descartes-raster"
+[example.camera]
+position = [2.5, -2.65, 1.95]
+look_at = [0.5, 0.0, 0.83]
+fov_rad = 0.6109
+
+[[example]]
+module = "puzzle_piece_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Puzzle contour"
+blurb = "Follow the contour loaded from a CSV file, then compare it with the moving positioner."
+status = "published"
+anchor = "puzzle-contour"
+[example.camera]
+position = [1.75, 1.95, 1.52]
+look_at = [0.24, 0.0, 0.67]
+fov_rad = 0.6109
+
+[[example]]
+module = "puzzle_piece_auxillary_axes_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Nine-axis contour"
+blurb = "Orbit the positioner to see the arm and two external axes share the motion."
+status = "published"
+anchor = "nine-axis-contour"
+[example.camera]
+position = [0.60, 2.45, 1.25]
+look_at = [0.24, 0.0, 0.66]
+fov_rad = 0.6109
+
+[[example]]
+module = "tesseract_planning_composer_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Task Composer"
+blurb = "Inspect the trajectory produced by running the planning pipeline with a Task Composer executor."
+status = "published"
+anchor = "task-composer"
+[example.camera]
+position = [2.6, 3.0, 1.9]
+look_at = [0.45, 0.0, 0.95]
+fov_rad = 0.6109
+
+[[example]]
+module = "tesseract_planning_lowlevel_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Direct planning"
+blurb = "Inspect the path returned by the motion planner when the example calls it directly."
+status = "published"
+anchor = "direct-planning"
+[example.camera]
+position = [2.6, 3.0, 1.9]
+look_at = [0.45, 0.0, 0.95]
+fov_rad = 0.6109
+
+[[example]]
+module = "tesseract_planning_lowlevel_trajopt_ifopt_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "TrajOpt-Ifopt"
+blurb = "Watch the trajectory produced by TrajOpt-Ifopt with the PIQP solver."
+status = "published"
+anchor = "trajopt-ifopt"
+[example.camera]
+position = [2.6, 3.0, 1.9]
+look_at = [0.45, 0.0, 0.95]
+fov_rad = 0.6109
+
+[[example]]
+module = "scene_graph_c_api_example"
+lowlevel = true
+page = "examples/low-level.md"
+title = "Scene graph"
+blurb = "Orbit the static assembly to inspect the links and their placement."
+status = "published"
+anchor = "scene-graph"
+static = true
+[example.camera]
+position = [0.35, 2.0, 0.85]
+look_at = [-0.12, 0.0, 0.46]
 fov_rad = 0.6109

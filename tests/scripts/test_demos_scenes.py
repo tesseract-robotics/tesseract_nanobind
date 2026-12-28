@@ -30,12 +30,12 @@ SCRIPTED = ["sdf_collision_example", "twc_workcell_positioner_viewer"]
 
 
 def test_every_manifest_entry_has_a_scene():
-    # Each example has exactly one recording path. Only the standard scenes are
-    # also used by the RViz runner, which has no browser-specific CutViewer.
-    assert set(SCENES).isdisjoint(record.CUSTOM_RECORDINGS)
-    assert {entry.module for entry in manifest.load_manifest()} == set(SCENES) | set(
-        record.CUSTOM_RECORDINGS
-    )
+    # Each example has one recording path. The RViz runner shares the standard
+    # and low-level scenes. The pipe cutter uses a browser-specific CutViewer.
+    modules = [*SCENES, *record.CUSTOM_RECORDINGS, *record.LOW_LEVEL]
+    assert len(modules) == len(set(modules))
+    assert {entry.module for entry in manifest.load_manifest()} == set(modules)
+    assert {e.module for e in manifest.load_manifest() if e.lowlevel} == set(record.LOW_LEVEL)
 
 
 @pytest.mark.parametrize("module", STATIC)
