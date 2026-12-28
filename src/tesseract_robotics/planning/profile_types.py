@@ -32,6 +32,7 @@ from tesseract_robotics.task_composer import (
     TaskComposerGraph,
     TaskComposerNode,
     TaskComposerPluginFactory,
+    TaskComposerPortMap,
 )
 
 
@@ -118,13 +119,35 @@ def descartes_nodes(
     ]
 
 
+type _Copies = dict[str, set[str]]
+
+
+def _copy_sources(
+    ports: TaskComposerPortMap, overrides: TaskComposerPortMap, *, into_graph: bool
+) -> _Copies:
+    """Trace each destination back to its sources across one native graph boundary."""
+    copies: _Copies = {}
+    parent_keys = overrides.data()
+    for port, local in ports.data().items():
+        parent = parent_keys.get(port, local)
+        # Native graphs validate equal cardinality and copy each pair in order.
+        for inside, outside in zip(
+            [local] if isinstance(local, str) else local,
+            [parent] if isinstance(parent, str) else parent,
+            strict=True,
+        ):
+            source, destination = (outside, inside) if into_graph else (inside, outside)
+            copies.setdefault(destination, set()).add(source)
+    return copies
+
+
 @dataclass(slots=True)
 class PlannerLayout:
     """Built planner paths and the routing details absent from the execution trace."""
 
     planners: list[tuple[str, str, str]] = field(default_factory=list)
-    parent_inputs: dict[str, str] = field(default_factory=dict)
-    graph_outputs: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    graph_inputs: dict[str, _Copies] = field(default_factory=dict)
+    graph_outputs: dict[str, _Copies] = field(default_factory=dict)
     remap_copies: dict[str, bool] = field(default_factory=dict)
 
 
@@ -216,21 +239,13 @@ class _Walk:
         if isinstance(node, TaskComposerGraph):
             # TaskComposerNodeInfo exposes only local keys. Overrides name the
             # storage in the parent used for the copies into and out of a graph.
-            incoming = node.getOverrideInputPortMappings().data().get("program")
-            if isinstance(incoming, str):
-                self.layout.parent_inputs[node.getUUID()] = incoming
-            overrides = node.getOverrideOutputPortMappings().data()
-            copies: dict[str, set[str]] = {}
-            for port, local in node.getOutputPortMappings().data().items():
-                parent = overrides.get(port, local)
-                # The native graph validates equal cardinality and copies each pair.
-                for source, destination in zip(
-                    [local] if isinstance(local, str) else local,
-                    [parent] if isinstance(parent, str) else parent,
-                    strict=True,
-                ):
-                    copies.setdefault(destination, set()).add(source)
-            self.layout.graph_outputs[node.getUUID()] = copies
+            uid = node.getUUID()
+            self.layout.graph_inputs[uid] = _copy_sources(
+                node.getInputPortMappings(), node.getOverrideInputPortMappings(), into_graph=True
+            )
+            self.layout.graph_outputs[uid] = _copy_sources(
+                node.getOutputPortMappings(), node.getOverrideOutputPortMappings(), into_graph=False
+            )
         children = node.getNodes().values() if isinstance(node, TaskComposerGraph) else ()
         for child in children:
             child_path = f"{path}/{child.getName()}"

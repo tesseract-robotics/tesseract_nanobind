@@ -55,3 +55,59 @@ def test_nested_output_selects_hard_axes(
         "Second",
         "NestedWriter",
     }
+
+
+@pytest.mark.parametrize("first_is_optimizer", [True, False])
+@pytest.mark.parametrize("override", [True, False])
+def test_nested_copy_uses_the_input_that_supplied_the_motion(
+    robot: Robot, first_is_optimizer: bool, override: bool
+) -> None:
+    # No planner runs inside this graph. Its "program" input is unrelated to the
+    # motion copied into "result". Only "candidate" carries the second planner's output.
+    composer = _composer(first_is_optimizer, side_output=True)
+    outer = composer.factory.getTaskComposerNodePlugins()[PIPELINE]
+    graph = yaml.safe_load(outer.config)
+    local = "incoming" if override else "scratch"
+    inner = PluginInfo()
+    inner.class_name = "PipelineTaskFactory"
+    inner.config = yaml.safe_dump(
+        {
+            "conditional": False,
+            "inputs": {"program": "response", "candidate": local},
+            "outputs": {"program": "result"},
+            "nodes": {
+                "Copy": {
+                    "class": "RemapTaskFactory",
+                    "config": {
+                        "conditional": False,
+                        "copy": True,
+                        "inputs": {"storage_keys": [local]},
+                        "outputs": {"storage_keys": ["result"]},
+                    },
+                }
+            },
+            "edges": [],
+            "terminals": ["Copy"],
+        }
+    )
+    composer.factory.addTaskComposerNodePlugin("Forward", inner)
+    graph["nodes"]["Publish"] = {
+        "task": "Forward",
+        "config": {
+            "override": {
+                "inputs": {"candidate": "scratch"} if override else {},
+                "outputs": {"program": "response"},
+            }
+        },
+    }
+    graph["edges"].append({"source": "Second", "destinations": ["Publish"]})
+    graph["terminals"] = ["Publish"]
+    outer.config = yaml.safe_dump(graph)
+    composer.factory.addTaskComposerNodePlugin(PIPELINE, outer)
+    result = _check_translation(robot, composer, optimizer_returned=not first_is_optimizer)
+    assert {node.name for node in result.task_infos if node.status_code == 1} >= {
+        "First",
+        "Second",
+        "Publish",
+        "Copy",
+    }
