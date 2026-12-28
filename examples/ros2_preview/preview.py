@@ -31,6 +31,7 @@ from preview_contract import (
     AnglesRad,
     Instant,
     LimitsRad,
+    MotionChanged,
     PreviewError,
     RosNs,
     StateWindow,
@@ -86,7 +87,7 @@ class Preview:
         self._source: tuple[int, ...] | None = None
         self._wake: Wake | None = None
         self._stopping = False
-        self.accepted: SteadyNs | None = None
+        self.accepted: tuple[SteadyNs, int] | None = None
         self.awaiting_confirmation = False
         self.clock = node.get_clock()
         self.output = node.create_publisher(JointTrajectory, "~/trajectory", 1)
@@ -131,7 +132,9 @@ class Preview:
 
     def activate(self, handle: ServerGoalHandle) -> None:
         """Reserve the worker synchronously, before scheduling the coroutine."""
-        self.accepted = SteadyNs(monotonic_ns())
+        now = self.now()
+        self.states.track_clock(now)
+        self.accepted = now.steady, self.states.epoch
         handle.execute()
 
     def cancel(self, _: ServerGoalHandle) -> CancelResponse:
@@ -249,7 +252,10 @@ class Preview:
             if handle.is_cancel_requested:
                 raise Cancelled("Cancelled before request validation")
             request: Motion.Goal = handle.request
-            deadline = _deadline(request, self.accepted)
+            accepted, epoch = self.accepted
+            deadline = _deadline(request, accepted)
+            if self.states.epoch != epoch:
+                raise MotionChanged("ROS clock changed after goal acceptance")
             target = named_target(request.joint_names, request.positions_rad, self.states.limits)
             source = self._publisher()
             start = self.states.begin(self._check(handle, deadline))
