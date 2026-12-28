@@ -201,3 +201,45 @@ def test_same_named_motion_across_consumers() -> None:
         assert left.time is not None and right.time is not None
         assert abs(left.time - right.time) <= CLOCK_TOL
     np.testing.assert_array_equal(robot.get_state().joint_positions, before)
+
+    # Equal requests still own separate results. Erase the cyclic turn in both views so
+    # neither an endpoint check nor a raw/reported consistency check can detect the loss.
+    assert first is not last and first.data_storage is not last.data_storage
+    assert first.raw_results is not None and last.raw_results is not None
+    assert first.raw_results is not last.raw_results
+    original = first.to_numpy()
+    endpoints = last.to_numpy()[[0, -1]]
+    moves = last.raw_results.flatten()
+    for point, move in zip(last.trajectory[1:-1], moves[1:-1], strict=True):
+        state = move.asMoveInstruction().getWaypoint().asStateWaypoint()
+        assert point.joint_names == [joint.name() for joint in state.getJointIds()]
+        point.positions[point.joint_names.index("joint_1")] = START["joint_1"]
+        state.setPosition(point.positions)
+    assert last.successful
+    np.testing.assert_array_equal(last.to_numpy()[[0, -1]], endpoints)
+    with pytest.raises(GoalValidationError, match=r"move 2 joint_1 .*reached 0 rad, residual"):
+        robot.check_goals(requests[2], last)
+    np.testing.assert_array_equal(first.to_numpy(), original)
+    np.testing.assert_array_equal(
+        [state.position for state in toJointTrajectory(first.raw_results).states], original
+    )
+
+
+@pytest.mark.planning
+def test_cyclic_columns_preserve_a_distinct_reachable_turn() -> None:
+    robot = irb2400()
+    cycle = JOINT_NAMES[1:] + JOINT_NAMES[:1]
+    waist = Radians(float(TARGETS_RAD[1, 0]))
+    requests = [_request(JOINT_NAMES, waist), _request(cycle, Radians(-waist))]
+    results = TaskComposer.from_config(num_threads=2).plan_each(robot, requests)
+
+    for program, result, angle in zip(requests, results, (waist, -waist), strict=True):
+        assert result.successful, result.message
+        columns = [result[0].joint_names.index(name) for name in JOINT_NAMES]
+        q = result.to_numpy()[:, columns]
+        peak = int(np.argmax(np.abs(q[:, 0])))
+        assert 0 < peak < len(q) - 1
+        expected = TARGETS_RAD.copy()
+        expected[1, 0] = angle
+        np.testing.assert_allclose(q[[0, peak, -1]], expected, rtol=0, atol=JOINT_GOAL_TOL_RAD)
+        robot.check_goals(program, result)
