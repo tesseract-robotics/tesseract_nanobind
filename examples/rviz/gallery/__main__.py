@@ -21,7 +21,8 @@ GALLERY_DOMAIN = 85
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, prog="pixi run rviz")
-    parser.add_argument("example", choices=sorted(EXAMPLES))
+    parser.add_argument("example", nargs="?", choices=sorted(EXAMPLES), metavar="EXAMPLE")
+    parser.add_argument("--list", action="store_true", help="list available examples and exit")
     parser.add_argument("--at", type=float, help="hold at this many seconds from the start")
     parser.add_argument("--speed", type=float, default=1.0, help="playback speed multiplier")
     parser.add_argument(
@@ -31,6 +32,11 @@ def main() -> None:
         help="ROS domain for both processes (default 85 or ROS_DOMAIN_ID)",
     )
     args = parser.parse_args()
+    if args.list:
+        print("\n".join(sorted(EXAMPLES)))
+        return
+    if not args.example:
+        parser.error("choose an example, e.g. pick_and_place, or use --list")
     environ["ROS_DOMAIN_ID"] = str(args.domain)
     if not isfinite(args.speed) or args.speed <= 0:
         parser.error("--speed must be finite and positive")
