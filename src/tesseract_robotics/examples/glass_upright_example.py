@@ -1,9 +1,9 @@
 """
 Glass Upright Example - Orientation-Constrained Motion Planning (High-Level API)
 
-Demonstrates TrajOpt planning with orientation constraints: the robot moves while
-keeping the tool "upright" (like carrying a glass of water without spilling).
-Only position changes; orientation remains constant throughout the trajectory.
+The endpoint tool frames differ by a 0.8 rad rotation about base Z. At both
+ends, the tool0 -Z axis is about 2 degrees from vertical. Its tilt is the
+same even though its direction changes.
 
 Pipeline Overview:
     1. Load KUKA IIWA 7-DOF robot from tesseract_support
@@ -13,25 +13,15 @@ Pipeline Overview:
     5. TrajOpt optimizes trajectory while respecting orientation + collision constraints
 
 Concept: "UPRIGHT" Profile Constraint
-    The UPRIGHT profile applies Cartesian constraints with coeff=[0,0,0,1,1,1]:
-        - Position (x,y,z): coeff=0 -> unconstrained, robot can move freely in space
-        - Orientation (rx,ry,rz): coeff=5 -> strongly constrained, must stay upright
-
-    This is the INVERSE of typical constraints that fix position but allow rotation.
-    The high orientation weights (5) penalize any deviation from the initial tool
-    orientation during trajectory optimization.
+    The Cartesian constraint [0,0,0,1,1,1] leaves position free and constrains
+    all three rotation components to each waypoint's own target. Constraining
+    just one tool axis to stay vertical would allow spin about that axis.
 
 Key Concepts:
-    - UPRIGHT profile: Custom TrajOpt profile constraining orientation, not position
-    - 7-DOF redundancy: Allows maintaining orientation while repositioning (essential!)
     - LINEAR motion type: Cartesian interpolation at intermediate waypoints
     - StateTarget: Full joint configuration (FK determines Cartesian pose)
 
-Motion Type:
-    - linear_to(StateTarget): LINEAR motion with Cartesian interpolation
-    - UPRIGHT profile applied to enforce orientation during optimization
-
-C++ Source: tesseract_planning/tesseract_examples/src/glass_upright_example.cpp
+C++ Source: tesseract_planning/examples/src/glass_upright_example.cpp
 
 C++ Profile Configuration (verified):
     Composite Profile (UPRIGHT):
@@ -90,9 +80,8 @@ END_JOINTS_RAD = (0.4, 0.2762, 0.0, -1.3348, 0.0, 1.4959, 0.0)
 def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer | None = None):
     """Run glass upright example with orientation-constrained planning.
 
-    Plans a trajectory where the tool orientation remains constant while the
-    robot moves around a sphere obstacle. The 7-DOF KUKA IIWA has sufficient
-    redundancy to maintain orientation while changing position.
+    The robot sweeps around a sphere between joint states with equal tool
+    tilt and different headings.
 
     Args:
         pipeline: Planning pipeline to use. Options:
@@ -115,8 +104,6 @@ def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer
         respects collision avoidance. Use TrajOptPipeline for orientation control.
     """
     # Load KUKA IIWA 7-DOF robot
-    # 7-DOF is essential for orientation constraints - allows maintaining tool pose
-    # while repositioning (not possible with 6-DOF arm without external axis)
     robot = Robot.from_tesseract_support(
         "lbr_iiwa_14_r820", GeneralResourceLocator(paths=[get_tesseract_resource_path()])
     )
@@ -139,7 +126,6 @@ def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer
 
     # Start/end configurations from C++ example
     # Only joint_a1 changes (-0.4 -> 0.4 rad = ~46 degrees)
-    # This creates a horizontal "sweep" while maintaining tool orientation
     joint_start_pos = np.array(START_JOINTS_RAD)
     joint_end_pos = np.array(END_JOINTS_RAD)
 
@@ -149,7 +135,7 @@ def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer
     # Build motion program with UPRIGHT profile
     # UPRIGHT profile: coeff=[0,0,0,1,1,1] constrains orientation, frees position
     # LINEAR motion type ensures Cartesian interpolation at intermediate points
-    # StateTarget specifies joint config - TrajOpt uses FK for Cartesian constraint
+    # The two StateTargets fix the joint configurations at the endpoints.
     program = (
         MotionProgram(
             "manipulator", tcp_frame="tool0", working_frame="base_link", profile="UPRIGHT"
@@ -160,7 +146,7 @@ def run(pipeline="TrajOptPipeline", num_planners=None, *, composer: TaskComposer
     )
 
     print("\nProgram: LINEAR motion with UPRIGHT profile")
-    print("Orientation locked (coeff=[0,0,0,1,1,1]), position free")
+    print("The tool turns 0.8 rad about base Z. Its tilt is the same at both endpoints.")
 
     # Select profiles - TrajOpt required for orientation constraints
     if "Freespace" in pipeline or "OMPL" in pipeline:

@@ -24,7 +24,7 @@ from tesseract_robotics.planning.profile_types import PlannerLayout
 from tesseract_robotics.task_composer import TaskComposerNodeInfo, TaskComposerNodeType
 
 type OptimizerProfile = TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile
-type DescartesProfile = DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF
+type DescartesProfile = DescartesMoveProfileD | DescartesMoveProfileF
 type GoalProfile = OptimizerProfile | DescartesProfile | OMPLRealVectorMoveProfile
 
 _MOVE_KEYS: Final = {
@@ -248,6 +248,11 @@ def goal_planner(
 
 def same_goal_profile(saved: GoalProfile, current: GoalProfile) -> bool:
     """Compare hard bounds and active axes even when native equality rounds them away."""
+    if isinstance(saved, DescartesMoveProfileD | DescartesMoveProfileF) and not isinstance(
+        saved, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF
+    ):
+        # Python hooks have no native settings to compare.
+        return saved is current
     if type(saved) is not type(current) or saved != current:
         return False
     if isinstance(saved, TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile) and isinstance(
@@ -293,12 +298,17 @@ def capture_profile(profile: Profile) -> GoalProfile:
         ifopt.joint_cost_config = profile.joint_cost_config
         ifopt.cartesian_cost_config = profile.cartesian_cost_config
         return ifopt
-    if isinstance(profile, DescartesDefaultMoveProfileD | DescartesDefaultMoveProfileF):
-        sample = type(profile)()
-        for field, value in vars(type(profile)).items():
-            if isinstance(value, property):
-                setattr(sample, field, getattr(profile, field))
-        return sample
+    # A configured subclass can require constructor arguments and inherits the native fields.
+    for concrete in (DescartesDefaultMoveProfileD, DescartesDefaultMoveProfileF):
+        if isinstance(profile, concrete):
+            sample = concrete()
+            for field, value in vars(concrete).items():
+                if isinstance(value, property):
+                    setattr(sample, field, getattr(profile, field))
+            return sample
+    if isinstance(profile, DescartesMoveProfileD | DescartesMoveProfileF):
+        # Custom samplers must still satisfy the original waypoint bounds.
+        return profile
     if isinstance(profile, OMPLRealVectorMoveProfile):
         # OMPL's solver and collision settings do not change the requested goal.
         return profile

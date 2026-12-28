@@ -190,6 +190,23 @@ KINDS_FOLLOW_Y = -6.0
 # Wide enough to report every pair of `JOINT_KINDS_URDF`, in m.
 KINDS_MARGIN = 20.0
 
+GRIPPER_URDF = """
+<robot name="spheres" xmlns:tesseract="http://ros.org/wiki/tesseract" tesseract:make_convex="true">
+  <link name="base_link"/>
+  <link name="left_pad"><collision><geometry><sphere radius="0.01"/></geometry></collision></link>
+  <link name="right_pad"><collision><geometry><sphere radius="0.01"/></geometry></collision></link>
+  <joint name="drive" type="prismatic">
+    <parent link="base_link"/><child link="left_pad"/><origin xyz="-0.05 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="0" upper="0.04" effort="1" velocity="1"/>
+  </joint>
+  <joint name="follow" type="prismatic">
+    <parent link="base_link"/><child link="right_pad"/><origin xyz="0.05 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="-0.04" upper="0" effort="1" velocity="1"/>
+    <mimic joint="drive" multiplier="-1" offset="0"/>
+  </joint>
+</robot>
+"""
+
 Normalized = list[tuple[Any, ...]]
 
 
@@ -1015,6 +1032,40 @@ class TestJointKinds:
         distance = float(contacts["follower", "still"].distance)
         expected = abs(KINDS_FOLLOW_Y) - 2 * KINDS_RADIUS
         assert abs(distance - expected) <= BULLET_DISTANCE_TOL
+
+    def test_gripper_contact_requires_the_mimic_follower(self, discrete_manager_name: str) -> None:
+        env = Environment()
+        assert env.init(GRIPPER_URDF, SPHERES_SRDF, LOCATOR)
+        assert env.setActiveDiscreteContactManager(discrete_manager_name)
+        robot = Robot(env, LOCATOR)
+        create_obstacle(robot, "workpiece", sphere(0.01), Pose.from_xyz(0.01, 0, 0))
+        robot.set_collision_margin(0.0)
+
+        # At zero travel the pads are at ±50 mm. The workpiece is 10 mm to the right.
+        robot.set_joints({"drive": 0.005, "follow": -0.005})
+        drive = 0.025
+        assert robot.contacts({"drive": drive}) == ()
+        assert robot.contacts_each([[drive]], joint_names=["drive"]) == ((),)
+        robot.set_joints({"drive": drive})
+        stale = {"drive": drive, "follow": -0.005}
+        assert robot.get_state().as_dict() == stale
+        assert robot.contacts() == ()
+
+        # At the same drive position the right pad goes from 15 mm clear to 5 mm inside.
+        mimic = robot.scene_graph.getJoint("follow").mimic
+        assert mimic.joint_id.name() == "drive"
+        follow = mimic.multiplier * drive + mimic.offset
+        closed = {"drive": drive, "follow": follow}
+        (preview,) = robot.contacts(closed)
+        ((batched,),) = robot.contacts_each([[drive, follow]], joint_names=["drive", "follow"])
+        assert robot.get_state().as_dict() == stale
+
+        # Reopening just the drive in a query still leaves the stored right pad in contact.
+        robot.set_joints(closed)
+        (retained,) = robot.contacts({"drive": 0.005})
+        for hit in (preview, batched, retained):
+            assert (hit.link_a, hit.link_b) == ("right_pad", "workpiece")
+            assert hit.distance < 0
 
 
 class TestEnvironmentWithNoScene:

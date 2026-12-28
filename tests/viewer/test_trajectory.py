@@ -16,6 +16,7 @@ from tesseract_robotics.command_language import (
     StateWaypointPoly,
 )
 from tesseract_robotics.common import Isometry3d
+from tesseract_robotics.planning.errors import JointValueTypeError
 from tesseract_robotics.viewer.errors import (
     EmptyTrajectoryError,
     TrajectoryShapeError,
@@ -38,6 +39,18 @@ def test_from_rows_splits_time_column():
     np.testing.assert_array_equal(traj.positions, [[0, 0], [1, 2]])
     np.testing.assert_array_equal(traj.times_s, [0.0, 0.5])
     assert traj.duration_s == 0.5
+
+
+def test_trajectory_factories_reject_masked_positions():
+    rows = np.ma.array([[0.25, -0.5, 0.0]], mask=False)
+    np.testing.assert_array_equal(Trajectory.from_rows(NAMES, rows).positions, rows.data[:, :2])
+    rows[0, 1] = np.ma.masked
+    with pytest.raises(JointValueTypeError, match="masked"):
+        Trajectory.from_rows(NAMES, rows)
+    with pytest.raises(JointValueTypeError, match="masked"):
+        Trajectory.build(NAMES, rows[:, :2], [0.0])
+    with pytest.raises(JointValueTypeError, match="masked"):
+        Trajectory.from_rows(NAMES, [[0.25, np.ma.array(-0.5, mask=True), 0.0]])
 
 
 def test_sample_interpolates_midpoint():

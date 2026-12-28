@@ -8,13 +8,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image
+from trimesh.proximity import closest_point_naive
 from trimesh.visual.texture import TextureVisuals
 
 from tesseract_robotics import geometry as tg
 from tesseract_robotics import get_tesseract_resource_path
+from tesseract_robotics.collision import ContactRequest, ContactResultMap, makeConvexMesh
 from tesseract_robotics.common import BytesResource, GeneralResourceLocator
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.examples.pointcloud_octree_collision_example import build_octree_obstacle
+from tesseract_robotics.planning import Pose, convex_mesh_from_file, mesh_from_file
 from tesseract_robotics.scene_graph import Material, Visual
 from tesseract_robotics.viewer.errors import UnsupportedGeometryError
 from tesseract_robotics.viewer.geometry import RGBA_BYTE_MAX, visual_to_trimesh
@@ -375,3 +378,32 @@ def test_box_stays_flat_shaded():
     """No normals on the wire: the browser's flat shading is exactly a box's creases."""
     (mesh,) = visual_to_trimesh(_visual(tg.Box(1.0, 2.0, 3.0)), "l")
     assert "NORMAL" not in _glb_attributes(mesh)
+
+
+def test_convex_file_viewer_and_collision_agree(tmp_path, make_discrete_manager):
+    # Dent the face x+y+z=4 of a tetrahedron inward to (1,1,1).
+    path = tmp_path / "dent.obj"
+    path.write_text(
+        "v 0 0 0\nv 4 0 0\nv 0 4 0\nv 0 0 4\nv 1 1 1\n"
+        "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 5\nf 3 4 5\nf 4 2 5\n"
+    )
+    raw = mesh_from_file(path)
+    hull = makeConvexMesh(raw)
+    # The probe straddles the hull face, clear of all three dent triangles.
+    center, radius = (2, 1, 1), 0.125
+    for shape, touches in ((raw, False), (hull, True), (convex_mesh_from_file(path), True)):
+        manager = make_discrete_manager()
+        origin = Pose()
+        assert manager.addCollisionObject("part", 0, [shape], [origin])
+        assert manager.addCollisionObject("probe", 0, [tg.Sphere(radius)], [origin])
+        manager.setActiveCollisionObjects(["probe"])
+        manager.setCollisionObjectsTransform("part", origin)
+        manager.setCollisionObjectsTransform("probe", Pose.from_xyz(center))
+        contacts = ContactResultMap()
+        manager.contactTest(contacts, ContactRequest())
+        assert (not contacts.empty()) == touches
+
+        (surface,) = visual_to_trimesh(_visual(shape), "part")
+        _, distances, _ = closest_point_naive(surface, [center])
+        assert (distances[0] < radius) == touches
+        assert len(surface.faces) == (4 if touches else 6)

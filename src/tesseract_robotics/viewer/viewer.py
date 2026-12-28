@@ -543,7 +543,12 @@ class TesseractViewer:
         at_end = False
         if t_s > traj.duration_s:
             if self._gui_loop.value:
-                t_s = 0.0
+                if self._t_s >= traj.duration_s:  # Endpoint shown, including a single pose.
+                    t_s = 0.0
+                else:
+                    t_s %= traj.duration_s
+                    if t_s == self._t_s:  # Whole loops per tick would freeze the display.
+                        t_s = traj.duration_s
             else:
                 t_s = traj.duration_s
                 at_end = True

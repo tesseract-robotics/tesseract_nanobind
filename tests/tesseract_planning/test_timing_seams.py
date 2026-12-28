@@ -19,6 +19,7 @@ from tesseract_robotics.planning import (
     TimingViolation,
     TrajectoryPoint,
 )
+from tesseract_robotics.planning.errors import UnsupportedTrajectoryWaypointError
 from tesseract_robotics.planning.timing import InvalidTimingError
 
 from .test_check_timing_tcp import cell
@@ -46,6 +47,60 @@ def test_restarted_segment_clock_preserves_moving_wrist() -> None:
     np.testing.assert_array_equal([p.positions for p in points], [[0], [0.5], [0.5], [1]])
     np.testing.assert_array_equal([p.velocities for p in points], [[0.5]] * 4)
     assert all(p.accelerations is None for p in points)
+
+
+@pytest.mark.parametrize("child_start_s", [0.0, 0.004], ids=["restart", "elapsed"])
+def test_parent_clock_limits_final_wrist_step(child_start_s: float) -> None:
+    robot = cell()
+    composer = TaskComposer.from_config(num_threads=1)
+    limits = {"wrist": JointRateLimits("rad", velocity=0.5, acceleration=500)}
+
+    def move(time_s: float, angle_rad: float = 0.0) -> MoveInstruction:
+        state = StateWaypoint(["wrist"], [angle_rad], [0.0], [0.0], time_s)
+        return MoveInstruction(StateWaypointPoly(state), MoveInstructionType.LINEAR)
+
+    def samples(last_rad: float) -> list[TrajectoryPoint]:
+        parent = CompositeInstruction("DEFAULT")
+        parent.push_back(move(0.0))
+        parent.push_back(move(0.004))
+        child = CompositeInstruction("DEFAULT")
+        child.push_back(move(child_start_s))
+        child.push_back(move(child_start_s + 0.004))
+        parent.push_back(child)
+        parent.push_back(move(0.012, last_rad))
+        return composer._extract_trajectory(parent)
+
+    # The parent resumes at 12 ms. The final step gets one 4 ms cycle.
+    robot.check_timing(samples(0.001), limits)
+    fast = samples(0.003)
+    with pytest.raises(TimingViolation, match=r"3\.\.4 wrist speed bound"):
+        robot.check_timing(fast, limits)
+    assert [point.time for point in fast] == [0.0, 0.004, 0.004, 0.008, 0.012]
+
+
+def test_inherited_clock_checks_local_time_before_adding_offset() -> None:
+    def move(time_s: float) -> MoveInstruction:
+        point = StateWaypoint(["wrist"], [0.0], [0.0], [0.0], time_s)
+        return MoveInstruction(StateWaypointPoly(point), MoveInstructionType.LINEAR)
+
+    def program(last_s: float) -> CompositeInstruction:
+        parent = CompositeInstruction()
+        parent.push_back(move(2.0))
+        child = CompositeInstruction()
+        child.push_back(move(0.0))
+        child.push_back(move(1.0))
+        inner = CompositeInstruction()
+        inner.push_back(move(last_s))
+        child.push_back(inner)
+        parent.push_back(child)
+        return parent
+
+    composer = TaskComposer.from_config(num_threads=1)
+    previous = np.nextafter(1.0, 0.0)
+    assert 2.0 + previous == 3.0
+    with pytest.raises(UnsupportedTrajectoryWaypointError, match="time decreases"):
+        composer._extract_trajectory(program(previous))
+    assert [p.time for p in composer._extract_trajectory(program(1.0))] == [2.0, 2.0, 3.0, 3.0]
 
 
 def test_align_positions_and_both_derivatives_before_comparing() -> None:

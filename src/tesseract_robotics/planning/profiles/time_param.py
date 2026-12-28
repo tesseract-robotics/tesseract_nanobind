@@ -11,9 +11,10 @@ from tesseract_robotics.time_parameterization import (
 def create_time_optimal_parameterization() -> TimeOptimalTrajectoryGeneration:
     """Create Time-Optimal Trajectory Generation (TOTG) parameterization.
 
-    TOTG finds the time-optimal trajectory that respects velocity, acceleration,
-    and jerk limits. It uses a numerical integration approach to find the fastest
-    trajectory along a given geometric path.
+    TOTG uses numerical integration to find the fastest trajectory along a
+    geometric path subject to joint velocity and acceleration limits. For jerk
+    limits, run `RuckigTrajectorySmoothing` on the timed trajectory and check
+    that its `compute` call succeeds.
 
     The path tolerance, minimum angle change and limits are fields of
     `TimeOptimalTrajectoryGenerationCompositeProfile` (`path_tolerance`,
@@ -53,9 +54,8 @@ def create_time_optimal_parameterization() -> TimeOptimalTrajectoryGeneration:
 def create_iterative_spline_parameterization() -> IterativeSplineParameterization:
     """Create Iterative Spline Parameterization (ISP).
 
-    ISP iteratively fits a spline to the trajectory while respecting velocity,
-    acceleration, and jerk limits. Generally faster than TOTG but may produce
-    slower trajectories.
+    ISP iteratively fits a spline subject to joint velocity and acceleration
+    limits. For jerk limits, run `RuckigTrajectorySmoothing` after ISP.
 
     Whether to add intermediate points, and the limits, are fields of
     `IterativeSplineParameterizationCompositeProfile` (`add_points`, ...), which

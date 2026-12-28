@@ -46,6 +46,12 @@ from tesseract_robotics.common import (
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
 from tesseract_robotics.motion_planners_ompl import isObjectiveCallbackFor
+from tesseract_robotics.planning._composite_clock import (
+    CompositeClock,
+    CompositeClockError,
+    composite_moves,
+    elapsed_times,
+)
 from tesseract_robotics.planning._goal_request import (
     GoalRequest,
     PlanningScene,
@@ -621,10 +627,19 @@ class TaskComposer:
             future.wait()
 
             task_infos = future.context.task_infos
-            node_infos = list(task_infos.getInfoMap().values()) if task_infos is not None else []
-            if not future.context.isSuccessful():
+            info_map = task_infos.getInfoMap() if task_infos is not None else {}
+            node_infos = list(info_map.values())
+            root = info_map.get(task_infos.getRootNode()) if task_infos is not None else None
+            # A child failure can be recovered. The root pipeline reports its terminal's
+            # status even without an abort. Its return value is a terminal index (zero
+            # can succeed), while Taskflow leaves graph return values unset (-1).
+            if not future.context.isSuccessful() or (
+                root is not None
+                and root.return_value >= 0
+                and root.status_code in FAILED_STATUS_CODES
+            ):
                 message = (
-                    _failure_message(node_infos, task_infos.getInfo(task_infos.getAbortingNode()))
+                    _failure_message(node_infos, info_map.get(task_infos.getAbortingNode()))
                     if task_infos is not None
                     else "Planning failed"
                 )
@@ -854,12 +869,9 @@ class TaskComposer:
         assigns synthetic timestamps to those inputs, so require state waypoints here.
         """
         trajectory: list[TrajectoryPoint] = []
-        elapsed_s = previous_s = 0.0
-        for instr in composite.flatten():
-            if not instr.isMoveInstruction():
-                continue
-
-            wp = instr.asMoveInstruction().getWaypoint()
+        move_clocks: list[tuple[CompositeClock, ...]] = []
+        for move, clocks in composite_moves(composite):
+            wp = move.getWaypoint()
             if not wp.isStateWaypoint():
                 raise UnsupportedTrajectoryWaypointError(
                     f"Expected a planned StateWaypoint at move {len(trajectory)}"
@@ -881,14 +893,11 @@ class TaskComposer:
                 raise UnsupportedTrajectoryWaypointError(
                     f"Invalid StateWaypoint at move {len(trajectory)}: {error}"
                 ) from error
-            # Match toJointTrajectory: accumulate deltas, restarting a segment clock at zero.
             local_s = state_wp.getTime()
-            elapsed_s += local_s if local_s < previous_s else local_s - previous_s
-            if local_s < 0 or not np.isfinite(elapsed_s):
+            if not np.isfinite(local_s) or local_s < 0:
                 raise UnsupportedTrajectoryWaypointError(
                     f"Invalid time at move {len(trajectory)}: {local_s} s"
                 )
-            previous_s = local_s
             # Native state waypoints default to zero even when no timing was supplied.
             timed = local_s != 0.0 or velocities is not None or accelerations is not None
             point = TrajectoryPoint(
@@ -896,11 +905,23 @@ class TaskComposer:
                 positions=positions,
                 velocities=velocities,
                 accelerations=accelerations,
-                time=elapsed_s if timed else None,
+                time=local_s if timed else None,
             )
 
             trajectory.append(point)
+            move_clocks.append(clocks)
 
+        try:
+            timeline = elapsed_times(
+                [point.time for point in trajectory],
+                move_clocks,
+                lambda i: trajectory[i - 1].as_dict() == trajectory[i].as_dict(),
+            )
+        except CompositeClockError as error:
+            raise UnsupportedTrajectoryWaypointError(str(error)) from error
+        for point, elapsed_s in zip(trajectory, timeline, strict=True):
+            if point.time is not None:
+                point.time = elapsed_s
         return trajectory
 
     def get_available_pipelines(self) -> list[str]:
