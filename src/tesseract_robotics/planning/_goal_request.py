@@ -22,6 +22,7 @@ from tesseract_robotics.planning._goal_profiles import (
 )
 from tesseract_robotics.planning._tcp_offset import resolve_tcp_offset
 from tesseract_robotics.planning.errors import GoalConfigurationError
+from tesseract_robotics.planning.profile_types import PlannerLayout
 from tesseract_robotics.planning.profiles.names import STANDARD_PROFILE_NAMES
 from tesseract_robotics.scene_graph import SceneGraph
 from tesseract_robotics.task_composer import TaskComposerNodeInfo
@@ -133,9 +134,9 @@ class GoalRequest:
         scene: PlanningScene,
         profiles: ProfileDictionary,
         infos: list[TaskComposerNodeInfo],
-        planners: list[tuple[str, str, str]],
+        layout: PlannerLayout,
     ) -> GoalRequest:
-        ns, key, descartes = goal_planner(planners, infos)
+        ns, key, descartes = goal_planner(layout, infos)
         saved = {}
         for index, name in _profile_names(original, ns):
             try:

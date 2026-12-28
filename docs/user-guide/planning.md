@@ -170,8 +170,11 @@ profile under the executing planner's namespace and the move's profile name. The
 helpers register these together. A composite-only TrajOpt configuration uses the native
 hard defaults for standard names. When a pipeline has one move profile family, planning
 checks the names before submitting work. In a hybrid graph, the check follows the returned
-program back to the planner that wrote it. A seed planner can have different constraints.
-If multiple writers could supply the result, give the final planner a distinct output port.
+program back to the planner that wrote it, including nested graph output overrides.
+A seed planner can have different constraints. A native `RemapTask` with `copy: true`
+overwrites a destination. With `copy: false`, moving to an occupied key leaves its
+previous value in place. Give the final planner a distinct output key to avoid ambiguous
+writers or overlapping remaps, which raise `GoalConfigurationError`.
 
 Call `robot.check_goals(program, result)` to check a result again. It returns `None` on
 success and raises `GoalValidationError` for a failed or missed plan. Hard Cartesian

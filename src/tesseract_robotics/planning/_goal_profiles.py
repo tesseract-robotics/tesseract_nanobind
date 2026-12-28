@@ -20,6 +20,7 @@ from tesseract_robotics.motion_planners_trajopt_ifopt import (
     TrajOptIfoptMoveProfile,
 )
 from tesseract_robotics.planning.errors import GoalConfigurationError
+from tesseract_robotics.planning.profile_types import PlannerLayout
 from tesseract_robotics.task_composer import TaskComposerNodeInfo, TaskComposerNodeType
 
 type OptimizerProfile = TrajOptDefaultMoveProfile | TrajOptIfoptDefaultMoveProfile
@@ -92,8 +93,55 @@ def _predecessors(
     return before
 
 
+def _writes(node: TaskComposerNodeInfo, key: str, layout: PlannerLayout) -> bool:
+    """Compare keys in the parent's storage, including native RemapTask outputs."""
+    if node.uuid in layout.graph_outputs:
+        return key in layout.graph_outputs[node.uuid]
+    outputs = node.output_port_mappings.data()
+    destinations = outputs.get("storage_keys")
+    if isinstance(destinations, list) and key in destinations:
+        return True
+    return outputs.get("program") == key
+
+
+def _remap_source(
+    writer: TaskComposerNodeInfo,
+    key: str,
+    occupied: bool,
+    before: dict[str, TaskComposerNodeInfo],
+    layout: PlannerLayout,
+) -> str:
+    """Undo an unambiguous storage copy or move, respecting native insertion semantics."""
+    inputs = writer.input_port_mappings.multiple("storage_keys")
+    outputs = writer.output_port_mappings.multiple("storage_keys")
+    copy = layout.remap_copies.get(writer.uuid)
+    if (
+        copy is None
+        or len(inputs) != len(outputs)
+        or len(set(inputs)) != len(inputs)
+        or outputs.count(key) != 1
+        or set(inputs).intersection(outputs)
+    ):
+        raise GoalConfigurationError(f"Ambiguous program remapping for {key!r} in {writer.name}")
+    if not copy:
+        # A previous move can have vacated a previously written destination.
+        for previous in before.values():
+            sources = previous.input_port_mappings.data().get("storage_keys")
+            if (
+                isinstance(sources, list)
+                and key in sources
+                and not layout.remap_copies.get(previous.uuid)
+            ):
+                raise GoalConfigurationError(f"Ambiguous moved program destination {key!r}")
+        if occupied:
+            return key
+    return inputs[outputs.index(key)]
+
+
 def _program_planners(
-    nodes: dict[str, TaskComposerNodeInfo], executed: dict[str, set[_Family]]
+    nodes: dict[str, TaskComposerNodeInfo],
+    executed: dict[str, set[_Family]],
+    layout: PlannerLayout,
 ) -> tuple[set[_Family], set[_Family]]:
     """Trace the returned program back to its planners, including any seed."""
     children: dict[str, dict[str, TaskComposerNodeInfo]] = {}
@@ -101,13 +149,20 @@ def _program_planners(
         children.setdefault(info.parent_uuid, {})[info.uuid] = info
     used: set[_Family] = set()
 
-    def producers(node: TaskComposerNodeInfo) -> set[_Family]:
+    def producers(node: TaskComposerNodeInfo, destination: str | None = None) -> set[_Family]:
         if node.uuid in executed:
             used.update(executed[node.uuid])
             return executed[node.uuid]
 
         scope = children.get(node.uuid, {})
         key = node.output_port_mappings.data().get("program")
+        if destination is not None and node.uuid in layout.graph_outputs:
+            local = layout.graph_outputs[node.uuid][destination]
+            if len(local) != 1:
+                raise GoalConfigurationError(
+                    f"Ambiguous graph output {destination!r} in {node.name}"
+                )
+            key = next(iter(local))
         if node.type == TaskComposerNodeType.TASK or isinstance(key, list):
             # A raster task builds a graph at run time, with one output per segment.
             # Its independently planned segments must agree on the final settings.
@@ -120,7 +175,7 @@ def _program_planners(
             writers = {
                 uid
                 for uid, child in scope.items()
-                if child.output_port_mappings.data().get("program") == key
+                if _writes(child, key, layout)
                 and (child.status_code == 1 or child.type == TaskComposerNodeType.GRAPH)
             }
             if not writers:
@@ -132,10 +187,19 @@ def _program_planners(
                     f"Cannot determine the final motion planner for program {key!r}"
                 )
             writer = scope[next(iter(last))]
-            source = producers(writer)
+            if writer.type == TaskComposerNodeType.TASK and writer.output_port_mappings.contains(
+                "storage_keys"
+            ):
+                occupied = len(writers) > 1 or key in node.input_port_mappings.data().values()
+                key = _remap_source(writer, key, occupied, before, layout)
+                scope = before
+                continue
+            source = producers(writer, key)
             if not final:
                 final = source
-            key = writer.input_port_mappings.data().get("program")
+            key = layout.parent_inputs.get(
+                writer.uuid, writer.input_port_mappings.data().get("program")
+            )
             scope = before
         return final
 
@@ -149,15 +213,17 @@ def _program_planners(
 
 
 def goal_planner(
-    planners: list[tuple[str, str, str]], infos: list[TaskComposerNodeInfo]
+    layout: PlannerLayout, infos: list[TaskComposerNodeInfo]
 ) -> tuple[str, int, tuple[int, str] | None]:
     """Use the built namespace and factory of the planner that produced the motion."""
     nodes = {info.uuid: info for info in infos}
-    executed = _executed_planners(planners, nodes)
+    executed = _executed_planners(layout.planners, nodes)
     active = {family for families in executed.values() for family in families}
     if any(kind not in _MOVE_KEYS for _, kind in active):
         raise GoalConfigurationError(f"Unknown motion planner in {sorted(active)}")
-    final, seeds = _program_planners(nodes, executed) if len(active) > 1 else (active, set())
+    final, seeds = (
+        _program_planners(nodes, executed, layout) if len(active) > 1 else (active, set())
+    )
     if len(final) != 1:
         raise GoalConfigurationError(
             f"Cannot determine the final motion planner in {sorted(active)}"

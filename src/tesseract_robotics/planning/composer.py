@@ -67,7 +67,11 @@ from tesseract_robotics.planning.errors import (
     UnknownPipelineError,
     UnsupportedTrajectoryWaypointError,
 )
-from tesseract_robotics.planning.profile_types import check_descartes_profile_types, planner_nodes
+from tesseract_robotics.planning.profile_types import (
+    PlannerLayout,
+    check_descartes_profile_types,
+    planner_layout,
+)
 from tesseract_robotics.planning.profiles.pipelines import default_profiles_for
 from tesseract_robotics.planning.program import MotionProgram
 from tesseract_robotics.task_composer import (
@@ -260,7 +264,7 @@ class _PendingPlan:
     original: CompositeInstruction
     scene: PlanningScene
     profiles: ProfileDictionary
-    planners: list[tuple[str, str, str]]
+    layout: PlannerLayout
 
 
 def _ready_index(running: dict[int, _PendingPlan]) -> int:
@@ -567,8 +571,10 @@ class TaskComposer:
         task = self.factory.createTaskComposerNode(pipeline)
 
         # A Descartes node never finds a profile of the other scalar type: refuse before planning.
-        planners = planner_nodes(self.factory, pipeline, task)
-        check_descartes_profile_types(self.factory, pipeline, task, profiles, planners=planners)
+        layout = planner_layout(self.factory, pipeline, task)
+        check_descartes_profile_types(
+            self.factory, pipeline, task, profiles, planners=layout.planners
+        )
 
         output_ports = task.getOutputPortMappings()
         if not output_ports.contains("program"):
@@ -585,7 +591,7 @@ class TaskComposer:
                 f"Pipeline '{pipeline}' has neither a 'planning_input' nor a 'program' input key"
             )
 
-        check_move_profile_names(original, profiles, planners)
+        check_move_profile_names(original, profiles, layout.planners)
         capture_tools(original, scene)
 
         # Wrap data for task composer
@@ -600,7 +606,7 @@ class TaskComposer:
 
         try:
             return _PendingPlan(
-                self.executor.run(task, task_data), output_key, original, scene, profiles, planners
+                self.executor.run(task, task_data), output_key, original, scene, profiles, layout
             )
         finally:
             del task_data
@@ -645,7 +651,7 @@ class TaskComposer:
                 data_storage=future.context.data_storage,
             )
             result._goals = GoalRequest.capture(
-                pending.original, pending.scene, pending.profiles, node_infos, pending.planners
+                pending.original, pending.scene, pending.profiles, node_infos, pending.layout
             )
             try:
                 robot.check_goals(pending.original, result)
