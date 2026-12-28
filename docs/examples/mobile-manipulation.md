@@ -17,10 +17,11 @@ The URDF gives the base three joints, `base_x`, `base_y` (prismatic) and `base_t
 (revolute). On their own they let the base slide sideways, which wheels cannot do. Three
 trajectory rules from
 [`trajopt_ifopt.python_constraints`](../user-guide/low-level-sqp.md#pytrajectoryconstraint-a-rule-over-the-whole-trajectory)
-make it drive:
+constrain successive waypoints.
 
-- `DiffDriveNoSlip`: between neighbouring waypoints the base moves along its mean heading,
-  `dx sin θm − dy cos θm = 0`. Every constant-curvature arc satisfies it exactly.
+- `DiffDriveNoSlip` constrains the chord between neighbouring base positions to lie along
+  their mean heading, `dx sin θm − dy cos θm = 0`. Every constant-curvature arc satisfies
+  it exactly.
 - `DiffDriveWheelSpeed`: each wheel's rim speed, `(arc ± dθ · track / 2) / dt` with `arc` the
   length of the step's arc, stays under the motors' limit.
 - `DiffDriveAcceleration`: forward and yaw accelerations stay bounded, starting and ending at
@@ -51,5 +52,16 @@ understands.
 
 ## Limitations
 
+- **Playback can move sideways.** Before and after retiming, `DriveMetrics` checks wheel
+  speeds, forward and yaw accelerations, and lateral speed relative to each step's mean
+  heading. The lateral speed limit for this check is 0.001 m/s. The viewer interpolates
+  `x`, `y` and yaw linearly. For example, move from
+  `(0 m, 0 m, −π/4 rad)` to `(1 m, 0 m, π/4 rad)` in 4 s. The mean heading is zero,
+  so the step passes the slip check. At 1 s the base faces −π/8 rad while moving along
+  the x axis at 0.25 m/s. Its lateral speed is `0.25 sin(π/8) ≈ 0.096 m/s`.
+- **Clearance depends on the path between waypoints.** The zero-margin `LVS_CONTINUOUS`
+  check casts between interpolated joint states. A differential-drive base following a
+  constant-curvature arc can sweep a different region. Zero reported contacts cannot
+  establish clearance along that arc.
 - **TrajOpt keeps OMPL's route.** It is local, so if the OMPL seed picks a long way round, the final plan goes
   the long way too.
