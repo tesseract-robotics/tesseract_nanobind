@@ -6,6 +6,7 @@ argument, while a caller that cares tells the modes apart by type.
 
 from __future__ import annotations
 
+from tesseract_robotics.common import DuplicateJointError as DuplicateJointError
 from tesseract_robotics.common import NonFiniteJointValueError as NonFiniteJointValueError
 
 
@@ -43,10 +44,6 @@ class JointNamesTypeError(TypeError):
 
 class AmbiguousJointNamesError(ValueError):
     """Joint names were given next to a mapping, which already names its joints."""
-
-
-class DuplicateJointError(ValueError):
-    """The same joint was given more than once."""
 
 
 class JointValueTypeError(TypeError):

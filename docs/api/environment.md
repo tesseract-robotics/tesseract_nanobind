@@ -121,6 +121,19 @@ sees it: an unknown or non-active joint name, or a names/values length mismatch,
 `setState` leaves the state unchanged. `getCurrentJointValues(names)` raises `KeyError` for a
 name that is not an active joint.
 
+When you supply `joint_ids` with positions, each active joint can appear only once.
+This applies to `setState`, `getState`, `getLinkTransforms`, `link_transforms_batch` and
+the `checkTrajectory` overloads that take a state solver. For example, `"joint_1"` and
+`JointId("joint_1")` name the same joint. The binding checks the column count and
+active joint names first. It then raises `DuplicateJointError` (a `ValueError`) for
+the first repeated joint, even if the values agree. These checks run before the
+environment or any collision object moves.
+
+You can supply a subset in any order. Omitted joints keep their current values.
+`link_transforms_batch` accepts an `(M, N)` array of positions for the `N` joints and
+returns an `(M, L, 4, 4)` array of world transforms for the `L` requested links.
+Repeated output links keep their places, as do repeated names in `getCurrentJointValues`.
+
 !!! note "An empty dict"
     `{}` converts to both a joint-value dict and a floating-joint dict, so `getState({})` and
     `setState({})` take the joint-value form. Both forms do the same thing for an empty dict.
