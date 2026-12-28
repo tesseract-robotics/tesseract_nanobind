@@ -367,6 +367,33 @@ config.pair_margin_override_type = CollisionMarginPairOverrideType.REPLACE
 manager.applyContactManagerConfig(config)  # manager: a discrete or continuous contact manager
 ```
 
+## Scale mesh vertices
+
+`scaleVertices` returns a new `(N, 3)` float64 array. The input stays
+unchanged. With two arguments the center is the arithmetic mean of the
+vertices. This differs from the center of mass of a solid. Use three
+arguments to keep a particular point fixed, such as a tool mount.
+
+```python
+import numpy as np
+from tesseract_robotics.collision import scaleVertices
+
+vertices_m = np.array([[1., 2., 3.], [5., 6., 7.]])
+scale = np.array([2., 0.5, 3.])
+mount_m = vertices_m[0]
+about_mean = scaleVertices(vertices_m, scale)
+about_mount = scaleVertices(vertices_m, mount_m, scale)
+np.testing.assert_array_equal(about_mean, [[-1., 3., -1.], [7., 5., 11.]])
+np.testing.assert_array_equal(about_mount, [[1., 2., 3.], [9., 4., 15.]])
+```
+
+Use CPU arrays. Vertex strides must be whole float64 elements. Copy a packed
+record field with `.copy()` first if its byte stride is not a multiple of eight.
+Specify the center and vertices in the same frame and units. Scale factors
+are dimensionless. An empty array has no mean, so it requires an explicit
+center. An undefined mean or nonfinite coordinates raise
+`InvalidVertexScalingError`.
+
 ## Convex Mesh Generation
 
 Generate convex hulls for collision. `makeConvexMesh` turns a `Mesh` into a `ConvexMesh`;

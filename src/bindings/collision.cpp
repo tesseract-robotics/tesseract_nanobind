@@ -7,6 +7,7 @@
 #include "collision_defaults.h"
 #include "python_gc.h"
 #include "transform_stack.h"
+#include "scale_vertices.h"
 #include "contact_arrays.h"
 #include "contact_test_each.h"
 #include <nanobind/stl/map.h>
@@ -1294,6 +1295,35 @@ NB_MODULE(collision, m) {
              "name"_a, "plugin_info"_a, nb::keep_alive<0, 1>())
         .def("saveConfig", &W::saveConfig, "file_path"_a)
         .def("getConfig", &W::getConfig, "The factory configuration as a YAML document string.");
+
+    // ========== Vertex scaling ==========
+    nb::exception<InvalidVertexScalingError>(m, "InvalidVertexScalingError", PyExc_ValueError)
+        .attr("__doc__") = "A centroid needs at least one vertex. Scaling inputs and results must be finite.";
+
+    m.def(
+        "scaleVertices",
+        [](const VertexArray& vertices, const AxisValues& scale) {
+            return scaled_vertices(vertices, nullptr, read_xyz(scale));
+        },
+        nb::arg("vertices").noconvert(), "scale"_a,
+        "Scale (N, 3) float64 vertices in metres about their centroid, the arithmetic mean of the rows. "
+        "The three dimensionless scale factors act along the vertex frame's axes and may be zero or negative. "
+        "Strides must be whole elements. Return an independent C-contiguous float64 array of the same shape "
+        "in the same frame, leaving all inputs unchanged. Raises InvalidVertexScalingError for an empty "
+        "array or a non-finite input or result.");
+
+    m.def(
+        "scaleVertices",
+        [](const VertexArray& vertices, const AxisValues& center, const AxisValues& scale) {
+            const Eigen::Vector3d origin = read_xyz(center);
+            return scaled_vertices(vertices, &origin, read_xyz(scale));
+        },
+        nb::arg("vertices").noconvert(), "center"_a, "scale"_a,
+        "Scale (N, 3) float64 vertices about center, both in metres in the same frame. The three "
+        "dimensionless scale factors act along that frame's axes and may be zero or negative. "
+        "Strides must be whole elements. Empty (0, 3) arrays are valid. Return an independent C-contiguous float64 array "
+        "of the same shape in the same frame, leaving all inputs unchanged. Raises InvalidVertexScalingError "
+        "for a non-finite input or result.");
 
     // ========== Convex hulls ==========
     m.def(
