@@ -38,6 +38,7 @@ BACKEND_SPECIFIC = {
     "scripts/test_support_contact_manager_config.py": (
         "the config the support wheel's build adds Coal's managers to (#481)"
     ),
+    "tesseract_collision/test_aligned_shapes_backends.py": "how exact each manager's depth is",
     "tesseract_collision/test_bullet_pool_config.py": "Bullet's pool allocator config (#140)",
     "tesseract_collision/test_cast_backends_agree.py": (
         "each cast backend's support tie window, and Bullet's default as the reference"

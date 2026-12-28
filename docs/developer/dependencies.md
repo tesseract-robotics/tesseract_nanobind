@@ -80,9 +80,10 @@ It installs the requested environment from `pixi.lock`. The report lists the Pix
 ## Commit pins
 
 tesseract, tesseract_planning, trajopt, Coal and tesseract_collision_coal are pinned to commits
-of integration branches on the jf--- forks (`nanobind-pin/…`). `deps-upgrade` lists them and
-moves nothing: rebase the branch on upstream, then pin its new head (see
-[Building against upstream main](upstream-main.md)).
+of integration branches on the jf--- forks. `deps-upgrade` reports them and leaves them in place.
+Use the [native PR ledger](native-pull-requests.md) to identify changes the next build needs
+to retain and the tests to run against the resulting wheel. See also
+[Building against upstream main](upstream-main.md).
 
 ## Why numpy is a conda dependency
 

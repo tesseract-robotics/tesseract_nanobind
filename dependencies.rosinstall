@@ -38,10 +38,11 @@
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check
-    # QPSolver updates against) with #632, which it is stacked on. Branch nanobind-pin/8967784c
-    # on the fork.
+    # QPSolver updates against) with #632, then #654 (the second endpoint of numerical
+    # collision derivatives) and #663 (rank contacts by the error of either link).
+    # Branch integration/nanobind-contact-rows on the fork.
     uri: https://github.com/jf---/trajopt.git
-    version: 8967784c92b477267675db4d502bc5b67b665b0a
+    version: ed6e6766d60b95155036710e56b149a7305a2466
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git
@@ -66,10 +67,11 @@
     version: v2.5.0
 - git:
     local-name: coal
-    # devel a0c4b8c8 + coal-library/coal#822 (GEOM_CUSTOM), the head of that pull request. Branch
-    # nanobind-pin/3224051c on the fork.
+    # devel a0c4b8c8 + coal-library/coal#822 (GEOM_CUSTOM), #938 (GJK momentum cancellation),
+    # the plane slab overlap fix for tesseract_collision_coal#58, and #936 (repeated support
+    # points). Branch integration/nanobind-gjk-plane-simplex on the fork.
     uri: https://github.com/jf---/coal.git
-    version: 3224051c9cdb440fc20633dbf4de1bf64af35d33
+    version: e997aa30f13af41ae4062b5caf61ea73d680cdd1
 - git:
     local-name: tesseract_collision_coal
     # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts, the
