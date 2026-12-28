@@ -45,6 +45,7 @@ from tesseract_robotics.common import (
     GeneralResourceLocator,
 )
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
+from tesseract_robotics.motion_planners_ompl import isObjectiveCallbackFor
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
@@ -628,7 +629,8 @@ class TaskComposer:
             programs: Independent programs in the desired result order.
             pipeline: One configured pipeline for the entire batch.
             profiles: Read-only during planning. Custom callbacks must be safe to run
-                concurrently. Use one slot for callbacks requiring serial access.
+                concurrently. One slot serializes programs. An OMPL request can
+                still run several planners and their callbacks concurrently.
             auto_seed: Seed a private copy of each program from the robot state.
             max_in_flight: Positive upper bound on outstanding programs. The executor's
                 worker count is the default and cap. This does not set the number
@@ -640,8 +642,8 @@ class TaskComposer:
         Raises:
             InvalidProgramSequenceError: An unordered input or a non-program element.
             InvalidInFlightLimitError: A non-integer or non-positive limit.
-            PlanEachFromWorkerError: A Taskflow worker tried to start a nonempty
-                batch on its own executor.
+            PlanEachFromWorkerError: A Taskflow worker or a planner callback tried
+                to start a nonempty batch on its own executor.
 
         Started requests finish before an exception from `plan()` propagates.
         """
@@ -661,7 +663,9 @@ class TaskComposer:
         executor = self.executor
         # A callback waiting for a free batch slot can park the last worker.
         # Native graph joins use a separate cooperative wait inside Taskflow.
-        if isinstance(executor, TaskflowTaskComposerExecutor) and executor.isWorkerThread():
+        if isinstance(executor, TaskflowTaskComposerExecutor) and (
+            executor.isWorkerThread() or isObjectiveCallbackFor(executor)
+        ):
             raise errors.PlanEachFromWorkerError(
                 "A worker cannot call plan_each() on its own executor"
             )

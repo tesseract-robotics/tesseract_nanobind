@@ -202,11 +202,14 @@ outstanding OMPL requests with two planners each can run eight searches.
 
 Keep the scene, programs and profiles unchanged until the call returns. Each run
 owns its task and input copy. Automatic seeding uses the robot's current state.
-Custom callbacks may run concurrently. Use `max_in_flight=1` for serial callbacks.
+Custom callbacks may run concurrently. `max_in_flight=1` serializes programs.
+An OMPL request can still run multiple searches and call the objective from
+different planner threads. Configure one planner as well if it needs serial access.
 Call from outside the executor's workers. A callback trying to start a nonempty
 `plan_each()` batch on its own Taskflow pool raises `PlanEachFromWorkerError`
 before the first submission. This also applies to a second composer that shares
-the executor. A callback can submit to an independent executor.
+the executor. A callback can submit to an independent executor if the second
+executor never waits on the first. Keep dependencies between pools acyclic.
 
 Pipelines may contain child graphs. For example, `RasterFtOnlyPipeline` submits
 its passes to the same executor. A waiting worker can run those passes even

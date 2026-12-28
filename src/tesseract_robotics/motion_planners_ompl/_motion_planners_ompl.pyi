@@ -8,6 +8,11 @@ import tesseract_robotics.command_language
 import tesseract_robotics.motion_planners
 
 
+def isObjectiveCallbackFor(executor: object) -> bool:
+    """
+    Whether this OMPL objective callback is running for the given Taskflow executor.
+    """
+
 class OMPLObjectiveReturnTypeError(TypeError):
     pass
 
