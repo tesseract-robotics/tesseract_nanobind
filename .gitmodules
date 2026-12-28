@@ -7,7 +7,7 @@
 [submodule "upstream/tesseract"]
 	path = upstream/tesseract
 	url = https://github.com/jf---/tesseract.git
-	branch = fix/nanobind-bullet-simple-empty
+	branch = fix/nanobind-replacement-629
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/jf---/trajopt.git
@@ -23,4 +23,4 @@
 [submodule "upstream/tesseract_collision_coal"]
 	path = upstream/tesseract_collision_coal
 	url = https://github.com/jf---/tesseract_collision_coal.git
-	branch = feat/coal-independent-queries-nb-567
+	branch = fix/wheel-query-guards-484
