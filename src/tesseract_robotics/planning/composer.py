@@ -51,6 +51,7 @@ from tesseract_robotics.planning._goal_request import (
     PlanningScene,
     check_move_profile_names,
 )
+from tesseract_robotics.planning._goals import capture_tools
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
@@ -585,6 +586,7 @@ class TaskComposer:
             )
 
         check_move_profile_names(original, profiles, planners)
+        capture_tools(original, scene)
 
         # Wrap data for task composer
         program_anypoly = AnyPoly_wrap_CompositeInstruction(composite)

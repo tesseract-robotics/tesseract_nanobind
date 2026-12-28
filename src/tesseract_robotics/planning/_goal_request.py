@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tesseract_robotics.command_language import CompositeInstruction, ProfileDictionary, moveFilter
+from tesseract_robotics.common import Isometry3d, ManipulatorInfo
 from tesseract_robotics.environment import Environment
 from tesseract_robotics.motion_planners_trajopt import (
     TrajOptCompositeProfile,
@@ -19,6 +20,7 @@ from tesseract_robotics.planning._goal_profiles import (
     same_goal_profile,
     single_move_family,
 )
+from tesseract_robotics.planning._tcp_offset import resolve_tcp_offset
 from tesseract_robotics.planning.errors import GoalConfigurationError
 from tesseract_robotics.planning.profiles.names import STANDARD_PROFILE_NAMES
 from tesseract_robotics.scene_graph import SceneGraph
@@ -83,19 +85,37 @@ class PlanningScene:
 
     source: SceneGraph
     environment: Environment
+    _tools: dict[tuple[str, ...], Isometry3d] = field(default_factory=dict)
 
     @classmethod
     def capture(cls, live: Environment) -> PlanningScene:
         # setState can move an external work frame without advancing the revision.
         return cls(live.getSceneGraph(), live.clone())
 
-    def for_check(self, live: Environment) -> Environment:
+    def tool_offset(self, info: ManipulatorInfo) -> Isometry3d:
+        """Resolve a named calibration once per effective frame in this submission."""
+        requested = info.tcp_offset
+        if isinstance(requested, Isometry3d):
+            return requested
+        # clone() retains live lookup callbacks. A callback can examine all five fields.
+        key = (
+            info.manipulator,
+            info.manipulator_ik_solver,
+            info.working_frame.name(),
+            info.tcp_frame.name(),
+            requested.name(),
+        )
+        if key not in self._tools:
+            self._tools[key], _ = resolve_tcp_offset(self.environment, info)
+        return self._tools[key]
+
+    def for_check(self, live: Environment) -> PlanningScene:
         if (
             live.getSceneGraph() is not self.source
             or live.getRevision() != self.environment.getRevision()
         ):
             raise GoalConfigurationError("The planning scene has changed")
-        return self.environment
+        return self
 
 
 @dataclass(frozen=True)
