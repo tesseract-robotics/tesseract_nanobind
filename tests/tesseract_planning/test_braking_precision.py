@@ -75,3 +75,47 @@ def test_shifted_braking_bound_preserves_the_last_bit(direction: int) -> None:
     check(shift)
     with pytest.raises(TimingViolation, match=r"0\.\.1 wrist mean rate bound .*rad/s"):
         check(np.nextafter(shift, 0.0))
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_braking_uses_both_absolute_timestamps(direction: int) -> None:
+    robot = cell()
+    limits = {"wrist": JointRateLimits("rad", 1, 1)}
+    velocity = np.array([direction / 4])
+
+    # Both durations round to 1 s. The minimum signed distance is dt*(1-dt)/4.
+    # A shift of 2**-54 s moves that boundary by almost 2**-56 rad.
+    def check(sign: int) -> None:
+        start = TrajectoryPoint(["wrist"], np.zeros(1), velocity, time=3 / 8 + sign * 2.0**-54)
+        end = TrajectoryPoint(
+            ["wrist"], np.array([direction * sign * 2.0**-57]), velocity, time=11 / 8
+        )
+        robot.check_timing([start, end], limits)
+
+    check(-1)
+    with pytest.raises(TimingViolation, match=r"0\.\.1 wrist mean rate bound .*rad/s"):
+        check(1)
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_signed_ramp_accounts_for_unequal_endpoint_rates(direction: int) -> None:
+    robot = cell()
+    limits = {"wrist": JointRateLimits("rad", 1, 1)}
+    # The unequal rates reduce maximum displacement by the squared offset.
+    # At this scale our relative allowance covers 1.125 * 2**-54 rad.
+    shift, offset = 9 / 4096, 2.0**-28
+    rate = shift - 1 / 4
+    start = TrajectoryPoint(["wrist"], np.zeros(1), np.array([direction * (rate + offset)]), time=0)
+
+    def check(distance: float) -> None:
+        end = TrajectoryPoint(
+            ["wrist"],
+            np.array([direction * distance]),
+            np.array([direction * (rate - offset)]),
+            time=1,
+        )
+        robot.check_timing([start, end], limits)
+
+    check(shift - offset**2)
+    with pytest.raises(TimingViolation, match=r"0\.\.1 wrist mean rate bound .*rad/s"):
+        check(shift + 2.0**-54)
