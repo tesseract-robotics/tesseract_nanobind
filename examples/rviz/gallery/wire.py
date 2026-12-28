@@ -13,6 +13,7 @@ SCENE = "/tesseract/scene"
 PATH = "/tesseract/path"
 TF = "/tf"
 JOINTS = "/tesseract/joint_states"
+TARGET = "/tesseract/target"
 
 
 def frame(link: str) -> str:

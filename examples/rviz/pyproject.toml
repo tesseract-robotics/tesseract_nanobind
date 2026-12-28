@@ -42,7 +42,7 @@ RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
 ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST"
 ROS_HOME = "$PIXI_PROJECT_ROOT/.ros"
 PYTHONDONTWRITEBYTECODE = "1"
-PYTHONPATH = "$PIXI_PROJECT_ROOT/../../scripts/demos"
+PYTHONPATH = "$PIXI_PROJECT_ROOT/../../scripts/demos:$PIXI_PROJECT_ROOT/../ros2_preview"
 TWC_SUPPORT_PATH = "$PIXI_PROJECT_ROOT/../../ws/src/tesseract_ros_workcell/twc_support"
 TESSERACT_NANOBIND_SAMPLE_CLOUD = "$PIXI_PROJECT_ROOT/../../docs/assets/sample.ply"
 
@@ -82,13 +82,14 @@ follow_untyped_imports = true
 # Jazzy generates unannotated message constructors and re-exports their classes.
 untyped_calls_exclude = [
     "builtin_interfaces.msg", "geometry_msgs.msg", "std_msgs.msg",
-    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg",
+    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg", "trajectory_msgs.msg",
+    "interactive_markers.interactive_marker_server.InteractiveMarkerServer",
     "rclpy.qos.QoSProfile", "rclpy.node.Node.destroy_node",
 ]
 
 [[tool.mypy.overrides]]
 module = [
     "builtin_interfaces.msg", "geometry_msgs.msg", "std_msgs.msg",
-    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg",
+    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg", "trajectory_msgs.msg",
 ]
 implicit_reexport = true
