@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <list>
 #include <unordered_set>
 #include <thread>
 #include <typeindex>
@@ -128,6 +129,27 @@ std::vector<std::shared_ptr<InFlightRun>>& in_flight_runs() {
     static auto* runs = new std::vector<std::shared_ptr<InFlightRun>>();
     return *runs;
 }
+
+// Node.run(context, executor) can submit a child graph in C++ without a Python
+// future. Its Python argument owns the pool until the synchronous call returns.
+// Register under the GIL so a worker creating an OMPL objective can find it.
+// Calls may share a pool and finish in any order, so each removes its own entry.
+struct DirectNodeRun {
+    using Pools = std::list<const tp::TaskflowTaskComposerExecutor*>;
+    static inline Pools pools;
+    Pools::iterator entry = pools.end();
+
+    explicit DirectNodeRun(const tp::TaskComposerExecutor* executor) {
+        if (const auto* pool = dynamic_cast<const tp::TaskflowTaskComposerExecutor*>(executor))
+            entry = pools.insert(pools.end(), pool);
+    }
+    DirectNodeRun(const DirectNodeRun&) = delete;
+    DirectNodeRun& operator=(const DirectNodeRun&) = delete;
+    ~DirectNodeRun() {
+        if (entry != pools.end())
+            pools.erase(entry);
+    }
+};
 
 // Drop the runs that have finished, releasing their node and executor.
 void free_finished_runs() {
@@ -470,6 +492,9 @@ NB_MODULE(task_composer, m) {
     // Called with the GIL when a Python OMPL objective is created. Its search
     // threads need to know which pool is waiting for them, even across composers.
     m.def("_current_worker_executor", []() -> nb::object {
+        for (const auto* pool : DirectNodeRun::pools)
+            if (pool->isWorkerThread())
+                return python_object(*pool);
         for (const auto& run : in_flight_runs()) {
             const auto* pool = dynamic_cast<const tp::TaskflowTaskComposerExecutor*>(run->runner);
             if (pool != nullptr && pool->isWorkerThread())
@@ -784,6 +809,8 @@ NB_MODULE(task_composer, m) {
         // taken as a shared_ptr because graph runs call shared_from_this on it.
         .def("run", [](const tp::TaskComposerNode& self, std::shared_ptr<tp::TaskComposerContext> context,
                        tp::TaskComposerExecutor* executor) {
+            // Reacquire the GIL before unregistering the pool, including on exceptions.
+            const DirectNodeRun run(executor);
             nb::gil_scoped_release release;
             if (executor == nullptr)
                 return self.run(*context);
