@@ -52,7 +52,7 @@ from tesseract_robotics.command_language import (
     StateWaypointPoly,
 )
 from tesseract_robotics.common import Isometry3d, ManipulatorInfo
-from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning._joint_vectors import joint_array, joint_order, joint_vector
 from tesseract_robotics.planning.errors import EmptyProgramError, InvalidTargetError
 from tesseract_robotics.planning.transforms import Pose
 
@@ -201,7 +201,7 @@ class JointTarget:
     profile: str | None = None
 
     def __post_init__(self) -> None:
-        self.positions = np.asarray(self.positions, dtype=np.float64)
+        self.positions = joint_array(self.positions)
 
     def to_waypoint(self, joint_names: list[str] | None = None) -> JointWaypoint:
         """
@@ -245,11 +245,11 @@ class StateTarget:
     profile: str | None = None
 
     def __post_init__(self) -> None:
-        self.positions = np.asarray(self.positions, dtype=np.float64)
+        self.positions = joint_array(self.positions)
         if self.velocities is not None:
-            self.velocities = np.asarray(self.velocities, dtype=np.float64)
+            self.velocities = joint_array(self.velocities)
         if self.accelerations is not None:
-            self.accelerations = np.asarray(self.accelerations, dtype=np.float64)
+            self.accelerations = joint_array(self.accelerations)
 
     def to_waypoint(self, joint_names: list[str] | None = None) -> StateWaypoint:
         """Convert to low-level StateWaypoint."""

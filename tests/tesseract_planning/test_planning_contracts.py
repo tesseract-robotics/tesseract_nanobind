@@ -32,6 +32,7 @@ from tesseract_robotics.planning.errors import (
     InvalidArrayShapeError,
     InvalidEnvironmentError,
     InvalidProfileArgumentError,
+    InvalidTargetError,
     InvalidThreadCountError,
     JointCountMismatchError,
     NoDefaultProfilesError,
@@ -64,6 +65,15 @@ class TestPoseOverloads:
         np.testing.assert_array_equal(Pose.from_xyz(1, 2, 3).translation, [1, 2, 3])
         np.testing.assert_array_equal(translation([1, 2, 3]).translation, [1, 2, 3])
         np.testing.assert_array_equal(translation(1, 2, 3).translation, [1, 2, 3])
+
+    def test_masked_pose_components(self):
+        xyz = np.ma.array([1.0, 2.0, 3.0], mask=False)
+        np.testing.assert_array_equal(Pose.from_xyz(xyz).translation, xyz.data)
+        xyz[1] = np.ma.masked
+        with pytest.raises(InvalidTargetError, match="masked"):
+            Pose.from_xyz_quat(xyz, [0, 0, 0, 1])
+        with pytest.raises(InvalidTargetError, match="masked"):
+            Pose.from_matrix_position(np.ma.array(np.eye(3), mask=True), xyz.data)
 
     def test_from_xyz_validates_shape(self):
         with pytest.raises(InvalidArrayShapeError, match="Position"):

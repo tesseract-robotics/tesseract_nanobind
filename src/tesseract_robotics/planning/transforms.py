@@ -47,7 +47,12 @@ from tesseract_robotics.common import (
     Quaterniond,
     Translation3d,
 )
-from tesseract_robotics.planning.errors import DegenerateRotationError, InvalidArrayShapeError
+from tesseract_robotics.planning._joint_vectors import has_masked_values
+from tesseract_robotics.planning.errors import (
+    DegenerateRotationError,
+    InvalidArrayShapeError,
+    InvalidTargetError,
+)
 
 # Denominator floor for `.normalized()`-style operations. Below this
 # magnitude, float64 division by `.norm()` (Eigen's `.normalized()` or the
@@ -267,6 +272,8 @@ class Pose(Isometry3d):
             InvalidArrayShapeError: `rotation` is not 3x3 or `position` has no 3 elements.
             NotRotationError: `rotation` fails the rotation check, including reflections.
         """
+        if has_masked_values(rotation):
+            raise InvalidTargetError("Rotation contains a masked entry")
         R = np.asarray(rotation, dtype=np.float64)
         if R.shape != (3, 3):
             raise InvalidArrayShapeError(f"Rotation must be 3x3, got {R.shape}")
@@ -499,6 +506,8 @@ def rotation_from_axis_angle(*args) -> Pose:  # pyright: ignore[reportInconsiste
 
 def _vector(value: ArrayLike, size: int, what: str) -> tuple[float, ...]:
     """`value` as a flat tuple of `size` floats."""
+    if has_masked_values(value):
+        raise InvalidTargetError(f"{what} contains a masked entry")
     arr = np.asarray(value, dtype=np.float64).ravel()
     if arr.shape != (size,):
         raise InvalidArrayShapeError(f"{what} must have {size} elements, got {arr.shape}")

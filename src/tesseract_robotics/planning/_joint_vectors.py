@@ -29,15 +29,26 @@ type JointValueMapping = (
 REAL_DTYPE_KINDS = "fiu"
 
 
-def require_unmasked_joint_values(values: object) -> None:
-    """Reject missing measurements before NumPy can expose their backing values."""
+def has_masked_values(values: object) -> bool:
+    """Check arrays, rows and individual scalars before NumPy exposes backing data."""
     if np.ma.is_masked(values):
+        return True
+    if isinstance(values, np.ndarray):
+        return values.dtype.kind == "O" and any(has_masked_values(v) for v in values.flat)
+    if isinstance(values, Sequence) and not isinstance(values, str | bytes):
+        return any(has_masked_values(v) for v in values)
+    return False
+
+
+def require_unmasked_joint_values(values: object) -> None:
+    if has_masked_values(values):
         raise JointValueTypeError("Joint values contain a masked entry")
-    # A sequence can contain masked scalars, or whole masked rows in a batch.
-    if isinstance(values, Sequence):
-        for index, value in enumerate(values):
-            if np.ma.is_masked(value):
-                raise JointValueTypeError(f"Joint values at index {index} contain a masked entry")
+
+
+def joint_array(values: ArrayLike) -> NDArray[np.float64]:
+    """Convert before the joint names or final shape are known."""
+    require_unmasked_joint_values(values)
+    return np.asarray(values, dtype=np.float64)
 
 
 def _joint_columns(names: Sequence[str | JointId]) -> dict[str, int]:
@@ -79,8 +90,7 @@ def joint_order(
 
 def joint_samples(values: ArrayLike, field: str, names: list[str]) -> NDArray[np.float64]:
     """Read one sample per joint, retaining nonfinite measurements for inspection."""
-    require_unmasked_joint_values(values)
-    vector = np.asarray(values, dtype=np.float64)
+    vector = joint_array(values)
     if vector.shape != (len(names),):
         raise JointCountMismatchError(
             f"Expected one value per joint for {field} ({len(names)}), got {vector.shape}"
