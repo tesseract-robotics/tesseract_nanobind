@@ -46,9 +46,13 @@ to update the robot.
 `RobotState` copies the names and each supplied array, so you can reuse input
 buffers immediately. Positions, velocities and accelerations are stored as
 independent `float64` vectors of shape `(len(joint_names),)`. Omitted velocities
-and accelerations remain `None`. Each joint needs a unique name and one finite,
-unmasked value per supplied vector. Duplicate names raise `DuplicateJointError`
-because a lookup and a dictionary must agree on each joint's position.
+and accelerations remain `None`. Each joint needs a unique name and one unmasked
+value per supplied vector. Duplicate names raise `DuplicateJointError` because
+a lookup and a dictionary must agree on each joint's position.
+
+A snapshot preserves `NaN` and infinite readings for diagnosis. To check contacts
+when a stored joint position is nonfinite, supply a finite override for that joint.
+The query leaves the stored reading unchanged.
 
 ### MotionProgram
 

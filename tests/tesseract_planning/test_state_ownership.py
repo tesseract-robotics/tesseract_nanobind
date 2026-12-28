@@ -10,7 +10,6 @@ from tesseract_robotics.planning.errors import (
     DuplicateJointError,
     JointCountMismatchError,
     JointValueTypeError,
-    NonFiniteJointValueError,
 )
 
 
@@ -30,8 +29,15 @@ def test_copy_cannot_turn_a_missing_measurement_into_a_position() -> None:
     missing = np.ma.array([0.25, -0.5], mask=[False, True])
     with pytest.raises(JointValueTypeError, match="masked"):
         RobotState(["joint_1", "joint_2"], missing)
-    with pytest.raises(NonFiniteJointValueError, match="joint_velocities"):
-        RobotState(["joint_1"], np.zeros(1), joint_velocities=np.array([np.nan]))
+
+
+def test_snapshot_retains_nonfinite_readings_for_diagnosis() -> None:
+    sample = np.array([np.nan, np.inf, -np.inf])
+    state = RobotState(["joint_1"], sample[:1], sample[1:2], sample[2:])
+    sample.fill(0.0)
+    assert np.isnan(state["joint_1"])
+    assert state.joint_velocities is not None and np.isposinf(state.joint_velocities[0])
+    assert state.joint_accelerations is not None and np.isneginf(state.joint_accelerations[0])
 
 
 @pytest.mark.parametrize("shape", [(1,), (2, 1)])
