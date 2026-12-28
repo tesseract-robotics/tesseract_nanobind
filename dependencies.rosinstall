@@ -17,10 +17,11 @@
     # octrees and leaf names in every octree contact (#492, tesseract#1356), Bullet's one-element
     # pools, its active list applied to links added after it, its error naming a link that cannot
     # be swept, FCL checking a pair in the order of its links, and #1459's tolerance for octree
-    # leaves, + regression tests. Also carries #1467 for empty Bullet Simple queries.
-    # Branch fix/nanobind-bullet-simple-empty on the fork.
+    # leaves, + regression tests. Also carries #1467 for empty Bullet Simple queries
+    # and #1468 for replacing active links and borrowing the original geometry.
+    # Branch fix/nanobind-replacement-629 on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: e3727705fa3ab44d0235e02bffb382d39a6dd315
+    version: 1dbf56d87f59989f697b577163cb2cafea75408a
 - git:
     local-name: tesseract_planning
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
@@ -79,6 +80,9 @@
     # planes and fields active but unswept, a large relative turn split into parts, and coal's
     # merged traversal counters read through coal/traversal_stats.h. Independent discrete
     # queries use tesseract-robotics/tesseract_collision_coal#56 on top of that stack.
-    # Branch feat/coal-independent-queries-nb-567 on the fork.
+    # Also carries mesh query guards, narrowphase counters (#57), swept plane
+    # witnesses (#58) and replacement membership (#59). The fork-only
+    # collision_traversal option is retired and rejected by both factories.
+    # Branch fix/wheel-query-guards-484 on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: 0ec37ea7877bce4a7865afcacde6eb9bd3506508
+    version: f194d4ff4742fbbb88c0d9c119692f54dba85221
