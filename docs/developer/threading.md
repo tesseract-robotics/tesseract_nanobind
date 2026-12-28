@@ -350,6 +350,11 @@ Tests: `tests/tesseract_task_composer/test_output_handler_deadlocks.py`
 A Python callback that starts a nonempty `plan_each()` on its own executor could
 occupy the last worker while waiting for a batch slot. The call raises
 `PlanEachFromWorkerError` before submitting work, even across composers sharing a pool.
+An OMPL search can call Python on another thread while the worker waits. Its
+objective records the originating pool when the worker creates it. During cost
+or satisfaction callbacks the same check applies to that pool. This guard
+covers direct reentry during a synchronous plan. It does not detect cycles
+across multiple pools. Finish low-level runs before interpreter shutdown.
 Native child graphs can still run on that pool because their waiting workers help
 execute the graph.
 

@@ -467,6 +467,17 @@ NB_MODULE(task_composer, m) {
     nb::module_::import_("tesseract_robotics.collision");
     nb::module_::import_("tesseract_robotics.environment");
 
+    // Called with the GIL when a Python OMPL objective is created. Its search
+    // threads need to know which pool is waiting for them, even across composers.
+    m.def("_current_worker_executor", []() -> nb::object {
+        for (const auto& run : in_flight_runs()) {
+            const auto* pool = dynamic_cast<const tp::TaskflowTaskComposerExecutor*>(run->runner);
+            if (pool != nullptr && pool->isWorkerThread())
+                return run->executor ? nb::cast(run->executor) : run->owner;
+        }
+        return nb::none();
+    });
+
     // ========== TaskComposerPortMap ==========
     // Replaces TaskComposerKeys (tesseract_planning #760): port name -> storage key, or a list of keys.
     // nanobind never converts a str to vector<string>, so the two `set` overloads dispatch on

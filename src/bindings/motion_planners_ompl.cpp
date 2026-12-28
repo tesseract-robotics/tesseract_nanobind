@@ -133,6 +133,17 @@ public:
     }
 };
 
+// The outer Taskflow worker joins OMPL's searches. Record its pool on the
+// search thread only for the duration of a call into the Python objective.
+// The objective owns the reference. Changing the borrowed handle needs no GIL.
+thread_local nb::handle objective_pool;
+
+struct ObjectiveScope {
+    nb::handle previous = objective_pool;
+    explicit ObjectiveScope(nb::handle pool) { objective_pool = pool; }
+    ~ObjectiveScope() { objective_pool = previous; }
+};
+
 // The profile hook returns a unique_ptr, but an objective built in Python is shared with
 // Python (and with any MultiOptimizationObjective holding it). This owns one share and
 // forwards every virtual, so the planner sees the Python objective's behaviour. The share's
@@ -140,7 +151,8 @@ public:
 class SharedOptimizationObjective : public ob::OptimizationObjective {
 public:
     explicit SharedOptimizationObjective(std::shared_ptr<ob::OptimizationObjective> inner)
-        : ob::OptimizationObjective(inner->getSpaceInformation()), inner_(std::move(inner)) {
+        : ob::OptimizationObjective(inner->getSpaceInformation()), inner_(std::move(inner)),
+          pool_(nb::module_::import_("tesseract_robotics.task_composer").attr("_current_worker_executor")()) {
         description_ = inner_->getDescription();
         threshold_ = inner_->getCostThreshold();
         if (inner_->hasCostToGoHeuristic()) {
@@ -150,13 +162,27 @@ public:
         }
     }
 
-    bool isSatisfied(ob::Cost c) const override { return inner_->isSatisfied(c); }
+    ~SharedOptimizationObjective() override {
+        nb::gil_scoped_acquire acquire;
+        pool_.reset();
+    }
+
+    bool isSatisfied(ob::Cost c) const override {
+        const ObjectiveScope scope(pool_);
+        return inner_->isSatisfied(c);
+    }
     bool isCostBetterThan(ob::Cost c1, ob::Cost c2) const override { return inner_->isCostBetterThan(c1, c2); }
     bool isCostEquivalentTo(ob::Cost c1, ob::Cost c2) const override { return inner_->isCostEquivalentTo(c1, c2); }
     bool isFinite(ob::Cost cost) const override { return inner_->isFinite(cost); }
     ob::Cost betterCost(ob::Cost c1, ob::Cost c2) const override { return inner_->betterCost(c1, c2); }
-    ob::Cost stateCost(const ob::State* s) const override { return inner_->stateCost(s); }
-    ob::Cost motionCost(const ob::State* s1, const ob::State* s2) const override { return inner_->motionCost(s1, s2); }
+    ob::Cost stateCost(const ob::State* s) const override {
+        const ObjectiveScope scope(pool_);
+        return inner_->stateCost(s);
+    }
+    ob::Cost motionCost(const ob::State* s1, const ob::State* s2) const override {
+        const ObjectiveScope scope(pool_);
+        return inner_->motionCost(s1, s2);
+    }
     ob::Cost controlCost(const ompl::control::Control* c, unsigned int steps) const override {
         return inner_->controlCost(c, steps);
     }
@@ -167,11 +193,17 @@ public:
     ob::Cost initialCost(const ob::State* s) const override { return inner_->initialCost(s); }
     ob::Cost terminalCost(const ob::State* s) const override { return inner_->terminalCost(s); }
     bool isSymmetric() const override { return inner_->isSymmetric(); }
-    ob::Cost averageStateCost(unsigned int numStates) const override { return inner_->averageStateCost(numStates); }
+    // Both sampling a mean and EIT* estimating a motion dispatch stateCost on
+    // the inner objective directly, bypassing this wrapper's stateCost.
+    ob::Cost averageStateCost(unsigned int numStates) const override {
+        const ObjectiveScope scope(pool_);
+        return inner_->averageStateCost(numStates);
+    }
     ob::Cost motionCostHeuristic(const ob::State* s1, const ob::State* s2) const override {
         return inner_->motionCostHeuristic(s1, s2);
     }
     ob::Cost motionCostBestEstimate(const ob::State* s1, const ob::State* s2) const override {
+        const ObjectiveScope scope(pool_);
         return inner_->motionCostBestEstimate(s1, s2);
     }
     ob::InformedSamplerPtr allocInformedStateSampler(const ob::ProblemDefinitionPtr& probDefn,
@@ -182,6 +214,7 @@ public:
 
 private:
     std::shared_ptr<ob::OptimizationObjective> inner_;
+    nb::object pool_;
 };
 
 // Python subclasses of OMPLRealVectorMoveProfile override
@@ -217,6 +250,9 @@ public:
 
 NB_MODULE(_motion_planners_ompl, m) {
     m.doc() = "tesseract_motion_planners_ompl Python bindings";
+
+    m.def("isObjectiveCallbackFor", [](nb::handle executor) { return objective_pool.is(executor); },
+          "executor"_a, "Whether this OMPL objective callback is running for the given Taskflow executor.");
 
     // Import Profile type from tesseract_command_language for cross-module inheritance
     auto cl_module = nb::module_::import_("tesseract_robotics.command_language");
