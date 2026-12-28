@@ -9,6 +9,10 @@ from tesseract_robotics.state_solver import SceneState
 from tf2_msgs.msg import TFMessage
 
 WORLD = "world"
+SCENE = "/tesseract/scene"
+PATH = "/tesseract/path"
+TF = "/tf"
+JOINTS = "/tesseract/joint_states"
 
 
 def frame(link: str) -> str:

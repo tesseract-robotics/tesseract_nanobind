@@ -14,7 +14,7 @@ from visualization_msgs.msg import MarkerArray
 
 from .playback import Seconds, Timeline
 from .visuals import geometry, paths
-from .wire import joints, transforms
+from .wire import JOINTS, PATH, SCENE, TF, joints, transforms
 
 # Match the configured RViz redraw rate. No queue of past poses is needed.
 FRAME_PERIOD_S = 1 / 30
@@ -33,10 +33,10 @@ class Display:
         self.node = node
         self.timeline = timeline
         retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.scene = node.create_publisher(MarkerArray, "/tesseract/scene", retained)
-        self.path = node.create_publisher(MarkerArray, "/tesseract/path", retained)
-        self.tf = node.create_publisher(TFMessage, "/tf", 1)
-        self.state = node.create_publisher(JointState, "/tesseract/joint_states", 1)
+        self.scene = node.create_publisher(MarkerArray, SCENE, retained)
+        self.path = node.create_publisher(MarkerArray, PATH, retained)
+        self.tf = node.create_publisher(TFMessage, TF, 1)
+        self.state = node.create_publisher(JointState, JOINTS, 1)
         self.scene.publish(geometry(timeline.scene.env, directory))
         self.path.publish(paths(timeline.scene))
 
