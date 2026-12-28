@@ -150,7 +150,9 @@ def _linear_ramps(
         )
 
 
-def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPLimits) -> None:
+def check_tcp(
+    env: Environment, names: list[str], rows: list[_Sample], sources: list[range], cap: TCPLimits
+) -> None:
     if not isinstance(cap, TCPLimits) or not isinstance(cap.frame, ManipulatorInfo):
         raise InvalidTimingError("TCP limits require a ManipulatorInfo")
     frame = cap.frame
@@ -166,8 +168,9 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
     twists: list[_WorkingFrameTwist | None] = []
     for i, row in enumerate(rows):
         if not np.isfinite(poses[i].matrix).all():
-            raise InvalidTimingError(f"Nonfinite {name} pose at sample {i}")
-        twists.append(_sample_twist(kin, row, cap, f"{i}..{i} {name} sample"))
+            raise InvalidTimingError(f"Nonfinite {name} pose at sample {sources[i][0]}")
+        where = f"{sources[i][0]}..{sources[i][-1]} {name} sample"
+        twists.append(_sample_twist(kin, row, cap, where))
 
     if cap.acceleration_m_s2 is not None and len(rows) == 2 and all(v is None for v in twists):
         raise UnsupportedTimingError(f"{name} acceleration needs a velocity or three positions")
@@ -179,7 +182,7 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
         dt = Seconds(rows[i + 1].time_s - rows[i].time_s)
         delta = right.translation - left.translation
         mean = delta / dt
-        interval = f"{i}..{i + 1} {name}"
+        interval = f"{sources[i][-1]}..{sources[i + 1][0]} {name}"
         first, last = twists[i], twists[i + 1]
         _check(interval + " chord speed bound", math.hypot(*mean), cap.speed_m_s, "m/s")
         if cap.acceleration_m_s2 is not None:
@@ -191,7 +194,7 @@ def check_tcp(env: Environment, names: list[str], rows: list[_Sample], cap: TCPL
                 span = rows[i + 1].time_s - rows[i - 1].time_s
                 bound = 2 * math.hypot(*(mean - previous_mean)) / span
                 _check(
-                    f"{i - 1}..{i + 1} {name} acceleration bound",
+                    f"{sources[i - 1][-1]}..{sources[i + 1][0]} {name} acceleration bound",
                     bound,
                     cap.acceleration_m_s2,
                     "m/s²",
