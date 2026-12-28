@@ -62,6 +62,7 @@ from tesseract_robotics.planning._goals import check_goals
 from tesseract_robotics.planning._joint_vectors import (
     JointValueMapping,
     _joint_columns,
+    joint_array,
     joint_samples,
     named_joint_values,
 )
@@ -445,7 +446,7 @@ class Robot:
             ValueError: `joint_positions` does not have one value per joint of the group.
         """
         group = self.env.getJointGroup(group_name)
-        joint_positions = np.asarray(joint_positions, dtype=np.float64)
+        joint_positions = joint_array(joint_positions)
 
         poses = group.calcFwdKin(joint_positions)
 
@@ -532,7 +533,7 @@ class Robot:
         if seed is None:
             seed = self.get_state([jid.name() for jid in group.getJointIds()]).joint_positions
         else:
-            seed = np.asarray(seed, dtype=np.float64)
+            seed = joint_array(seed)
 
         # Get working frame from group
         working_frame = group.getBaseLinkId()

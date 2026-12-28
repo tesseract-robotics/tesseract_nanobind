@@ -15,6 +15,7 @@ from tesseract_robotics.planning.errors import (
     JointNamesRequiredError,
     JointNamesTypeError,
     JointNotFoundError,
+    JointValueTypeError,
     NonFiniteJointValueError,
 )
 from tests.planning_validity import JOINT_GOAL_TOL_RAD, CartesianGoal, assert_trajectory_valid
@@ -100,6 +101,38 @@ def test_target_overrides_program_without_detaching_derivatives_from_axes() -> N
     assert state.getTime() == time_s
     assert target.names == names[1:] + names[:1]
     np.testing.assert_array_equal(target.positions, positions[1:] + positions[:1])
+
+
+@pytest.mark.parametrize("target", [JointTarget, StateTarget])
+def test_masked_position(target: type[JointTarget] | type[StateTarget]) -> None:
+    q = np.ma.array([WAIST_TURN_RAD], mask=False)
+    np.testing.assert_array_equal(target(q).to_waypoint(["waist"]).getPosition(), q.data)
+    q.mask = True
+    with pytest.raises(JointValueTypeError, match="masked"):
+        target(q)
+
+
+@pytest.mark.parametrize("field", ["velocities", "accelerations"])
+def test_masked_derivative(field: str) -> None:
+    sample = np.ma.array([-1.5], mask=False)
+    target = StateTarget([WAIST_TURN_RAD], **{field: sample})
+    waypoint = target.to_waypoint(["waist"])
+    actual = waypoint.getVelocity() if field == "velocities" else waypoint.getAcceleration()
+    np.testing.assert_array_equal(actual, sample.data)
+    sample.mask = True
+    with pytest.raises(JointValueTypeError, match="masked"):
+        StateTarget([WAIST_TURN_RAD], **{field: sample})
+
+
+def test_masked_kinematics_inputs(robot: Robot) -> None:
+    q = np.ma.array(np.zeros(len(robot.get_joint_names(GROUP))), mask=False)
+    pose = robot.fk(GROUP, q, FLANGE)
+    assert robot.ik(GROUP, pose, FLANGE, seed=q).shape == q.shape
+    q[0] = np.ma.masked
+    with pytest.raises(JointValueTypeError, match="masked"):
+        robot.fk(GROUP, q, FLANGE)
+    with pytest.raises(JointValueTypeError, match="masked"):
+        robot.ik(GROUP, pose, FLANGE, seed=q)
 
 
 def test_unnamed_target_inherits_group_order() -> None:
