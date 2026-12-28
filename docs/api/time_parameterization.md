@@ -28,6 +28,10 @@ acceleration bound over all segments sets the ramps of one rest-to-rest profile.
 For example, a 1 rad turn at 1 rad/s and 2.5 rad/s² takes 1.4 s, including the
 two ramps. Changing only the linear limits cannot shorten that pure turn.
 
+Repeating a waypoint preserves its time, velocity and acceleration. A repeated
+final waypoint shares the exact profile duration. To command a dwell, specify
+the hold separately.
+
 These bounds apply along the modeled segments. Check the actual interpolation
 separately for curved TCP motion, changes of direction at corners and joint
 limits. A joint move with a stationary relative TCP has no TCP length to time.
