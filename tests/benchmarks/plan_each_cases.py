@@ -143,5 +143,5 @@ def benchmark_independent_plans(
     robot = make_scene()
     requests = CLEAR[:count]
     run = checked_planning_call(robot, pipeline, requests, batched=batched)
-    benchmark.extra_info.update(requests=count, workers=WORKERS, pipeline=pipeline)
+    benchmark.extra_info.update(requests_per_call=count, workers=WORKERS, pipeline=pipeline)
     benchmark_plans(benchmark, run)

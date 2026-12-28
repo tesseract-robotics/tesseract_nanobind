@@ -1,7 +1,8 @@
 """The fixed ABB planning report must account for every scalar and batch request."""
 
 import csv
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable
 from io import StringIO
 
 import numpy as np
@@ -28,6 +29,7 @@ from .test_planning_measurements import _Benchmark as _PedanticBenchmark
 
 REQUESTS = 3  # Keep a good slot on either side of the corrupted one.
 DETOUR_RAD = 0.1
+COLLECTION_SECONDS = 4
 
 
 class _Benchmark(_PedanticBenchmark):
@@ -99,6 +101,12 @@ def _inject(monkeypatch: pytest.MonkeyPatch, robot: Robot, fault: str) -> list[i
     def batch(*_args: object) -> list[PlanningResult]:
         return [solve() for _ in range(REQUESTS)]
 
+    def collect[Result](results: Iterable[Result]) -> deque[Result]:
+        nonlocal clock
+        collected = deque(results)
+        clock += COLLECTION_SECONDS * NANOSECONDS_PER_SECOND
+        return collected
+
     validate = plan_each_cases.validate_path
 
     def check(scene: Robot, result: PlanningResult, request: plan_each_cases.Request) -> None:
@@ -107,6 +115,7 @@ def _inject(monkeypatch: pytest.MonkeyPatch, robot: Robot, fault: str) -> list[i
         validate(scene, result, request)
 
     monkeypatch.setattr(planning_measurements, "perf_counter_ns", lambda: clock)
+    monkeypatch.setattr(planning_measurements, "deque", collect)
     monkeypatch.setattr(TaskComposer, "plan", solve)
     monkeypatch.setattr(TaskComposer, "plan_each", batch)
     monkeypatch.setattr(plan_each_cases, "validate_path", check)
@@ -134,8 +143,11 @@ def test_failed_middle_request_is_in_the_report(
     assert int(repeated["valid"]) == attempts - 1
     assert int(repeated["failures"]) == int(fault != "timeout")
     assert int(repeated["timeouts"]) == int(fault == "timeout")
+    wall_s = REQUESTS + COLLECTION_SECONDS
+    assert float(first["mean_wall_s"]) == float(repeated["mean_wall_s"]) == wall_s
+    assert float(repeated["elapsed_wall_s"]) == wall_s * plan_each_rows.REPEATS
     assert float(repeated["elapsed_solve_s"]) == attempts
-    assert repeated["valid_per_s"] == f"{(attempts - 1) / attempts:.2f}"
+    assert repeated["valid_per_s"] == f"{(attempts - 1) / (wall_s * plan_each_rows.REPEATS):.2f}"
     assert seen == list(range(REQUESTS)) * (plan_each_rows.REPEATS + 1)
 
 
@@ -147,8 +159,15 @@ def test_failed_middle_request_is_in_the_benchmark(
     with pytest.raises(PlanningBenchmarkError, match=r"round 2.*request 2.*first state"):
         benchmark_independent_plans(benchmark, "TrajOptPipeline", REQUESTS, batched)
     assert seen == list(range(REQUESTS)) * (DEFAULT_ROUNDS + 1)
-    assert benchmark.durations == [float(REQUESTS)] * DEFAULT_ROUNDS
-    assert benchmark.extra_info["valid_plans"] == DEFAULT_ROUNDS * REQUESTS - 1
+    wall_s = REQUESTS + COLLECTION_SECONDS
+    assert benchmark.durations == [float(wall_s)] * DEFAULT_ROUNDS
+    valid = DEFAULT_ROUNDS * REQUESTS - 1
+    assert benchmark.extra_info["valid_plans"] == valid
+    assert benchmark.extra_info["elapsed_solve_s"] == DEFAULT_ROUNDS * REQUESTS
+    assert benchmark.extra_info["elapsed_wall_s"] == DEFAULT_ROUNDS * wall_s
+    assert benchmark.extra_info["requests"] == DEFAULT_ROUNDS * REQUESTS
+    assert benchmark.extra_info["requests_per_call"] == REQUESTS
+    assert benchmark.extra_info["valid_plans_per_second"] == valid / (wall_s * DEFAULT_ROUNDS)
     assert benchmark.extra_info["failures"] == 1
     assert not benchmark.extra_info["plans_verified"]
 
@@ -164,3 +183,42 @@ def test_scalar_transport_error_does_not_invent_failed_siblings(
     assert benchmark.extra_info["attempts"] == DEFAULT_ROUNDS * REQUESTS
     assert benchmark.extra_info["valid_plans"] == DEFAULT_ROUNDS * REQUESTS - 1
     assert benchmark.extra_info["timeouts"] == 1
+
+
+def test_batch_timeout_preserves_both_csv_phases_without_inventing_slot_outcomes(
+    robot: Robot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    def batch(*_args: object) -> list[PlanningResult]:
+        nonlocal calls
+        calls += 1
+        # Abort the cold call and the second measured repeat, each before any return.
+        if calls in (1, 3):
+            raise TimeoutError("request 2")
+        return [_result(robot, start.positions, goal.positions) for start, goal in CLEAR[:REQUESTS]]
+
+    monkeypatch.setattr(
+        planning_measurements, "perf_counter_ns", lambda: calls * NANOSECONDS_PER_SECOND
+    )
+    monkeypatch.setattr(TaskComposer, "plan_each", batch)
+    output = StringIO()
+    with pytest.raises(PlanningBenchmarkError, match="first, round 1.*TimeoutError") as caught:
+        plan_each_rows.write_rows("TrajOptPipeline", REQUESTS, True, output, lambda: 10.0)
+    assert "repeated, round 2" in str(caught.value)
+    first, repeated = csv.DictReader(
+        output.getvalue().splitlines(), fieldnames=plan_each_rows.COLUMNS
+    )
+    for row in (first, repeated):
+        assert int(row["batch_exceptions"]) == int(row["batch_timeouts"]) == 1
+        assert int(row["unobserved_batch_slots"]) == REQUESTS
+        assert int(row["failures"]) == int(row["timeouts"]) == 0
+        assert float(row["mean_wall_s"]) == 1.0
+    assert int(first["requested"]) == REQUESTS
+    assert int(first["valid"]) == int(first["attempted"]) == 0
+    assert first["success_fraction"] == ""
+    observed = REQUESTS * (plan_each_rows.REPEATS - 1)
+    assert int(repeated["requested"]) == REQUESTS * plan_each_rows.REPEATS
+    assert int(repeated["attempted"]) == int(repeated["valid"]) == observed
+    assert float(repeated["success_fraction"]) == 1.0
+    assert repeated["valid_per_s"] == f"{observed / plan_each_rows.REPEATS:.2f}"

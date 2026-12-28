@@ -34,6 +34,11 @@ COLUMNS: Final = (
     "elapsed_solve_s",
     "success_fraction",
     "unchecked",
+    "requested",
+    "batch_exceptions",
+    "batch_timeouts",
+    "unobserved_batch_slots",
+    "elapsed_wall_s",
 )
 
 
@@ -53,9 +58,10 @@ def write_rows(
         case = f"{pipeline} {api}, {count} requests, {phase}"
         for index in range(1, rounds + 1):
             totals.measure(f"{case}, round {index}", run)
-        elapsed = totals.elapsed_ns / NANOSECONDS_PER_SECOND
-        if not totals.attempts or not elapsed:
-            raise PlanningBenchmarkError(f"{case}: no measurable attempts")
+        elapsed = totals.elapsed_wall_ns / NANOSECONDS_PER_SECOND
+        solve_time = totals.elapsed_ns / NANOSECONDS_PER_SECOND
+        if not elapsed:
+            raise PlanningBenchmarkError(f"{case}: no measurable wall time")
         writer.writerow(
             [
                 pipeline,
@@ -73,9 +79,14 @@ def write_rows(
                 f"{peak_mib():.1f}",
                 totals.failures,
                 totals.timeouts,
-                f"{elapsed:.9f}",
-                f"{totals.valid_plans / totals.attempts:.6f}",
+                f"{solve_time:.9f}",
+                f"{totals.valid_plans / totals.attempts:.6f}" if totals.attempts else "",
                 ", ".join(sorted(totals.unchecked)),
+                count * rounds,
+                totals.batch_exceptions,
+                totals.batch_timeouts,
+                totals.unobserved_batch_slots,
+                f"{elapsed:.9f}",
             ]
         )
         output.flush()
