@@ -2,9 +2,9 @@
 
 --8<-- "docs/demos/players/hero.html"
 
-Python bindings for [Tesseract](https://github.com/tesseract-robotics/tesseract), the
-ROS-Industrial motion planning framework. Load a robot, check collisions, solve kinematics and
-plan collision-free trajectories from Python, without ROS.
+Plan robot motion in Python with [Tesseract](https://github.com/tesseract-robotics/tesseract).
+Pass a trajectory to C++ in one NumPy call. [Compare Python and C++ timings](user-guide/batch-benchmarks.md)
+for kinematics, transforms, distance fields, collision checks and planning.
 { .tr-lede }
 
 `tesseract_robotics` binds the Tesseract C++ libraries module by module: the environment and
@@ -47,7 +47,8 @@ assert result.successful, result.message
 with TesseractViewer() as viewer:
     viewer.update_environment(robot.env)
     viewer.update_trajectory(result.raw_results)
-    input(f"{len(result.trajectory)} states, {result.trajectory[-1].time:.2f} s: open {viewer.url}, Enter quits")
+    print(f"{len(result.trajectory)} states over {result.trajectory[-1].time:.2f} seconds")
+    input(f"Open {viewer.url} in your browser. Press Enter here to quit.")
 ```
 
 `plan_freespace` runs the `TrajOptPipeline`: TrajOpt, a discrete collision check of every
