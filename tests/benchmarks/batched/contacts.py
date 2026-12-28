@@ -162,8 +162,12 @@ def _joints(workers: int) -> Calls:
 def contacts() -> Iterator[tuple[int, Case]]:
     config = get_tesseract_support_path() / "urdf" / "contact_manager_plugins.yaml"
     factory = ContactManagersPluginFactory(config, GeneralResourceLocator())
-    discrete = factory.createDiscreteContactManager("BulletDiscreteBVHManager")
-    continuous = factory.createContinuousContactManager("BulletCastBVHManager")
+    discrete = factory.createDiscreteContactManager(
+        factory.getDefaultDiscreteContactManagerPlugin()
+    )
+    continuous = factory.createContinuousContactManager(
+        factory.getDefaultContinuousContactManagerPlugin()
+    )
     _tracks(discrete)
     _tracks(continuous)
     rng = np.random.default_rng(SEED)
