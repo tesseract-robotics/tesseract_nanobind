@@ -593,6 +593,11 @@ class TaskComposerPipeline(TaskComposerGraph):
     def schema() -> tesseract_robotics.common.PropertyTree:
         """The config schema of a TaskComposerPipeline."""
 
+class ExecutorSelfWaitError(RuntimeError):
+    """
+    A Taskflow worker or an OMPL objective callback tried to wait for its own executor.
+    """
+
 class TaskflowTaskComposerExecutor(TaskComposerExecutor):
     @overload
     def __init__(self, name: str = 'TaskflowExecutor', num_threads: int = ...) -> None: ...
@@ -614,6 +619,11 @@ class TaskflowTaskComposerExecutor(TaskComposerExecutor):
 
     def isWorkerThread(self) -> bool:
         """Return whether the calling thread belongs to this executor."""
+
+    def waitForIdle(self) -> None:
+        """
+        Wait for all runs on this executor to finish, including Taskflow teardown. TaskComposerFuture.wait() waits for one result. Raises ExecutorSelfWaitError if a worker or OMPL objective callback would wait for itself.
+        """
 
     @staticmethod
     def schema() -> tesseract_robotics.common.PropertyTree:

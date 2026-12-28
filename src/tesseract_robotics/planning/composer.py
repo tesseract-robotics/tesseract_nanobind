@@ -250,8 +250,8 @@ DEFAULT_WARMUP_PIPELINES: Final = (
 # Name of the executor plugin the factory builds when no thread count is given.
 EXECUTOR_PLUGIN_NAME: Final = "TaskflowExecutor"
 
-# The executor exposes per-future waits only. Bound the delay before noticing another
-# completion to one millisecond, without spinning or holding the GIL between scans.
+# A pool-wide wait would also block on unrelated work. Bound the delay before noticing
+# another completion to one millisecond without spinning or holding the GIL between scans.
 _RESCAN_INTERVAL: Final = timedelta(milliseconds=1)
 
 

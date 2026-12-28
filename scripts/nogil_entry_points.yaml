@@ -58,6 +58,8 @@ task_composer:
       the context and node are converted before the release.
   TaskflowTaskComposerExecutor:
     run: Re-exposed TaskComposerExecutor.run; same reason.
+    waitForIdle: >-
+      Waits through Taskflow teardown. A worker or OMPL callback may need Python to finish.
 
 motion_planners:
   MotionPlanner:

@@ -138,6 +138,15 @@ public:
 // The objective owns the reference. Changing the borrowed handle needs no GIL.
 thread_local nb::handle objective_pool;
 
+// A synchronous solve started inside a Python objective blocks the same outer worker,
+// even when this search thread is not itself a Taskflow worker. Keep the pool alive
+// across the inner solve's search threads, beyond the caller's borrowed handle.
+nb::object calling_executor() {
+    if (objective_pool.is_valid() && !objective_pool.is_none())
+        return nb::borrow(objective_pool);
+    return nb::module_::import_("tesseract_robotics.task_composer").attr("_current_worker_executor")();
+}
+
 struct ObjectiveScope {
     nb::handle previous = objective_pool;
     explicit ObjectiveScope(nb::handle pool) { objective_pool = pool; }
@@ -152,7 +161,7 @@ class SharedOptimizationObjective : public ob::OptimizationObjective {
 public:
     explicit SharedOptimizationObjective(std::shared_ptr<ob::OptimizationObjective> inner)
         : ob::OptimizationObjective(inner->getSpaceInformation()), inner_(std::move(inner)),
-          pool_(nb::module_::import_("tesseract_robotics.task_composer").attr("_current_worker_executor")()) {
+          pool_(calling_executor()) {
         description_ = inner_->getDescription();
         threshold_ = inner_->getCostThreshold();
         if (inner_->hasCostToGoHeuristic()) {
