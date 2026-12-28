@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 import numpy as np
@@ -46,13 +47,11 @@ def _finite(value: float) -> bool:
         return False
 
 
-def _check(
-    where: str, value: float, limit: float | None, unit: str, *, abs_tol: float = 0.0
-) -> None:
+def _check(where: str, value: float, limit: float | None, unit: str) -> None:
     if limit is None:
         return
     if not math.isfinite(value) or (
-        value > limit and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF, abs_tol=abs_tol)
+        value > limit and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF)
     ):
         raise TimingViolation(f"{where} {value} {unit} exceeds {limit} {unit}")
 
@@ -80,6 +79,23 @@ def _check_signed_ramps(
             acceleration=acceleration,
             unit=unit,
         )
+
+
+def _exact_ramp_mean(
+    initial_rate: float,
+    final_rate: float,
+    dt: float,
+    acceleration: float,
+    velocity: float | None,
+) -> Fraction:
+    """Recompute a cancelling signed bound from the supplied binary values."""
+    first = Fraction(float(initial_rate))
+    last = Fraction(float(final_rate))
+    rise = Fraction(float(acceleration)) * Fraction(float(dt))
+    peak = (first + last + rise) / 2
+    if velocity is not None:
+        peak = min(peak, Fraction(float(velocity)))
+    return peak - ((peak - first) ** 2 + (peak - last) ** 2) / (2 * rise)
 
 
 def _check_ramps(
@@ -121,11 +137,20 @@ def _check_ramps(
     up = peak - initial_rate
     down = peak - final_rate
     deficit = (up * (up / rise) + down * (down / rise)) / 2
-    # The signed mean can cancel to zero. Scale roundoff to the rates before subtraction.
-    _check(
-        where + " mean rate bound",
-        progress / dt,
-        peak - deficit,
-        unit + "/s",
-        abs_tol=_RATE_ROUNDOFF * max(abs(peak), deficit),
-    )
+    mean = progress / dt
+    fastest = peak - deficit
+    scale = max(abs(peak), deficit)
+    # Cancellation can leave a signed mean whose relative tolerance is
+    # smaller than one ulp of the rates being subtracted. Only recompute
+    # when that roundoff can affect the decision. It grants no extra travel.
+    if (
+        _RATE_ROUNDOFF * abs(fastest) < math.ulp(scale)
+        and abs(mean - fastest) <= _RATE_ROUNDOFF * scale
+    ):
+        bound = _exact_ramp_mean(initial_rate, final_rate, dt, acceleration, velocity)
+        if Fraction(float(progress)) > bound * Fraction(float(dt)):
+            raise TimingViolation(
+                f"{where} mean rate bound {mean} {unit}/s exceeds {float(bound)} {unit}/s"
+            )
+        return
+    _check(where + " mean rate bound", mean, fastest, unit + "/s")
