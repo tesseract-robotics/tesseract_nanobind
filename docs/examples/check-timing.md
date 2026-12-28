@@ -31,14 +31,19 @@ except TimingViolation as error:
 
 ## What a successful check means
 
-Supply strictly increasing, nonnegative times in seconds and positive
-magnitudes for speed and acceleration on every named axis. Use `"rad"` for
-rotary axes and `"m"` for slides. The checker aligns positions and any supplied
-velocities and accelerations by joint name at each sample. It uses the limits
-you passed. It does not impose extra limits from the robot model.
+Times are nonnegative seconds and must never decrease. Supply at least two
+distinct instants and positive speed and acceleration limits on every named axis.
+Use `"rad"` for rotary axes and `"m"` for slides. The checker aligns positions and
+any supplied velocities and accelerations by joint name at each sample. It uses
+the limits you passed. It does not impose extra limits from the robot model.
 
+- **Segment boundaries.** Two segments can share a moving state at the same
+  instant. For times `[0, 1, 1, 2]` the two samples at 1 s must agree exactly
+  on named positions, velocities and accelerations. A missing derivative differs
+  from a supplied zero. The checker uses one instant for the bounds across the
+  boundary and keeps the original sample indices in diagnostics.
 - **Samples.** Supplied velocities and accelerations must respect the caps.
-  Equal consecutive joint configurations denote a stationary dwell with
+  Equal joint configurations over a positive interval denote a stationary dwell with
   zero endpoint velocities and accelerations. Those samples also establish
   rest for the TCP checks. The time available to move excludes the wait.
   Elsewhere, omitted derivatives are unknown.
