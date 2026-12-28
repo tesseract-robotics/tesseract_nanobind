@@ -37,6 +37,19 @@ contacts = robot.contacts({"joint_1": 0.2})
 env = robot.env
 ```
 
+### RobotState
+
+`Robot.get_state(names)` returns a writable snapshot in the requested order.
+Editing it leaves the robot and other snapshots unchanged. Use `robot.set_joints(...)`
+to update the robot.
+
+`RobotState` copies the names and each supplied array, so you can reuse input
+buffers immediately. Positions, velocities and accelerations are stored as
+independent `float64` vectors of shape `(len(joint_names),)`. Omitted velocities
+and accelerations remain `None`. Each joint needs a unique name and one finite,
+unmasked value per supplied vector. Duplicate names raise `DuplicateJointError`
+because a lookup and a dictionary must agree on each joint's position.
+
 ### MotionProgram
 
 Builder for motion sequences. Chain `.move_to(...)` calls with `JointTarget`,

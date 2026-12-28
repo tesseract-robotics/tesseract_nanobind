@@ -59,7 +59,12 @@ from tesseract_robotics.environment import (
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.planning._contact_batches import contacts_each as _contacts_each
 from tesseract_robotics.planning._goals import check_goals
-from tesseract_robotics.planning._joint_vectors import JointValueMapping, named_joint_values
+from tesseract_robotics.planning._joint_vectors import (
+    JointValueMapping,
+    _joint_columns,
+    joint_vector,
+    named_joint_values,
+)
 from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery, Metres
 from tesseract_robotics.planning.composer import PlanningResult, TrajectoryPoint
 from tesseract_robotics.planning.errors import (
@@ -67,7 +72,6 @@ from tesseract_robotics.planning.errors import (
     EnvironmentInitError,
     IKNoSolutionError,
     InvalidEnvironmentError,
-    JointCountMismatchError,
     JointNotFoundError,
     ResourceNotFoundError,
     UninitializedEnvironmentError,
@@ -97,7 +101,11 @@ class RobotState:
             optional
 
     Raises:
-        JointCountMismatchError: `joint_positions` and `joint_names` differ in length.
+        DuplicateJointError: A joint occurs more than once.
+        JointNamesTypeError: A joint name is empty or invalid.
+        JointCountMismatchError: Expected one value per joint in each 1-D array.
+        JointValueTypeError: A sample is masked.
+        NonFiniteJointValueError: A sample is NaN or infinite.
     """
 
     joint_names: list[str]
@@ -106,17 +114,18 @@ class RobotState:
     joint_accelerations: np.ndarray | None = None
 
     def __post_init__(self) -> None:
-        """Convert arrays to numpy float64 for C++ interop and check their lengths."""
-        self.joint_positions = np.asarray(self.joint_positions, dtype=np.float64)
-        if self.joint_positions.shape != (len(self.joint_names),):
-            raise JointCountMismatchError(
-                f"{len(self.joint_names)} joint names but joint_positions has shape "
-                f"{self.joint_positions.shape}"
-            )
+        """Copy joint names and values, converting the arrays to float64 for C++ interop."""
+        names = list(_joint_columns(self.joint_names))
+        self.joint_names = names
+        self.joint_positions = joint_vector(self.joint_positions, "joint_positions", names).copy()
         if self.joint_velocities is not None:
-            self.joint_velocities = np.asarray(self.joint_velocities, dtype=np.float64)
+            self.joint_velocities = joint_vector(
+                self.joint_velocities, "joint_velocities", names
+            ).copy()
         if self.joint_accelerations is not None:
-            self.joint_accelerations = np.asarray(self.joint_accelerations, dtype=np.float64)
+            self.joint_accelerations = joint_vector(
+                self.joint_accelerations, "joint_accelerations", names
+            ).copy()
 
     def as_dict(self) -> dict[str, float]:
         """Return joint positions as {name: position} dictionary."""
@@ -323,7 +332,10 @@ class Robot:
             joint_names: Specific joints to query (all if None)
 
         Returns:
-            Current robot state
+            A writable snapshot independent of the robot and the supplied names.
+
+        Raises:
+            DuplicateJointError: A requested joint occurs more than once.
         """
         env_state = self.env.getState()
 
