@@ -7,12 +7,16 @@ import pytest
 
 from tesseract_robotics import environment
 from tesseract_robotics.collision import CollisionCheckConfig, CollisionEvaluatorType
-from tesseract_robotics.common import DuplicateJointError, JointId
+from tesseract_robotics.common import DuplicateJointError, Isometry3d, JointId, LinkId
 
 from ..contact_manager_backends import activate_manager, evaluator_cases
 from . import test_tesseract_environment
+from .test_check_trajectory import COLLIDING_STATE, NUM_STEPS
 
 _fresh_env: Callable[[], environment.Environment] = test_tesseract_environment._fresh_env
+_floating_arm_env: Callable[[], environment.Environment] = (
+    test_tesseract_environment._floating_arm_env
+)
 
 
 def test_batch_rejects_duplicate_names() -> None:
@@ -58,9 +62,39 @@ def test_trajectory_rejects_alias_before_moving_links(
     for link, pose in before.items():
         np.testing.assert_array_equal(manager.getCollisionObjectsTransform(link).matrix, pose)
 
-    subset = ["joint_a2", "joint_a1"]
-    result, _ = environment.checkTrajectory(manager, solver, subset, traj[:, :2], config)
+    # Recreate the seven-joint self-collision using just the two moving joints, in reverse order.
+    subset = ["joint_a4", "joint_a2"]
+    columns = [test_tesseract_environment._IIWA_JOINTS.index(name) for name in subset]
+    folded = np.linspace(np.zeros(len(subset)), COLLIDING_STATE[columns], NUM_STEPS)
+    result, contacts = environment.checkTrajectory(manager, solver, subset, folded, config)
     assert [joint.name() for joint in result.joint_ids] == subset
+    assert result.numContacts() > 0
+    assert any(step.count() > 0 for step in contacts)
+
+
+@pytest.mark.parametrize("names", [["arm_joint"], ["arm_joint", "arm_joint"]])
+def test_empty_floating_id_is_rejected_before_storing_arm_position(names: list[str]) -> None:
+    env = _floating_arm_env()
+    offset = Isometry3d.Identity().pretranslate([0.0, 0.0, 0.25])
+    env.setState({"arm_joint": -0.25}, {"float_joint": offset})
+    before = env.getState()
+    with pytest.raises(ValueError, match="unknown floating joint names: ''"):
+        env.setState(names, np.full(len(names), 0.5), {JointId(): Isometry3d.Identity()})
+    after = env.getState()
+    assert after.joints == before.joints
+    np.testing.assert_array_equal(
+        after.floating_joints["float_joint"].matrix, before.floating_joints["float_joint"].matrix
+    )
+
+
+def test_default_ids_are_reported_even_when_no_joint_rows_are_requested() -> None:
+    env = _fresh_env()
+    with pytest.raises(ValueError, match="unknown link ids: ''"):
+        env.link_transforms_batch(["joint_a1"], np.empty((0, 1)), [LinkId()])
+    with pytest.raises(KeyError, match="''"):
+        env.getCurrentJointValues([JointId()])
+    with pytest.raises(ValueError, match="unknown joint names: ''"):
+        env.getActiveLinkIds([JointId()])
 
 
 def test_set_state_rejects_alias_before_mutation() -> None:

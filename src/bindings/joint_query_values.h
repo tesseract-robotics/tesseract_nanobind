@@ -5,6 +5,14 @@
 #include <cmath>
 #include <unordered_map>
 
+// An empty diagnostic means every ID was known. A default JointId or LinkId
+// has an empty name and must still contribute to the diagnostic.
+inline void append_unknown_name(std::string& unknown, const std::string& name)
+{
+    if (!unknown.empty()) unknown += ", ";
+    unknown += name.empty() ? "''" : name;
+}
+
 [[noreturn]] inline void raise_joint_query_error(const char* type_name, const std::string& message)
 {
     // The bindings are separate extension modules. Use common's class even in GIL-released queries.
