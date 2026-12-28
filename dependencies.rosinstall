@@ -32,7 +32,7 @@
     # #862 supports nested graphs, isolates plugin configuration and provides an idle wait.
     # Branch feat/plan-each-and-tcp-timing on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 1290318dd38c0199265f2a817630d14356e35c92
+    version: 68244175e3727df1e2cade2ee019cd17a8cd5ce1
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check
