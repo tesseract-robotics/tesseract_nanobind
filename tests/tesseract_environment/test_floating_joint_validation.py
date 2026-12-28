@@ -1,4 +1,4 @@
-"""Nonfinite floating joints fail before a state query or partial update."""
+"""State queries and collision checks reject nonfinite floating-joint transforms."""
 
 from collections.abc import Callable
 
@@ -7,7 +7,7 @@ import pytest
 
 from tesseract_robotics.common import GeneralResourceLocator, NonFiniteJointValueError
 from tesseract_robotics.environment import Environment
-from tesseract_robotics.planning import Pose
+from tesseract_robotics.planning import Pose, Robot
 from tesseract_robotics.urdf import parseURDFString
 
 from .test_tesseract_environment import _FLOATING_ARM_URDF
@@ -36,9 +36,6 @@ def test_nonfinite_floating_joint_rejected(
         lambda: model.getState(joints, floating),
         lambda: model.getState(names, q, floating),
         lambda: model.getLinkTransforms(names, q, floating),
-        lambda: model.setState(floating),
-        lambda: model.setState(joints, floating),
-        lambda: model.setState(names, q, floating),
     ]
     if not isinstance(model, Environment):
         solver = model
@@ -47,13 +44,27 @@ def test_nonfinite_floating_joint_rejected(
                 lambda: solver.getState(q, floating),
                 lambda: solver.getJacobian(names, q, "arm", floating),
                 lambda: solver.getJacobian(q, "arm", floating),
-                lambda: solver.setState(q, floating),
             ]
         )
     for call in calls:
         with pytest.raises(NonFiniteJointValueError, match="joint 'float_joint' must be finite"):
             call()
     np.testing.assert_array_equal(model.getState().link_transforms["arm"].matrix, before)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_stored_nonfinite_pose_rejected_by_queries_and_contacts(
+    arm: Environment, value: float
+) -> None:
+    floating = {"float_joint": Pose.from_xyz(value, 0, 0)}
+    for model in (arm.getStateSolver(), arm):
+        model.setState({"arm_joint": 0.5}, floating)
+        stored = model.getState().floating_joints
+        assert not np.isfinite(stored["float_joint"].matrix).all()
+        with pytest.raises(NonFiniteJointValueError, match="float_joint"):
+            model.getState(stored)
+    with pytest.raises(NonFiniteJointValueError, match="float_joint"):
+        Robot(arm).contacts()
 
 
 def test_finite_floating_joint_is_used(arm: Environment) -> None:

@@ -89,13 +89,20 @@ void validate_joint_vector(const tsg::StateSolver& solver, const Eigen::Ref<cons
                                     ") != number of active joints (" + std::to_string(n_active) + ")");
 }
 
-void validate_floating_joints(const tsg::StateSolver& solver, const tc::JointIdTransformMap& floating_joint_values,
-                              const char* caller)
+void validate_floating_joint_ids(const tsg::StateSolver& solver, const tc::JointIdTransformMap& floating_joint_values,
+                                 const char* caller)
 {
     if (floating_joint_values.empty()) return;  // the common call: skip the id copy
     const std::string unknown = unknown_names(keys_of(floating_joint_values), solver.getFloatingJointIds());
     if (!unknown.empty())
         throw std::invalid_argument(std::string(caller) + ": unknown floating joint names: " + unknown);
+}
+
+// Keep raw state storage consistent with Environment.setState.
+void validate_floating_joints(const tsg::StateSolver& solver, const tc::JointIdTransformMap& floating_joint_values,
+                              const char* caller)
+{
+    validate_floating_joint_ids(solver, floating_joint_values, caller);
     require_finite_joint_transforms(floating_joint_values, caller);
 }
 
@@ -155,7 +162,7 @@ NB_MODULE(state_solver, m) {
                                   const tsg::SceneState::JointValues& joint_values,
                                   const tc::JointIdTransformMap& floating_joint_values) {
         validate_joint_names(self, keys_of(joint_values), "setState");
-        validate_floating_joints(self, floating_joint_values, "setState");
+        validate_floating_joint_ids(self, floating_joint_values, "setState");
         self.setState(joint_values, floating_joint_values);
     };
     const auto set_state_names_values = [](tsg::StateSolver& self,
@@ -163,7 +170,7 @@ NB_MODULE(state_solver, m) {
                                            const Eigen::Ref<const Eigen::VectorXd>& joint_values,
                                            const tc::JointIdTransformMap& floating_joint_values) {
         validate_names_values(self, joint_ids, joint_values, "setState");
-        validate_floating_joints(self, floating_joint_values, "setState");
+        validate_floating_joint_ids(self, floating_joint_values, "setState");
         self.setState(joint_ids, joint_values, floating_joint_values);
     };
 
@@ -174,12 +181,12 @@ NB_MODULE(state_solver, m) {
                             const Eigen::Ref<const Eigen::VectorXd>& joint_values,
                             const tc::JointIdTransformMap& floating_joint_values) {
             validate_joint_vector(self, joint_values, "setState");
-            validate_floating_joints(self, floating_joint_values, "setState");
+            validate_floating_joint_ids(self, floating_joint_values, "setState");
             self.setState(joint_values, floating_joint_values);
         }, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{})
         .def("setState", set_state_map, "joint_values"_a, "floating_joint_values"_a = tc::JointIdTransformMap{}, "Set joint values (a vector in getActiveJointIds order, a {joint: value} map, or ids and values) and optional floating-joint transforms. Unknown joints raise ValueError before anything changes.")
         .def("setState", [](tsg::StateSolver& self, const tc::JointIdTransformMap& floating_joint_values) {
-            validate_floating_joints(self, floating_joint_values, "setState");
+            validate_floating_joint_ids(self, floating_joint_values, "setState");
             self.setState(floating_joint_values);
         }, "floating_joint_values"_a)
         .def("getState", [](const tsg::StateSolver& self) {
