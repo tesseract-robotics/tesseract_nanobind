@@ -48,8 +48,8 @@ jobs:
     - name: Build docs (strict)
       run: PYTHONPATH=src zensical build --strict
 
-    - name: Check every demo file the site references exists
-      run: python scripts/demos/check_site.py
+    - name: Require every published demo, gallery link and poster
+      run: python scripts/demos/check_site.py --require-all
 
     - name: Upload artifact
       if: github.ref == 'refs/heads/main'

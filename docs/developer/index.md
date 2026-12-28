@@ -538,7 +538,21 @@ Skip when needed: `git commit --no-verify` / `git push --no-verify`
 
 ## Demo Recordings
 
-The players on the example pages are static files, with no Python server behind them. `car_seat` leads the README and the docs home. Status: local playback, scrubbing and orbiting are `confirmed` by `demo-check` in headless Chrome on a Mac; the deployed site is `under verification` until `demo-check --url` has run against it. Phones and other browsers are untested.
+The Docs workflow checks the rendered gallery before publishing. To run the same
+check locally, build the site and run `pixi run -e docs demo-check-site --require-all`.
+It follows each published poster to its heading and checks the player, recording
+and poster on that page. It also checks the player on the home page.
+During local work, `demo-players` can still generate a partial preview.
+
+Most examples animate link poses through `scripts/demos/scenes.py`.
+For a viewer that also animates the workpiece, register a recording function
+in `CUSTOM_RECORDINGS` in `scripts/demos/record.py`. The pipe cutter calls
+`CutViewer.seek()` at each frame and at the exact beam and material transitions.
+
+The example pages serve static files. The car seat player also appears on the
+home page. Run `pixi run demo-check` to test playback, scrubbing and orbiting in
+Chrome, then run `pixi run demo-check --url https://tesseract-robotics.github.io/tesseract_nanobind/`
+after deployment. This check covers desktop Chrome.
 
 `scripts/demos/manifest.toml` holds one entry per viewer example, published or excluded with a reason. `published` means a person looked at the recording; a test fails when a viewer example has no entry.
 

@@ -27,24 +27,39 @@ class MissingSiteFileError(RuntimeError):
 
 
 class _Players(HTMLParser):
-    """Collects each demo player's `data-src` and poster `src`."""
+    """Collect players, heading anchors and linked images as a reader sees them."""
 
     def __init__(self) -> None:
         super().__init__()
         self.links: list[str] = []
-        self._inside_player = False
+        self.cards: set[tuple[str, str]] = set()
+        self.posters: set[tuple[str, str]] = set()
+        self.headings: set[str] = set()
+        self._player: str | None = None
+        self._href: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
-        if tag == "button" and "demo-player" in (attributes.get("class") or ""):
-            self._inside_player = True
-            self.links.append(attributes["data-src"] or "")
-        elif tag == "img" and self._inside_player:
-            self.links.append(attributes["src"] or "")
+        if tag == "button" and "demo-player" in (attributes.get("class") or "").split():
+            self._player = attributes.get("data-src") or ""
+            self.links.append(self._player)
+        elif tag == "a":
+            self._href = attributes.get("href")
+        elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.headings.add(attributes.get("id") or "")
+        elif tag == "img":
+            src = attributes.get("src") or ""
+            if self._player is not None:
+                self.links.append(src)
+                self.posters.add((self._player, src))
+            if self._href is not None:
+                self.cards.add((self._href, src))
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "button":
-            self._inside_player = False
+            self._player = None
+        elif tag == "a":
+            self._href = None
 
 
 def _targets(link: str, page_url: str) -> list[str]:
@@ -54,16 +69,54 @@ def _targets(link: str, page_url: str) -> list[str]:
     return [urlsplit(target).path for target in [url, *(urljoin(url, r) for r in recording)]]
 
 
-def missing_files(site: Path, entries: list[Entry]) -> list[str]:
+def _gallery_problems(pages: dict[str, _Players], published: list[Entry]) -> list[str]:
+    """Require a linked gallery image, its page heading and a matching player and poster."""
+    problems = []
+    gallery = "examples/"
+    gallery_url = SITE_ROOT_URL + gallery
+    cards = (
+        {
+            (urljoin(gallery_url, href), urljoin(gallery_url, src))
+            for href, src in pages[gallery].cards
+        }
+        if gallery in pages
+        else set()
+    )
+    for entry in published:
+        page = entry.page.removesuffix(".md") + "/"
+        poster = f"{SITE_ROOT_URL}demos/posters/{entry.module}.png"
+        destination = f"{SITE_ROOT_URL}{page}#{entry.anchor}"
+        if (destination, poster) not in cards:
+            problems.append(f"examples/: no linked poster card for {entry.module}")
+        if page not in pages or entry.anchor not in pages[page].headings:
+            problems.append(f"{page}: missing heading #{entry.anchor} for {entry.module}")
+        for target in [page, ""] if entry.module == HERO_MODULE else [page]:
+            url = SITE_ROOT_URL + target
+            recording = f"{SITE_ROOT_URL}demos/recordings/{entry.module}.viser"
+            if target not in pages or not any(
+                urljoin(url, image) == poster
+                and urljoin(url, link).split("?")[0] == SITE_ROOT_URL + "demos/client/index.html"
+                and urlsplit(recording).path in _targets(link, url)
+                for link, image in pages[target].posters
+            ):
+                problems.append(
+                    f"{target or '/'}: no matching player and poster for {entry.module}"
+                )
+    return problems
+
+
+def missing_files(site: Path, entries: list[Entry], *, require_all: bool = False) -> list[str]:
     """Every problem found, each naming the page and the file."""
     root_path = urlsplit(SITE_ROOT_URL).path
     problems = []
     referenced: dict[str, set[str]] = {}
+    pages: dict[str, _Players] = {}
     for page in sorted(site.rglob("index.html")):
         relative = page.parent.relative_to(site).as_posix()
         page_path = "" if relative == "." else f"{relative}/"
         parser = _Players()
         parser.feed(page.read_text("utf-8"))
+        pages[page_path] = parser
         referenced[page_path] = set()
         for link in parser.links:
             for path in _targets(link, SITE_ROOT_URL + page_path):
@@ -75,6 +128,8 @@ def missing_files(site: Path, entries: list[Entry]) -> list[str]:
                         f"{page_path or '/'}: {path.removeprefix(root_path)} is missing"
                     )
     published = [e for e in entries if e.status is Status.PUBLISHED]
+    if require_all:
+        problems.extend(_gallery_problems(pages, published))
     expected = [(e.page.removesuffix(".md") + "/", e.module) for e in published]
     expected += [("", e.module) for e in published if e.module == HERO_MODULE]
     for page_path, module in expected:
@@ -94,8 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", type=Path, default=SITE_DIR)
+    parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="require every published gallery card, player and poster",
+    )
     args = parser.parse_args(argv)
-    problems = missing_files(args.site, load_manifest())
+    problems = missing_files(args.site, load_manifest(), require_all=args.require_all)
     if problems:
         raise MissingSiteFileError("\n".join(problems))
     return 0
