@@ -159,3 +159,8 @@ python -m tesseract_robotics.examples.lowlevel.freespace_ompl_c_api_example
 
 `pythonic_api_example.py` (console module `tesseract_robotics.examples.pythonic_api_example`)
 shows the same steps through `tesseract_robotics.planning`.
+
+## ROS 2 and RViz
+
+[Open a workcell, drag a target or export a recording](rviz.md) with
+`pixi run rviz pick_and_place`.

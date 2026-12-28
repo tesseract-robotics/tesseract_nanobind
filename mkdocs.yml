@@ -166,6 +166,7 @@ nav:
     - Collision: examples/collision.md
     - Environment: examples/environment.md
     - Geometry: examples/geometry.md
+    - ROS 2 and RViz: examples/rviz.md
   - API reference:
     - api/index.md
     - High level:
