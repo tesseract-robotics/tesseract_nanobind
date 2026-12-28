@@ -7,20 +7,20 @@
 [submodule "upstream/tesseract"]
 	path = upstream/tesseract
 	url = https://github.com/jf---/tesseract.git
-	branch = fix/nanobind-replacement-629
+	branch = integration/nanobind-geometry-and-state
 [submodule "upstream/trajopt"]
 	path = upstream/trajopt
 	url = https://github.com/jf---/trajopt.git
-	branch = integration/nanobind-contact-rows
+	branch = integration/nanobind-constraint-contracts
 [submodule "upstream/tesseract_planning"]
 	path = upstream/tesseract_planning
 	url = https://github.com/jf---/tesseract_planning.git
-	branch = feat/plan-each-and-tcp-timing
+	branch = integration/nanobind-path-and-time
 [submodule "upstream/coal"]
 	path = upstream/coal
 	url = https://github.com/jf---/coal.git
-	branch = integration/nanobind-gjk-plane-simplex
+	branch = integration/nanobind-oblique-planes
 [submodule "upstream/tesseract_collision_coal"]
 	path = upstream/tesseract_collision_coal
 	url = https://github.com/jf---/tesseract_collision_coal.git
-	branch = fix/wheel-query-guards-484
+	branch = integration/nanobind-voxel-corners

@@ -208,8 +208,8 @@ class PyConstraint(ConstraintSet):
         coeff: float | Sequence[float] = 1.0,
     ) -> None:
         row_map, bounds = _one_sided_rows(lower, upper)
-        super().__init__(name, len(row_map))
-        self.var = var
+        super().__init__(name, len(row_map), (var,))
+        self._var = var
         self.epsilon = epsilon
         self._row_map = row_map
         n_values = np.asarray(lower, dtype=float).size
@@ -220,6 +220,11 @@ class PyConstraint(ConstraintSet):
         # rows of f before range rows are split; the solver sees _rows
         self._n_values = n_values
         self._rows = len(row_map)
+
+    @property
+    def var(self) -> Var:
+        """The waypoint registered with the native constraint at construction."""
+        return self._var
 
     # -- what a subclass writes ------------------------------------------------------------
 

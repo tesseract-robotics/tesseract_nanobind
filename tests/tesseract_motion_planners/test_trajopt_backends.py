@@ -133,3 +133,18 @@ def test_without_collision_terms_the_plan_hits_the_sphere(composer, discrete_man
     assert CONTACT_CHECK_TASK in result.message
     assert COLLIDING_LINK in result.message
     assert OBSTACLE in result.message
+
+
+def test_standalone_task_rejects_the_contacting_candidate(composer, discrete_manager_name):
+    """The terminal task can reject a plan without aborting the task context."""
+    robot = _robot()
+    activate_manager(robot.env, discrete_manager_name)
+    result = composer.plan(robot, _program(robot), pipeline="TrajOptTask", profiles=_profiles(None))
+
+    assert any(i.name == CONTACT_CHECK_TASK and i.return_value == 0 for i in result.task_infos)
+    assert not result.successful
+    assert not result.trajectory
+    assert result.raw_results is None
+    assert CONTACT_CHECK_TASK in result.message
+    assert COLLIDING_LINK in result.message
+    assert OBSTACLE in result.message

@@ -8,6 +8,7 @@ import pytest
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.collision import (
     CollisionCheckConfig,
+    CollisionCheckProgramType,
     CollisionEvaluatorType,
     ContactResultMap,
     ContactTrajectoryResults,
@@ -25,6 +26,8 @@ from tesseract_robotics.command_language import (
     ProfileDictionary,
     StateWaypoint,
     StateWaypointPoly,
+    WaitInstruction,
+    toJointTrajectory,
 )
 from tesseract_robotics.common import (
     GeneralResourceLocator,
@@ -35,6 +38,7 @@ from tesseract_robotics.common import (
     Translation3d,
 )
 from tesseract_robotics.environment import Environment
+from tesseract_robotics.geometry import GeometriesConst, Sphere
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.motion_planners import (
     MotionPlanner,
@@ -333,6 +337,25 @@ class TestToToolpath:
         _assert_world_frame(env, IRB2400_START, poses[0])
         _assert_world_frame(env, IRB2400_END, poses[1])
 
+    @pytest.mark.parametrize("with_wait", [False, True])
+    def test_nested_toolpath_matches_joint_trajectory(self, abb_irb2400_environment, with_wait):
+        env = abb_irb2400_environment
+        program = _joint_program()
+        program.push_back(_joint_program(IRB2400_START))
+        if with_wait:
+            program.push_back(WaitInstruction(1.0))
+        program.push_back(_joint_program(IRB2400_END))
+
+        path = toToolpath(program, env)
+        trajectory = toJointTrajectory(program)
+        np.testing.assert_array_equal(
+            [s.position for s in trajectory], [IRB2400_START, IRB2400_END]
+        )
+        group = env.getJointGroup("manipulator")
+        assert [len(segment) for segment in path] == [1, 1]
+        for segment, state in zip(path, trajectory, strict=True):
+            assert segment[0].isApprox(group.calcFwdKin(state.position)["tool0"])
+
     def test_move_and_instruction_overloads(self, abb_irb2400_environment):
         env = abb_irb2400_environment
         mi = _joint_move(IRB2400_JOINTS, IRB2400_END)
@@ -409,6 +432,81 @@ class TestContactCheckProgram:
         assert contacts[-1].count() > 0
         if evaluator == CollisionEvaluatorType.DISCRETE:
             assert contacts[0].count() == 0
+
+    @pytest.mark.parametrize(
+        ("y", "start_hit", "end_hit", "swept_hit"),
+        [
+            pytest.param(1.05, False, True, True, id="end"),
+            pytest.param(0.0, False, False, True, id="interior"),
+            pytest.param(-1.05, True, False, True, id="penetration-persists"),
+            pytest.param(2.0, False, False, False, id="clear"),
+        ],
+    )
+    def test_continuous_two_point_except_start(
+        self, abb_irb2400_environment, continuous_manager, y, start_hit, end_hit, swept_hit
+    ):
+        # The IRB2400 link_6 origin sweeps from (0, -0.94, 1.455) to (0, 0.94, 1.455).
+        q = np.array([np.pi / 2, 0, 0, 0, 0, 0])
+        program = _state_program(-q, q)
+        solver = abb_irb2400_environment.getStateSolver()
+        shapes = GeometriesConst()
+        shapes.append(Sphere(0.1))
+        for link in ("obstacle", "link_6"):
+            assert continuous_manager.addCollisionObject(link, 0, shapes, [Isometry3d.Identity()])
+        continuous_manager.setActiveCollisionObjects(["link_6"])
+        obstacle = Isometry3d.Identity() * Translation3d(0.1, y, 1.455)
+        continuous_manager.setCollisionObjectsTransform("obstacle", obstacle)
+
+        for mode, expected in (
+            (CollisionCheckProgramType.START_ONLY, start_hit),
+            (CollisionCheckProgramType.ALL, swept_hit),
+            (CollisionCheckProgramType.END_ONLY, end_hit),
+        ):
+            config = CollisionCheckConfig(
+                type=CollisionEvaluatorType.CONTINUOUS, check_program_mode=mode
+            )
+            result, maps = contactCheckProgram(continuous_manager, solver, program, config)
+            assert len(maps) == 1
+            assert bool(result) == expected, mode
+            assert (maps[0].count() > 0) == expected, mode
+
+        # Exclusions remove casts, not instants. With one cast, no edge remains to certify.
+        for excluded in (
+            CollisionCheckProgramType.ALL_EXCEPT_START,
+            CollisionCheckProgramType.ALL_EXCEPT_END,
+            CollisionCheckProgramType.INTERMEDIATE_ONLY,
+        ):
+            for kind in (CollisionEvaluatorType.CONTINUOUS, CollisionEvaluatorType.LVS_CONTINUOUS):
+                config = CollisionCheckConfig(type=kind, check_program_mode=excluded)
+                config.longest_valid_segment_length = 2 * np.pi
+                with pytest.raises(RuntimeError, match="no sweeps.*ALL"):
+                    contactCheckProgram(continuous_manager, solver, program, config)
+
+        # The same two poses produce four casts at this resolution. Excluding the first
+        # and last still leaves two real queries, irrespective of how many contacts result.
+        config = CollisionCheckConfig(
+            type=CollisionEvaluatorType.LVS_CONTINUOUS,
+            check_program_mode=CollisionCheckProgramType.INTERMEDIATE_ONLY,
+        )
+        config.longest_valid_segment_length = np.pi / 4
+        _, maps = contactCheckProgram(continuous_manager, solver, program, config)
+        assert len(maps) == 1
+
+    def test_discrete_exclusions_must_check_a_state(
+        self, abb_irb2400_environment, discrete_manager
+    ):
+        solver = abb_irb2400_environment.getStateSolver()
+        for evaluator in (CollisionEvaluatorType.DISCRETE, CollisionEvaluatorType.LVS_DISCRETE):
+            config = CollisionCheckConfig(
+                type=evaluator, check_program_mode=CollisionCheckProgramType.INTERMEDIATE_ONLY
+            )
+            config.longest_valid_segment_length = 2 * np.pi
+            for program in (
+                _state_program(IRB2400_START),
+                _state_program(IRB2400_START, IRB2400_END),
+            ):
+                with pytest.raises(RuntimeError, match="no states.*ALL"):
+                    contactCheckProgram(discrete_manager, solver, program, config)
 
 
 class TestCheckRequestReason:

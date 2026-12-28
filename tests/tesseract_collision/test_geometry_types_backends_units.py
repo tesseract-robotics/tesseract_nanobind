@@ -20,6 +20,7 @@ from tesseract_robotics.collision import (
     ContactResultMap,
     ContactTestType,
     ContinuousCollisionType,
+    ContinuousContactManager,
     makeConvexMesh,
 )
 from tesseract_robotics.common import CollisionMarginData, Isometry3d
@@ -60,15 +61,18 @@ OCTOMAP_HULL_TOL_M = 0.02
 # mesh through its middle, ALL), on every manager; tesseract's unit runs FCL on it again since its
 # per-leaf octree contacts (FCL reported 1 contact, then 1936 with #493's fix).
 OCTOMAP_MESH_CONTACTS = 2712
-# C/collision_octomap_octomap_unit.hpp: two box_2m octrees 2.2 m apart. Expected distance per
-# sub-shape pair (C/../../test/collision_octomap_octomap_unit.cpp:16-18): the cubes' faces are
-# 0.2 m apart; the sphere nodes (radius 0.5 and sqrt(0.5)), which every manager builds (#492),
-# overlap by 0.0071 m.
+# [m] The nearest leaf centres are 2 * 1.1 - 1 apart. The inner sphere ends at a
+# face and the outer sphere reaches a corner. An offset by one leaf in y or z
+# also falls inside the fixture's 0.25 m margin.
 BOX_PAIR = (OctreeSubType.BOX, OctreeSubType.BOX)
 SPHERE_PAIR = (OctreeSubType.SPHERE_OUTSIDE, OctreeSubType.SPHERE_INSIDE)
-OCTOMAP_PAIR_DISTANCE_M = {BOX_PAIR: 0.2, SPHERE_PAIR: -0.0071}
-# [m] Where the octrees sit in their links (C/collision_octomap_octomap_unit.hpp:35, 51).
 OCTOMAP_OFFSET_M = 1.1
+LEAF_M = 1.0
+ALIGNED_M = 2 * OCTOMAP_OFFSET_M - LEAF_M
+RADII_M = LEAF_M / 2 + np.linalg.norm(np.full(3, LEAF_M / 2))
+ALIGNED_GAP_M = ALIGNED_M - RADII_M
+STAGGERED_GAP_M = np.hypot(ALIGNED_M, LEAF_M) - RADII_M
+OCTOMAP_PAIR_DISTANCE_M = {BOX_PAIR: 0.2, SPHERE_PAIR: ALIGNED_GAP_M}
 # [m] The cast octree's sweep along y (C/collision_octomap_octomap_unit.hpp:139-142).
 OCTOMAP_SWEEP_M = 2.0
 TEST_TYPES = (ContactTestType.FIRST, ContactTestType.CLOSEST, ContactTestType.ALL)
@@ -205,31 +209,47 @@ def _octomap_pair(checker, sub_types):
     checker.setCollisionMarginData(CollisionMarginData(0.25))
 
 
-def _check_pair(checker, expected):
+def _check_pair(checker, sub_types):
+    expected = OCTOMAP_PAIR_DISTANCE_M[sub_types]
     for test_type in TEST_TYPES:
         contacts = _contacts(checker, test_type)
         assert contacts
-        for contact in contacts:
-            assert abs(contact.distance - expected) <= POINT_TOL_M
+        if sub_types == SPHERE_PAIR and test_type == ContactTestType.ALL:
+            # Four opposing pairs. The y sweep reaches the other four y combinations.
+            aligned = 8 if isinstance(checker, ContinuousContactManager) else 4
+            np.testing.assert_allclose(
+                sorted(contact.distance for contact in contacts),
+                [ALIGNED_GAP_M] * aligned + [STAGGERED_GAP_M] * 8,
+                atol=POINT_TOL_M,
+                rtol=0,
+            )
+        elif sub_types == SPHERE_PAIR and test_type == ContactTestType.FIRST:
+            # Traversal order can select either kind of pair.
+            (first,) = contacts
+            assert (
+                min(abs(first.distance - d) for d in (ALIGNED_GAP_M, STAGGERED_GAP_M))
+                <= POINT_TOL_M
+            )
+        else:
+            for contact in contacts:
+                assert abs(contact.distance - expected) <= POINT_TOL_M
 
 
 @pytest.mark.parametrize("sub_types", [BOX_PAIR, SPHERE_PAIR], ids=["box", "sphere"])
 def test_octomap_octomap_discrete(make_discrete_manager, sub_types):
     """C/collision_octomap_octomap_unit.hpp:78-111, 174-191, and on the manager's clone."""
     checker = make_discrete_manager()
-    expected = OCTOMAP_PAIR_DISTANCE_M[sub_types]
     _octomap_pair(checker, sub_types)
     checker.setActiveCollisionObjects(["octomap1_link", "octomap2_link"])
     checker.setCollisionObjectsTransform({"octomap1_link": _pose(), "octomap2_link": _pose()})
-    _check_pair(checker, expected)
-    _check_pair(checker.clone(), expected)
+    _check_pair(checker, sub_types)
+    _check_pair(checker.clone(), sub_types)
 
 
 @pytest.mark.parametrize("sub_types", [BOX_PAIR, SPHERE_PAIR], ids=["box", "sphere"])
 def test_octomap_octomap_cast(make_continuous_manager, sub_types):
     """C/collision_octomap_octomap_unit.hpp:113-172: octomap1 swept across octomap2 along y."""
     checker = make_continuous_manager()
-    expected = OCTOMAP_PAIR_DISTANCE_M[sub_types]
     _octomap_pair(checker, sub_types)
     # Upstream sets the active links and poses again on the clone before checking it.
     for target in (checker, checker.clone()):
@@ -238,7 +258,7 @@ def test_octomap_octomap_cast(make_continuous_manager, sub_types):
         target.setCollisionObjectsTransformCast(
             "octomap1_link", _pose(0, -OCTOMAP_SWEEP_M), _pose(0, OCTOMAP_SWEEP_M)
         )
-        _check_pair(target, expected)
+        _check_pair(target, sub_types)
 
 
 # C/collision_octomap_cast_unit.hpp:217-493: a shape swept from outside the box_2m octree to its

@@ -327,6 +327,7 @@ def test_a_second_sqp_solver_cannot_share_a_busy_qp_solver(make_solver):
     other.init(_problem())
     with _busy(qp_solver):
         for enter in (
+            lambda: other.init(_problem()),
             lambda: other.solve(_problem()),
             other.stepSQPSolver,
             other.runTrustRegionLoop,

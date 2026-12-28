@@ -24,22 +24,22 @@ UPSTREAM_SOURCES: tuple[UpstreamSource, ...] = (
     UpstreamSource(
         repository="tesseract-robotics/tesseract",
         fork="jf---/tesseract",
-        sha="1dbf56d87f59989f697b577163cb2cafea75408a",
+        sha="4fe3e3688d8930e7d6ed03a40b9ee2425039b08c",
         base_master_sha="bbc10639",
         carried_pull_requests=(1456, 1457, 1458, 1459, 1467, 1468),
     ),
     UpstreamSource(
         repository="tesseract-robotics/tesseract_planning",
         fork="jf---/tesseract_planning",
-        sha="68244175e3727df1e2cade2ee019cd17a8cd5ce1",
+        sha="7c945d2a608c26389630183c10f9d0794b8f0523",
         base_master_sha="e3fb9aa4",
-        carried_pull_requests=(830, 835, 844, 849, 850, 851, 852, 856, 859, 862, 863),
+        carried_pull_requests=(797, 830, 835, 844, 849, 850, 851, 852, 856, 859, 862, 863),
     ),
     UpstreamSource(
         repository="tesseract-robotics/trajopt",
         fork="jf---/trajopt",
-        sha="ed6e6766d60b95155036710e56b149a7305a2466",
+        sha="a810fd3e6799185fcd553b8e525d2c7320d2744b",
         base_master_sha="12f9ce0f",
-        carried_pull_requests=(632, 638, 654, 663),
+        carried_pull_requests=(632, 638, 654, 655, 663),
     ),
 )

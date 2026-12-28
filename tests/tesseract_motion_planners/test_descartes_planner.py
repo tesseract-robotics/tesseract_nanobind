@@ -424,6 +424,19 @@ class TestDescartesToolPoseSamplers:
         assert len(samples) == 1
         np.testing.assert_array_equal(samples[0].matrix, self.POSE.matrix)
 
+    @pytest.mark.parametrize("length", [1.0, 2.0])
+    def test_tool_axis_length_does_not_change_rotation(self, length):
+        step = np.pi / 2
+        samples = sampleToolAxis(self.POSE, [0.0, 0.0, length], step, 0.0, step)
+        expected = sampleToolZAxis(self.POSE, step, 0.0, step)
+        assert len(samples) == 2
+        np.testing.assert_array_equal(samples[-1].matrix, expected[-1].matrix)
+
+    @pytest.mark.parametrize("length", [0.0, np.nan, np.inf])
+    def test_invalid_tool_axis(self, length):
+        with pytest.raises(ValueError, match="axis"):
+            sampleToolAxis(self.POSE, [0.0, 0.0, length], 1.0, 0.0, 1.0)
+
     def test_sample_tool_z_axis(self):
         # upstream descartes_utils.cpp: angles minimum, minimum + resolution, ... while
         # angle <= maximum, so -pi, -pi/2, 0, pi/2.

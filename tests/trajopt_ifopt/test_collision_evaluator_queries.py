@@ -9,8 +9,10 @@ evaluators to the free function trajopt_common::getGradient, which returns Gradi
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from tesseract_robotics import trajopt_ifopt as ti
+from tesseract_robotics.collision import CollisionEvaluatorType
 from tesseract_robotics.common import LinkIdPair
 
 from .scenes import OVERLAP_X, TwoBoxes, two_boxes_at
@@ -103,3 +105,51 @@ def test_result_types_are_value_types():
     data = ti.CollisionCacheData()
     assert data.gradient_results_sets == []
     assert data.contact_results_map.count() == 0
+
+
+def test_subdivision_count_for_contact_gradient(two_boxes: TwoBoxes):
+    """Four equal casts on a 125 mm slide. Discrete samples use their own pose."""
+    config = two_boxes.config()
+    config.collision_check_config.type = CollisionEvaluatorType.LVS_CONTINUOUS
+    config.collision_check_config.longest_valid_segment_length = 0.03125
+    evaluator = ti.LVSContinuousCollisionEvaluator(two_boxes.manip, two_boxes.env, config)
+    q0, q1 = np.array([OVERLAP_X]), np.array([OVERLAP_X + 0.125])
+    assert evaluator.getCastCount(q0, q1) == 4
+    assert two_boxes.lvs_discrete_evaluator().getCastCount(q0, q1) == 0
+    data = evaluator.calcCollisionData(q0, q1, False, False, MAX_ALLOWED)
+    contact = _pair_results(data)[0]
+    args = (
+        q0,
+        q1,
+        contact,
+        evaluator.getCollisionMarginData().getCollisionMargin(PAIR),
+        evaluator.getCollisionMarginBuffer(),
+        two_boxes.manip,
+    )
+    actual = ti.getGradient(*args, cast_count=evaluator.getCastCount(q0, q1))
+    assert actual.error == data.gradient_results_sets[0].results[0].error
+    with pytest.raises(ti.InvalidCastCountError):
+        ti.getGradient(*args, cast_count=-1)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_nonfinite_collision_states_raise(two_boxes: TwoBoxes, value: float) -> None:
+    q = np.array([OVERLAP_X])
+    invalid = np.array([value])
+    with pytest.raises(ti.NonFiniteCollisionStateError):
+        two_boxes.discrete_evaluator().calcCollisions(invalid, MAX_ALLOWED)
+    evaluator = two_boxes.lvs_discrete_evaluator()
+    with pytest.raises(ti.NonFiniteCollisionStateError):
+        evaluator.getCastCount(q, invalid)
+    with pytest.raises(ti.NonFiniteCollisionStateError):
+        evaluator.calcCollisionData(invalid, q, False, False, MAX_ALLOWED)
+
+
+def test_too_many_continuous_casts_raise_before_allocation(two_boxes: TwoBoxes) -> None:
+    config = two_boxes.config()
+    config.collision_check_config.type = CollisionEvaluatorType.LVS_CONTINUOUS
+    # More than INT_MAX substeps cannot be indexed by the native contact accumulator.
+    config.collision_check_config.longest_valid_segment_length = 1.0 / (2**32)
+    evaluator = ti.LVSContinuousCollisionEvaluator(two_boxes.manip, two_boxes.env, config)
+    with pytest.raises(OverflowError, match="subdivision"):
+        evaluator.getCastCount(np.array([0.0]), np.array([1.0]))

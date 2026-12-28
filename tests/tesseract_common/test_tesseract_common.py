@@ -692,6 +692,15 @@ def test_is_within_limits():
     assert not tesseract_common.isWithinLimits(np.array([1.1, 0.0]), _LIMITS)
 
 
+def test_is_within_limits_requires_a_finite_value_and_defined_bounds():
+    unbounded = [[-np.inf, np.inf]]
+    assert tesseract_common.isWithinLimits([0.0], unbounded)
+    for value in (np.nan, np.inf, -np.inf):
+        assert not tesseract_common.isWithinLimits([value], unbounded)
+    assert not tesseract_common.isWithinLimits([0.0], [[np.nan, 1.0]])
+    assert not tesseract_common.isWithinLimits([0.0], [[-1.0, np.nan]])
+
+
 def test_is_within_limits_has_no_tolerance():
     """Unlike satisfiesLimits, isWithinLimits admits no overshoot at all."""
     near = np.array([1.0 + SATISFIES_LIMITS_INSIDE_DEFAULT_TOL, 0.0])

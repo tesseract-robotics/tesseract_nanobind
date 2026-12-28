@@ -94,6 +94,7 @@ CheckTrajectoryResult check_trajectory(Manager& manager,
                                     ") != traj columns (" + std::to_string(traj.cols()) + ")");
     validate_active_joint_ids(state_solver.getActiveJointIds(), joint_ids, "checkTrajectory");
     require_distinct_joint_columns(joint_ids, "checkTrajectory");
+    require_finite_joint_rows(traj, joint_ids, "checkTrajectory");
     out.first = te::checkTrajectory(out.second, manager, state_solver, joint_ids, traj, config);
     return out;
 }
@@ -106,6 +107,10 @@ CheckTrajectoryResult check_trajectory(Manager& manager,
 {
     CheckTrajectoryResult out;
     nb::gil_scoped_release release;
+    if (manip.numJoints() != traj.cols())
+        throw std::invalid_argument("checkTrajectory: joint group size (" + std::to_string(manip.numJoints()) +
+                                    ") != traj columns (" + std::to_string(traj.cols()) + ")");
+    require_finite_joint_rows(traj, manip.getJointIds(), "checkTrajectory");
     out.first = te::checkTrajectory(out.second, manager, manip, traj, config);
     return out;
 }

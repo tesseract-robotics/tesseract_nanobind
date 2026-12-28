@@ -672,7 +672,8 @@ NB_MODULE(_common, m) {
     m.def("isWithinLimits",
         [](const RefVectorXd& values, const RefLimits& limits) {
             check_limits_size(values, limits);
-            return tesseract::common::isWithinLimits<double>(values, limits);
+            return values.allFinite() && !limits.hasNaN() &&
+                   tesseract::common::isWithinLimits<double>(values, limits);
         },
         "values"_a, "limits"_a, "True if every value lies in its [lower, upper] row; no tolerance.");
     // Out-param rule: C++ clamps `values` in place; Python gets the clamped copy back.

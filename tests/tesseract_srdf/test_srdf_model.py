@@ -113,6 +113,43 @@ def test_srdf_model_contact_managers_plugin_info_from_iiwa(iiwa, locator):
     assert plugin_info.discrete_plugin_infos.default_plugin == discrete["default"]
 
 
+@pytest.mark.parametrize(
+    "filename, expected",
+    [
+        ("cal.yaml", 1),
+        ("nested/cal.yaml", 2),
+        ("{root}/external/cal.yaml", 3),
+        ("absent/cal.yaml", None),
+    ],
+)
+def test_calibration_config_path(iiwa, locator, tmp_path, filename, expected):
+    scene_graph, model = iiwa
+    for folder, x in [(".", 1), ("nested", 2), ("external", 3)]:
+        directory = tmp_path / folder
+        directory.mkdir(exist_ok=True)
+        (directory / "cal.yaml").write_text(
+            "calibration:\n  joints:\n    joint_a1:\n"
+            f"      position: {{x: {x}, y: 0, z: 0}}\n"
+            "      orientation: {w: 1, x: 0, y: 0, z: 0}\n",
+            encoding="utf-8",
+        )
+
+    filename = filename.format(root=tmp_path.as_posix())
+    srdf = tmp_path / "robot.srdf"
+    srdf.write_text(
+        f'<robot name="{model.name}"><calibration_config filename="{filename}"/></robot>',
+        encoding="utf-8",
+    )
+    parsed = SRDFModel()
+    if expected is None:
+        with pytest.raises(RuntimeError, match="Failed to parse file"):
+            parsed.initFile(scene_graph, str(srdf), locator)
+        return
+    parsed.initFile(scene_graph, str(srdf), locator)
+    offset = parsed.calibration_info.joints["joint_a1"].translation
+    np.testing.assert_array_equal(offset, [expected, 0, 0])
+
+
 def test_srdf_model_save_and_reload_round_trip(iiwa, locator, tmp_path):
     """saveToFile writes the calibration and contact-manager configs beside the SRDF and
     references them by bare file name (srdf_model.cpp:351-373)."""

@@ -271,3 +271,15 @@ def test_a_reachable_problem_keeps_its_sets() -> None:
     gc.collect()
     problem.convexify()
     assert problem.getNLPCostNames() == ["r"]
+
+
+def test_profile_callback_cycle_is_collected_after_profile_release() -> None:
+    """Releasing the last profile leaves the callback and its solver collectible."""
+    profile = TrajOptIfoptPIQPSolverProfile()
+    callback = _Continue()
+    profile.callbacks = [callback]
+    callback.owner = profile.create()
+    alive = weakref.ref(callback)
+    del callback, profile
+    gc.collect()
+    assert alive() is None

@@ -8,6 +8,7 @@ of DiscreteCollisionNumericalConstraint. Bound, Python can build the planner's p
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from tesseract_robotics import trajopt_ifopt as ti
 from tesseract_robotics import trajopt_sqp as tsqp
@@ -64,6 +65,32 @@ def test_discrete_d_solves_collision_free(two_boxes: TwoBoxes):
     x = solver.getResults().best_var_vals[0]  # the slider; slack variables follow
     # the boxes touch at |x| == BOX_SIZE; the solve keeps the margin on top of that
     assert abs(x) >= BOX_SIZE
+
+
+@pytest.mark.parametrize("fixed", [0, 1])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ti.ContinuousCollisionConstraint,
+        ti.ContinuousCollisionConstraintD,
+        ti.ContinuousCollisionNumericalConstraint,
+    ],
+)
+def test_fixed_endpoint_must_belong_to_linked_set(kind, fixed):
+    boxes = two_boxes_at(OVERLAP_X, SECOND_X)
+    other = two_boxes_at(OVERLAP_X, SECOND_X)
+    pair = [node.getVar("joints") for node in boxes.nodes.getNodes()]
+    evaluator = boxes.lvs_discrete_evaluator()
+    flags = (fixed == 0, fixed == 1)
+    valid = kind(evaluator, *pair, *flags)
+    valid.linkWithVariables(boxes.nodes)
+    assert valid.getVariables() is boxes.nodes
+
+    pair[fixed] = other.nodes.getNode(fixed).getVar("joints")
+    mixed = kind(evaluator, *pair, *flags)
+    with pytest.raises(ti.VarNotInVariableSetError):
+        mixed.linkWithVariables(boxes.nodes)
+    assert mixed.getVariables() is None
 
 
 def test_continuous_d_reports_the_overlap():

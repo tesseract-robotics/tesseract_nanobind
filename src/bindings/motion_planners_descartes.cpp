@@ -418,7 +418,15 @@ NB_MODULE(_motion_planners_descartes, m) {
 
     // ========== Tool-pose samplers (descartes_utils.h) ==========
     // What DescartesDefaultMoveProfile's target_pose_sample_* fields drive.
-    m.def("sampleToolAxis", &tp::sampleToolAxis,
+    m.def("sampleToolAxis",
+          [](const Eigen::Isometry3d& tool_pose, const Eigen::Vector3d& axis,
+             double resolution, double minimum, double maximum) {
+              const double scale = axis.cwiseAbs().maxCoeff();
+              if (!axis.allFinite() || scale == 0.0)
+                  throw nb::value_error("axis must be finite and nonzero");
+              // Eigen::AngleAxisd needs a unit axis. Scale first to avoid norm overflow or underflow.
+              return tp::sampleToolAxis(tool_pose, (axis / scale).normalized(), resolution, minimum, maximum);
+          },
           "tool_pose"_a, "axis"_a, "resolution"_a, "minimum"_a, "maximum"_a,
           "Given a tool pose create samples from [minimum, maximum] around the provided axis.");
     m.def("sampleToolXAxis", &tp::sampleToolXAxis, "tool_pose"_a, "resolution"_a, "minimum"_a, "maximum"_a,

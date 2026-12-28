@@ -179,6 +179,56 @@ def _cast_contact_pairs(manager) -> list[tuple[str, str]]:
     )
 
 
+@pytest.fixture(params=["setCollisionObjectsTransform", "setCollisionObjectsTransformCast"])
+def cast_maps(cast_manager, request):
+    return getattr(cast_manager, request.param)
+
+
+@pytest.mark.parametrize(
+    ("starts", "ends"),
+    [
+        (("box_a",), ("box_b",)),
+        (("box_a", "box_b"), ("box_a", "missing")),
+        (("box_a", "box_b", "missing"), ("box_a", "box_b", "other")),
+        (("missing", "box_a", "box_b"), ("other", "box_a", "box_b")),
+        (NAMES[:2], NAMES[:1]),
+        (NAMES[:1], NAMES[:2]),
+        (NAMES, NAMES[:2]),
+        (NAMES[:2], NAMES),
+    ],
+)
+def test_cast_maps_mismatch_preserves_sweep(cast_manager, cast_maps, starts, ends):
+    """Even a shared first key must not move. Only contactTest sees the saved end pose."""
+    a, _, obstacle = NAMES
+    cast_manager.setCollisionObjectsTransform(a, _pose(10.0), _pose(X_POSITIONS[2]))
+    before = _poses(cast_manager)
+    assert _cast_contact_pairs(cast_manager) == [(a, obstacle)]
+
+    with pytest.raises(RuntimeError, match="setCollisionObjectsTransform"):
+        cast_maps({name: _pose(30.0) for name in starts}, {name: _pose(30.0) for name in ends})
+
+    np.testing.assert_array_equal(_poses(cast_manager), before)
+    assert _cast_contact_pairs(cast_manager) == [(a, obstacle)]
+
+
+def test_cast_maps_pair_by_id_in_any_order(cast_manager, cast_maps):
+    a, b, obstacle = NAMES
+    cast_maps({a: _pose(10.0), b: _pose(20.0)}, {b: _pose(20.0), a: _pose(X_POSITIONS[2])})
+    np.testing.assert_array_equal(_poses(cast_manager)[:, 0, 3], [10.0, 20.0, X_POSITIONS[2]])
+    assert _cast_contact_pairs(cast_manager) == [(a, obstacle)]
+
+
+@pytest.mark.parametrize("container", CAST_IDS)
+@pytest.mark.parametrize("static_at", [0, 1])
+def test_batch_cast_ignores_one_sided_unselected_static(cast_manager, container, static_at):
+    a, _, obstacle = NAMES
+    ids = CAST_IDS[container]([a])
+    states = [{a: _pose(10.0)}, {a: _pose(X_POSITIONS[2])}]
+    states[static_at][obstacle] = _pose(30.0)
+    cast_manager.setCollisionObjectsTransform(ids, *states)
+    assert _cast_contact_pairs(cast_manager) == [(a, obstacle)]
+
+
 @pytest.mark.parametrize("container", CAST_IDS)
 def test_batch_cast_transform_from_two_maps(cast_manager, container):
     """state0 is the start pose, state1 the end; an id the batch does not name stays put."""

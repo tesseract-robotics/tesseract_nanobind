@@ -490,6 +490,31 @@ def test_interpolate_lvs(irb2400_env, manip_info, info_cls, fn, start_cart, end_
     assert all(isinstance(i, MoveInstructionPoly) for i in instructions)
 
 
+@pytest.mark.parametrize("info_cls", [KinematicGroupInstructionInfo, JointGroupInstructionInfo])
+@pytest.mark.parametrize(
+    "turn", [np.pi / 2, 2 * np.pi, -2 * np.pi], ids=["quarter", "full", "reverse"]
+)
+def test_freespace_wrist_rotation_spacing(irb2400_env, manip_info, info_cls, turn):
+    end = IRB2400_START.copy()
+    end[-1] = turn
+    prev = info_cls(_joint_move(IRB2400_START), irb2400_env, manip_info)
+    base = info_cls(_joint_move(end), irb2400_env, manip_info)
+    limit = 0.5
+    # Two intervals expose the half-turn even when endpoint orientations coincide.
+    moves = interpolateJointJointWaypoint(prev, base, 10.0, 1.0, limit, 2, 20)
+    assert 2 <= len(moves) <= 20
+    joints = [IRB2400_START, *map(_position, moves)]
+    np.testing.assert_array_equal(joints[-1], end)
+    rotations = [
+        irb2400_env.getState(IRB2400_JOINTS, q).link_transforms["tool0"].rotation for q in joints
+    ]
+    for a, b in zip(rotations, rotations[1:]):
+        angle = np.arccos(np.clip((np.trace(a.T @ b) - 1) / 2, -1, 1))
+        assert 0 < angle <= limit
+    delta = np.diff(np.asarray(joints)[:, -1]) * np.sign(turn)
+    assert np.all((delta > 0) & (delta <= limit))
+
+
 @pytest.mark.parametrize(("fn", "start_cart", "end_cart", "scene"), _INTERPOLATORS)
 def test_interpolate_fixed_size(irb2400_env, manip_info, fn, start_cart, end_cart, scene):
     start = _cart_move(irb2400_env, IRB2400_START) if start_cart else _joint_move(IRB2400_START)
