@@ -46,11 +46,13 @@ def _finite(value: float) -> bool:
         return False
 
 
-def _check(where: str, value: float, limit: float | None, unit: str) -> None:
+def _check(
+    where: str, value: float, limit: float | None, unit: str, *, abs_tol: float = 0.0
+) -> None:
     if limit is None:
         return
     if not math.isfinite(value) or (
-        value > limit and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF)
+        value > limit and not math.isclose(value, limit, rel_tol=_RATE_ROUNDOFF, abs_tol=abs_tol)
     ):
         raise TimingViolation(f"{where} {value} {unit} exceeds {limit} {unit}")
 
@@ -118,5 +120,12 @@ def _check_ramps(
     # Subtract the triangular deficits from a full interval at peak speed.
     up = peak - initial_rate
     down = peak - final_rate
-    fastest_mean = peak - (up * (up / rise) + down * (down / rise)) / 2
-    _check(where + " mean rate bound", progress / dt, fastest_mean, unit + "/s")
+    deficit = (up * (up / rise) + down * (down / rise)) / 2
+    # The signed mean can cancel to zero. Scale roundoff to the rates before subtraction.
+    _check(
+        where + " mean rate bound",
+        progress / dt,
+        peak - deficit,
+        unit + "/s",
+        abs_tol=_RATE_ROUNDOFF * max(abs(peak), deficit),
+    )
