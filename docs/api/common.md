@@ -69,6 +69,7 @@ rotated = pose.apply_directions(points)  # rotation only, no translation
 such as `a[:, :3]`, and return a new `(N, 3)` float64 array. A broadcast view like
 `np.broadcast_to(points[:1], (N, 3))` transforms the first point `N` times.
 The binding copies repeated rows or columns when Eigen needs dense storage.
+This also works for an XYZ field in a packed point cloud whose records include color.
 A single point stays `pose * p`; a
 `(3,)` array passed to `apply_points` raises `TypeError`. Each row is computed exactly as
 `pose * p` computes it, so the results agree bit for bit. A Python loop over `pose * p` costs about
