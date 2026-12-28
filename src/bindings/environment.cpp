@@ -205,14 +205,22 @@ std::vector<typename Map::key_type> keys_of(const Map& map)
 // gh-187: the floating_joints argument of getState/setState/getLinkTransforms reaches an unchecked
 // floating_joints.at() in the state solver (std::out_of_range -> IndexError). In setState that
 // throw lands after the joint values were stored, leaving the solver half-updated. Validate first.
-void validate_floating_joints(const te::Environment& env,
-                              const tc::JointIdTransformMap& floating_joints,
-                              const std::string& caller)
+void validate_floating_joint_ids(const te::Environment& env,
+                                 const tc::JointIdTransformMap& floating_joints,
+                                 const std::string& caller)
 {
     if (floating_joints.empty()) return;  // the common call: skip copying the floating-joint map
     const std::string unknown = unknown_floating_joint_ids(env, keys_of(floating_joints));
     if (!unknown.empty())
         throw std::invalid_argument(caller + ": unknown floating joint names: " + unknown);
+}
+
+// setState stores raw values. Only queries require a finite pose for each supplied joint.
+void validate_floating_joints(const te::Environment& env,
+                              const tc::JointIdTransformMap& floating_joints,
+                              const std::string& caller)
+{
+    validate_floating_joint_ids(env, floating_joints, caller);
     require_finite_joint_transforms(floating_joints, caller.c_str());
 }
 
@@ -726,7 +734,7 @@ NB_MODULE(environment, m) {
                             const Eigen::Ref<const Eigen::VectorXd>& joint_values,
                             const tc::JointIdTransformMap& floating_joints) {
             validate_set_state(self, joint_ids, joint_values);  // GH #43
-            validate_floating_joints(self, floating_joints, "setState");
+            validate_floating_joint_ids(self, floating_joints, "setState");
             self.setState(joint_ids, joint_values, floating_joints);
         }, "joint_ids"_a, "joint_values"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
            "Set `joint_values` for `joint_ids` (and floating-joint transforms).")
@@ -734,13 +742,13 @@ NB_MODULE(environment, m) {
                             const tsg::SceneState::JointValues& joints,
                             const tc::JointIdTransformMap& floating_joints) {
             validate_set_state_joint_ids(self, keys_of(joints));  // GH #43
-            validate_floating_joints(self, floating_joints, "setState");
+            validate_floating_joint_ids(self, floating_joints, "setState");
             self.setState(joints, floating_joints);
         }, "joints"_a, "floating_joints"_a = tc::JointIdTransformMap{}, NoGil(),
            "Set the active-joint values `joints` (and floating-joint transforms). Unknown or non-active "
            "joints raise ValueError before anything changes.")
         .def("setState", [](te::Environment& self, const tc::JointIdTransformMap& floating_joints) {
-            validate_floating_joints(self, floating_joints, "setState");
+            validate_floating_joint_ids(self, floating_joints, "setState");
             self.setState(floating_joints);
         }, "floating_joints"_a, NoGil(), "Set floating-joint transforms.")
         // Event callbacks: a plain callable, keyed by the environment.
