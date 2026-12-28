@@ -5,9 +5,10 @@ untimed call. The same motion checks run in either mode.
 
 Planning cases use one warm-up and fixed rounds without calibration. A round sums the
 wall time of its `TaskComposer.plan` calls. Before each call the test captures the named
-start, target and a copy of the scene. After each call it checks that exact result before
-the next phase can use it. These checks stay outside the solve timer. Each online request
-plans from the original pose with the person at that iteration's location.
+start, all requested goals and a copy of the scene. The result must visit the intermediate
+goals in order, even when both endpoints are home. The checks run outside the solve
+timer before the next phase can use that result. Each online request plans from the
+original pose with the person at that iteration's location.
 
 The JSON `extra_info` records attempts, valid plans, failures, timeouts and elapsed solve
 seconds. Valid plans per second uses the time of **all** measured attempts, including
@@ -15,6 +16,11 @@ failures. Only an explicit timeout counts as a timeout. The `unchecked` field re
 the omitted collision check for intentional contact during a pick. A missing named start
 or an uncheckable target fails the benchmark. A failed case reports the offending round,
 solve, request and counts in the test failure and publishes no timing row.
+
+`requests` counts all requested slots. `attempts` counts scalar calls and batch slots
+with attributable results. A raised batch exception counts once in `batch_exceptions`,
+including once in `batch_timeouts` for a timeout. Slots without attributable outcomes
+count as `unobserved_batch_slots`. They may never have started.
 
 The trajectory check rejects reported cast contacts at the configured joint-space step.
 It cannot establish continuous geometric clearance. See [the validator](../planning_validity.py)

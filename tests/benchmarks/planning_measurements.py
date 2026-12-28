@@ -22,7 +22,7 @@ def solve_timer() -> float:
 
 
 class PlanningBenchmarkError(AssertionError):
-    """At least one planning benchmark attempt could not be validated."""
+    """At least one planning measurement could not be validated."""
 
 
 class _RoundFailedError(Exception):
@@ -53,7 +53,10 @@ class PlanningBenchmark(Protocol):
 
 @dataclass
 class SolveTotals:
-    """Counts for one measurement series, independent of the reporting frontend."""
+    """Counts for one measurement series, independent of the reporting frontend.
+
+    Attempts count scalar calls and batch slots with attributable results.
+    """
 
     attempts: int = 0
     valid_plans: int = 0
@@ -62,6 +65,9 @@ class SolveTotals:
     elapsed_ns: int = 0
     errors: list[str] = field(default_factory=list)
     unchecked: set[str] = field(default_factory=set)
+    batch_exceptions: int = 0
+    batch_timeouts: int = 0
+    unobserved_batch_slots: int = 0
 
     def measure(self, label: str, run: Callable[[PlanningRound], None]) -> None:
         """Check each solve and stop dependent phases after any failure."""
@@ -69,7 +75,7 @@ class SolveTotals:
         try:
             run(round_)
         except _RoundFailedError:
-            return  # The failed attempt is counted. Independent rounds can still run.
+            return  # The failure is recorded. Independent rounds can still run.
         if not round_.solves:
             self.errors.append(f"{label}: no planning call was made")
 
@@ -80,6 +86,10 @@ class SolveTotals:
             "valid_plans": self.valid_plans,
             "failures": self.failures,
             "timeouts": self.timeouts,
+            "requests": self.attempts + self.unobserved_batch_slots,
+            "batch_exceptions": self.batch_exceptions,
+            "batch_timeouts": self.batch_timeouts,
+            "unobserved_batch_slots": self.unobserved_batch_slots,
             "elapsed_solve_s": elapsed_s,
             "valid_plans_per_second": self.valid_plans / elapsed_s if elapsed_s else None,
             "unchecked": sorted(self.unchecked),
@@ -102,26 +112,15 @@ class PlanningRound:
         self.unchecked = totals.unchecked
         self.solves = 0
 
-    def _time[Result](self, solve: Callable[[], Result], attempts: int) -> Result:
+    def _time[Result](self, solve: Callable[[], Result]) -> Result:
         self.solves += 1
-        self.totals.attempts += attempts
+        begin = perf_counter_ns()
         try:
-            begin = perf_counter_ns()
-            try:
-                return solve()
-            finally:
-                elapsed = perf_counter_ns() - begin
-                self.totals.elapsed_ns += elapsed
-                _SOLVE_TIME_NS.set(_SOLVE_TIME_NS.get() + elapsed)
-        except Exception as error:
-            if isinstance(error, TimeoutError):
-                self.totals.timeouts += attempts
-            else:
-                self.totals.failures += attempts
-            self.errors.append(
-                f"{self.label}, solve {self.solves}: {type(error).__name__}: {error}"
-            )
-            raise _RoundFailedError from None
+            return solve()
+        finally:
+            elapsed = perf_counter_ns() - begin
+            self.totals.elapsed_ns += elapsed
+            _SOLVE_TIME_NS.set(_SOLVE_TIME_NS.get() + elapsed)
 
     def _check[Result: PlannedPath](
         self, result: Result, check: Callable[[Result], None], request: int
@@ -149,7 +148,18 @@ class PlanningRound:
     def solve[Result: PlannedPath](
         self, solve: Callable[[], Result], check: Callable[[Result], None]
     ) -> Result:
-        result = self._time(solve, 1)
+        self.totals.attempts += 1
+        try:
+            result = self._time(solve)
+        except Exception as error:
+            if isinstance(error, TimeoutError):
+                self.totals.timeouts += 1
+            else:
+                self.totals.failures += 1
+            self.errors.append(
+                f"{self.label}, solve {self.solves}: {type(error).__name__}: {error}"
+            )
+            raise _RoundFailedError from None
         error_count = len(self.errors)
         self._check(result, check, 1)
         if len(self.errors) != error_count:
@@ -163,14 +173,24 @@ class PlanningRound:
         if not checks:
             self.errors.append(f"{self.label}: batch has no requests")
             raise _RoundFailedError
-        results = deque(self._time(solve, len(checks)))
+        try:
+            results = deque(self._time(solve))
+        except Exception as error:
+            self.totals.batch_exceptions += 1
+            self.totals.batch_timeouts += int(isinstance(error, TimeoutError))
+            self.totals.unobserved_batch_slots += len(checks)
+            self.errors.append(
+                f"{self.label}, solve {self.solves}: batch raised {type(error).__name__}: {error}"
+            )
+            raise _RoundFailedError from None
         if len(results) != len(checks):
-            self.totals.failures += len(checks)
+            self.totals.unobserved_batch_slots += len(checks)
             self.errors.append(
                 f"{self.label}, solve {self.solves}: cannot match {len(results)} batch results "
                 f"to {len(checks)} requests"
             )
             raise _RoundFailedError
+        self.totals.attempts += len(checks)
         error_count = len(self.errors)
         for index, check in enumerate(checks, start=1):
             self._check(results.popleft(), check, index)
