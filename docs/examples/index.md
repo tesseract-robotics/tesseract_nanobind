@@ -22,6 +22,10 @@ Cartesian toolpaths, orientation constraints, attach-and-place and multi-step pr
 
 --8<-- "docs/demos/cards/car_seat_example.md"
 
+--8<-- "docs/demos/cards/pipe_cut_example.md"
+
+--8<-- "docs/demos/cards/diff_drive_mobile_manipulator_example.md"
+
 --8<-- "docs/demos/cards/pick_and_place_example.md"
 
 --8<-- "docs/demos/cards/raster_example.md"
@@ -34,8 +38,6 @@ Cartesian toolpaths, orientation constraints, attach-and-place and multi-step pr
 
 --8<-- "docs/demos/cards/basic_cartesian_example.md"
 
---8<-- "docs/demos/cards/diff_drive_mobile_manipulator_example.md"
-
 </div>
 
 ## Sampling-based and hybrid
@@ -47,6 +49,8 @@ OMPL alone, and OMPL followed by TrajOpt.
 --8<-- "docs/demos/cards/freespace_ompl_example.md"
 
 --8<-- "docs/demos/cards/freespace_hybrid_example.md"
+
+--8<-- "docs/demos/cards/freespace_clearance_objective_example.md"
 
 </div>
 
@@ -118,7 +122,7 @@ has it). The page column links the walkthrough.
 | [`pointcloud_octree_collision_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/pointcloud_octree_collision_example.py) | `tesseract_pointcloud_octree_collision_example` | [Basics](basic.md) | Point cloud to octree to collision-aware TrajOpt |
 | [`kinematics_plugins_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/kinematics_plugins_example.py) | `tesseract_kinematics_plugins_example` | [Kinematics](kinematics.md) | Kinematics plugin factory: solvers, configs |
 | [`kinematics_analysis_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/kinematics_analysis_example.py) | `tesseract_kinematics_analysis_example` | [Kinematics](kinematics.md) | Jacobians, twists, manipulability, limits |
-| [`pipe_cut_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/pipe_cut_example.py) | `tesseract_pipe_cut_example` | [Kinematics](kinematics.md#laser-cutting-a-rotating-pipe) | Cut five holes with an ABB arm and a rotary positioner. Compare feed in the cell and pipe frames. |
+| [`pipe_cut_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/pipe_cut_example.py) | `tesseract_pipe_cut_example` | [Laser cutting](tcp-path.md) | Cut five holes with an ABB arm and a rotary positioner. Compare feed in the cell and pipe frames. |
 | [`state_solver_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/state_solver_example.py) | `tesseract_state_solver_example` | [Kinematics](kinematics.md) | State solver: floating joints, Jacobians |
 | [`contact_managers_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/contact_managers_example.py) | `tesseract_contact_managers_example` | [Collision](collision.md) | Contact managers, margins, ACM, cast manager |
 | [`trajectory_collision_example`](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/src/tesseract_robotics/examples/trajectory_collision_example.py) | `tesseract_trajectory_collision_example` | [Collision](collision.md) | Trajectory checks, LVS, rebuilt from their parts |

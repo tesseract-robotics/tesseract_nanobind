@@ -13,9 +13,9 @@ sys.path.insert(0, str(REPO / "scripts/demos"))
 
 import manifest  # noqa: E402
 
-# Issue #379's count, python_constraints_example and diff_drive_mobile_manipulator_example; a
-# new viewer example must land in the manifest and raise this on purpose.
-VIEWER_EXAMPLE_COUNT = 22
+# The 22 standard viewers plus the pipe cutter's dedicated CutViewer.
+# A new viewer must land in the manifest and raise this count deliberately.
+VIEWER_EXAMPLE_COUNT = 23
 
 
 HERO_QUERY = (
@@ -107,6 +107,15 @@ def test_a_new_viewer_example_is_noticed(tmp_path):
     (tmp_path / "new_viewer.py").write_text("with TesseractViewer() as viewer:\n    pass\n")
     (tmp_path / "not_a_viewer.py").write_text("print('no')\n")
     assert manifest.viewer_examples(tmp_path) == {"new_viewer"}
+
+
+def test_custom_viewers_are_discovered_at_the_call_site(tmp_path):
+    (tmp_path / "laser.py").write_text("viewer = cell.CutViewer(port=0)\n")
+    (tmp_path / "new.py").write_text("viewer = AnotherViewer()\n")
+    (tmp_path / "helper.py").write_text(
+        '"""Use TesseractViewer() to draw this."""\nclass CutViewer(TesseractViewer): ...\n'
+    )
+    assert manifest.viewer_examples(tmp_path) == {"laser", "new"}
 
 
 def test_the_hero_keeps_its_chosen_camera():

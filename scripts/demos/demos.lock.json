@@ -6,7 +6,7 @@
     "basic_cartesian_example": "f1e735b6b0d2dd69fafb025d9a1da3fdd90d26ba820532ea777f223bef009de2",
     "car_seat_example": "00feead9debcbc5fa2b935cab5721566293ebce33784a2a9f209911c399ce41e",
     "chain_example": "4ad560021b64bb43397e160f44264a4fbf0ff6622ac313260ec082d2d0851c99",
-    "diff_drive_mobile_manipulator_example": "a7466e745440f6163b780cb1b2c44685f342969aed58affdf4ccf6a321cfa05c",
+    "diff_drive_mobile_manipulator_example": "bf829b0f42d7d6d87e03ba125fc1daaf29b7bf27cbfce641bfed01b214dab6d7",
     "freespace_clearance_objective_example": "994a27ecefd29511d38d73c4eb54a443fa2bdb3ca68851ef17e143f1c0b5c6f8",
     "freespace_hybrid_example": "16f6a9e86c804026809d8961bf89e83d1f5a81e679d0e6b05d66a231c502e876",
     "freespace_ompl_example": "f5246c50f1c0b31fc7f25faf2ca1f4636f3adc1277f32e66a3455db582e9faa8",
@@ -15,6 +15,7 @@
     "online_planning_example": "cd99aa2f6f4aa247f6145f778145a84c7c8b01c0239d47265f7269f2be8faf84",
     "online_planning_sqp_example": "2d11fb34d9b7ee5dcb0c446f56935d90560f302caa0e14ea81320e2a4a8d604b",
     "pick_and_place_example": "1d476a01ae03decf8326747b1c80d1c5ec7e19fc4870cb598b03262a800202c7",
+    "pipe_cut_example": "354677202a2e6380329a28cd4cbad3d3145066afb8b10b3881467099cd524439",
     "pointcloud_octree_collision_example": "c6f1667650fed631005f2efa8d42b2f9d424c136b71b58c6a38ae9b7f561204e",
     "puzzle_piece_auxillary_axes_example": "c39d9987ab6247ecccc652eac1cffff035f31d16785f03c99cca027eed83c242",
     "python_constraints_example": "968e0b2cb9247437aa92627ca52e6b2d64143db3f1f57b7ad663f9177be9dd30",
@@ -64,12 +65,12 @@
     },
     "diff_drive_mobile_manipulator_example": {
       "identity": {
-        "inputs_sha256": "f5f49b7d95701a6d796f050267a40347045ad97b26a1a795c1590a6cbaedd29f",
-        "package_version": "0.36.0.1.dev106",
+        "inputs_sha256": "4942be62a16d8979fd567b14ae8a73511436a21055b05ebb1f8571b415a97a95",
+        "package_version": "0.36.0.2.dev165",
         "viser_version": "1.1.1"
       },
-      "recording_sha256": "2578122a6452b12857ba55e700bca9c7ab122bc82b3713cc4792ac6e54f206ae",
-      "size_bytes": 1251590
+      "recording_sha256": "92bc3602051a611e275b5c80ba4b806c38d7066a30269b1c042592968603e435",
+      "size_bytes": 1251844
     },
     "freespace_clearance_objective_example": {
       "identity": {
@@ -142,6 +143,15 @@
       },
       "recording_sha256": "d21552f4b4aa91ccba78f6538e1f03a5bb8f6645f4ec5edd06f6fb793c75d4f9",
       "size_bytes": 4346627
+    },
+    "pipe_cut_example": {
+      "identity": {
+        "inputs_sha256": "858a86ea6c77f63eb883e3648709b547f395f3836bdac4598f4e893e78d6b6a4",
+        "package_version": "0.36.0.2.dev165",
+        "viser_version": "1.1.1"
+      },
+      "recording_sha256": "cbafb6ed51ba25f411a607a5f5165ab89c8119bde83e7918921cf9a5a09b0e2e",
+      "size_bytes": 681772
     },
     "pointcloud_octree_collision_example": {
       "identity": {

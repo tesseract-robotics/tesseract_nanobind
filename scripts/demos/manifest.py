@@ -5,6 +5,7 @@ Standard library only: the docs build reads this without installing the package.
 
 from __future__ import annotations
 
+import ast
 import math
 import tomllib
 from dataclasses import dataclass
@@ -13,8 +14,6 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_PATH = Path(__file__).with_name("manifest.toml")
-# What marks an example as a viewer example: it opens the viewer.
-VIEWER_MARKER = "TesseractViewer("
 # The player's up axis: tesseract scenes are z-up.
 CAMERA_UP = (0, 0, 1)
 # Upper bound on a sensible vertical FOV [rad]: 120 deg. Rejects a value given in degrees,
@@ -131,10 +130,17 @@ def load_manifest(path: Path = MANIFEST_PATH) -> list[Entry]:
 
 
 def viewer_examples(examples_dir: Path) -> set[str]:
-    """The top-level examples that open a viewer; `lowlevel/` is out of scope."""
-    return {
-        path.stem for path in examples_dir.glob("*.py") if VIEWER_MARKER in path.read_text("utf-8")
-    }
+    """Find viewer calls, including subclasses such as CutViewer, without importing demos."""
+    examples = set()
+    for path in examples_dir.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if not isinstance(node, ast.Call):
+                continue
+            match node.func:
+                case ast.Name(id=name) | ast.Attribute(attr=name) if name.endswith("Viewer"):
+                    examples.add(path.stem)
+                    break
+    return examples
 
 
 def player_query(module: str, camera: Camera) -> str:

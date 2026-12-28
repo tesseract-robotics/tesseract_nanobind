@@ -12,6 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts/demos"))
 
 import manifest  # noqa: E402
+import record  # noqa: E402
 from scenes import SCENES  # noqa: E402
 
 from tesseract_robotics.planning import Pose, TaskComposer  # noqa: E402
@@ -29,7 +30,12 @@ SCRIPTED = ["sdf_collision_example", "twc_workcell_positioner_viewer"]
 
 
 def test_every_manifest_entry_has_a_scene():
-    assert {entry.module for entry in manifest.load_manifest()} == set(SCENES)
+    # Each example has exactly one recording path. Only the standard scenes are
+    # also used by the RViz runner, which has no browser-specific CutViewer.
+    assert set(SCENES).isdisjoint(record.CUSTOM_RECORDINGS)
+    assert {entry.module for entry in manifest.load_manifest()} == set(SCENES) | set(
+        record.CUSTOM_RECORDINGS
+    )
 
 
 @pytest.mark.parametrize("module", STATIC)
