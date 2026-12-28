@@ -482,8 +482,8 @@ deps-upgrade = { cmd = "python scripts/deps_upgrade.py", description = "Move pin
 
 [tool.pixi.environments]
 default = { features = ["profile", "viewer", "native", "figures", "typecheck"], solve-group = "default" }
-py312 = { features = ["py312", "viewer", "native"], solve-group = "py312" }
-py315 = { features = ["py315", "native"], solve-group = "py315" }
+py312 = { features = ["py312", "viewer", "native", "figures", "typecheck"], solve-group = "py312" }
+py315 = { features = ["py315", "native", "figures", "typecheck"], solve-group = "py315" }
 wheel-312 = { features = ["wheel-test", "wheel-py312"], no-default-feature = true, solve-group = "wheel-312" }
 wheel-313 = { features = ["wheel-test", "wheel-py313"], no-default-feature = true, solve-group = "wheel-313" }
 wheel-314 = { features = ["wheel-test", "wheel-py314"], no-default-feature = true, solve-group = "wheel-314" }
