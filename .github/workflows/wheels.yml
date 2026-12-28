@@ -73,6 +73,8 @@ jobs:
     - name: packaging/tests
       run: pixi run --frozen -e packaging-test test-packaging
 
+  # Only x64 uploads python-wheels-support-any. Keep it independent of ARM64
+  # so a delayed ARM runner cannot hold up every consumer of the data wheel.
   build-ubuntu:
     name: native-linux-${{ matrix.config.arch }}
     timeout-minutes: 180
@@ -87,13 +89,9 @@ jobs:
           arch: x64
           vcpkg_triplet: x64-linux-dynamic-release
           plat: manylinux_2_39_x86_64
-        - runs_on: ubuntu-24.04-arm
-          arch: arm64
-          vcpkg_triplet: arm64-linux-dynamic-release
-          plat: manylinux_2_39_aarch64
     env:
       DEBIAN_FRONTEND: noninteractive
-    steps:
+    steps: &build-linux-wheel
     - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
@@ -226,6 +224,21 @@ jobs:
         name: 'build-logs-linux-${{ matrix.config.arch }}'
         path: "**/*.log"
         retention-days: 2
+
+  build-ubuntu-arm64:
+    name: native-linux-${{ matrix.config.arch }}
+    timeout-minutes: 180
+    runs-on: ${{ matrix.config.runs_on }}
+    strategy:
+      matrix:
+        config:
+        - runs_on: ubuntu-24.04-arm
+          arch: arm64
+          vcpkg_triplet: arm64-linux-dynamic-release
+          plat: manylinux_2_39_aarch64
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps: *build-linux-wheel
 
   build-win:
     name: native-win-${{ matrix.config.arch }}
@@ -735,26 +748,22 @@ jobs:
         path: "**/*.log"
         retention-days: 2
 
+  # Clean runners have no colcon/vcpkg install. Each suite uses its own native
+  # wheel and the same robot data wheel that will be published.
   test-artifacts:
-    # No colcon/vcpkg install on these runners: plugins must come from the wheel.
-    needs: [build-ubuntu, build-win, build-macos]
+    name: test-artifacts (ubuntu-24.04, linux-x64)
+    needs: [build-ubuntu]
     timeout-minutes: 45
-    runs-on: ${{ matrix.config.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - {runner: ubuntu-24.04, artifact: linux-x64}
-          - {runner: ubuntu-24.04-arm, artifact: linux-arm64}
-          - {runner: windows-2022, artifact: win-x64}
-          - {runner: macos-15, artifact: macos-arm64}
-    steps:
+    runs-on: ubuntu-24.04
+    env:
+      WHEEL_PLATFORM: linux-x64
+    steps: &test-wheel
     - uses: actions/checkout@v7
       with:
         path: tesseract_nanobind
     - uses: actions/download-artifact@v8
       with:
-        name: python-wheels-${{ matrix.config.artifact }}
+        name: python-wheels-${{ env.WHEEL_PLATFORM }}
         path: test-wheels
     - uses: actions/download-artifact@v8
       with:
@@ -790,6 +799,33 @@ jobs:
       uses: ./tesseract_nanobind/.github/actions/test_wheel_openmp
       with:
         wheel_dir: ${{ github.workspace }}/test-wheels
+
+  test-artifacts-linux-arm64:
+    name: test-artifacts (ubuntu-24.04-arm, linux-arm64)
+    needs: [build-ubuntu, build-ubuntu-arm64]
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04-arm
+    env:
+      WHEEL_PLATFORM: linux-arm64
+    steps: *test-wheel
+
+  test-artifacts-win:
+    name: test-artifacts (windows-2022, win-x64)
+    needs: [build-ubuntu, build-win]
+    timeout-minutes: 45
+    runs-on: windows-2022
+    env:
+      WHEEL_PLATFORM: win-x64
+    steps: *test-wheel
+
+  test-artifacts-macos:
+    name: test-artifacts (macos-15, macos-arm64)
+    needs: [build-ubuntu, build-macos]
+    timeout-minutes: 45
+    runs-on: macos-15
+    env:
+      WHEEL_PLATFORM: macos-arm64
+    steps: *test-wheel
 
   # scripts/bench_contact_test_each.py on Linux with the wheel just built: every mode at tiny
   # counts on the IRB2400 with a smooth joint path, the rows checked against the Python loop.
@@ -832,7 +868,7 @@ jobs:
 
   collect-wheels:
     timeout-minutes: 10
-    needs: [build-ubuntu, build-win, build-macos]
+    needs: [build-ubuntu, build-ubuntu-arm64, build-win, build-macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
@@ -853,7 +889,16 @@ jobs:
     # PyPI trusted publishing: the PyPI project must list this workflow (wheels.yml) and the
     # `pypi` environment as a trusted publisher
     # every build job, its gates and its per-Python tests must pass
-    needs: [packaging-tests, build-ubuntu, build-win, build-macos, test-artifacts]
+    needs:
+      - packaging-tests
+      - build-ubuntu
+      - build-ubuntu-arm64
+      - build-win
+      - build-macos
+      - test-artifacts
+      - test-artifacts-linux-arm64
+      - test-artifacts-win
+      - test-artifacts-macos
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     environment: pypi
