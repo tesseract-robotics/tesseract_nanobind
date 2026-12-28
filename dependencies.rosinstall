@@ -20,7 +20,7 @@
     # leaves, + regression tests. Also carries #1467 for empty Bullet Simple queries.
     # Branch fix/nanobind-bullet-simple-empty on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: cc7b3f1318441431da8f7cfe74383bd68b91a0d7
+    version: e3727705fa3ab44d0235e02bffb382d39a6dd315
 - git:
     local-name: tesseract_planning
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
