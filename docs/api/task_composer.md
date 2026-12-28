@@ -118,7 +118,10 @@ and returns null, so the warning on stderr carries the build failure's cause.
 
 ### TaskflowTaskComposerExecutor
 
-Executes tasks with parallel support.
+Use `future.wait()` to read one submission's result. When several tasks share an
+executor, stop submitting work and call `executor.waitForIdle()` before releasing
+resources used by the pool. This waits through Taskflow's final cleanup. A zero
+from `getTaskCount()` is only a snapshot.
 
 ```python
 from tesseract_robotics.task_composer import TaskflowTaskComposerExecutor
@@ -131,7 +134,14 @@ future.wait()
 # Check success
 if future.context.isSuccessful():
     print("Planning succeeded")
+
+executor.waitForIdle()
 ```
+
+The wait releases the Python GIL so callbacks can finish. It leaves the executor
+available for new work. A worker waiting on its own pool would block its own
+completion, as would an OMPL objective callback that the pool is waiting for.
+Both calls raise `ExecutorSelfWaitError`.
 
 ### TaskComposerDataStorage
 

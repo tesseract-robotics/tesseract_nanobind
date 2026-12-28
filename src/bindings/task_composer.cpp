@@ -95,8 +95,8 @@ namespace {
 // the taskflow and the context alive; clear() on a Python future does not touch it) and
 // references to the node and to the executor or server running it. Releasing a Python future
 // never waits, so it is safe on an executor worker (a callback, or gc there). Finished runs are
-// freed at the next run() and when a future is waited on or found ready, the rest at interpreter
-// exit (wait_for_runs_at_exit).
+// freed at the next run(), when a future is waited on or found ready, or after waitForIdle().
+// The rest are freed at interpreter exit (wait_for_runs_at_exit).
 // Freeing a run may destroy the executor it holds (one the server replaced): its Python
 // references are dropped with the GIL held, the C++ executor without it (free_finished_runs).
 // A run is registered with the GIL held, before run() releases it, so no other thread can see
@@ -114,14 +114,11 @@ struct InFlightRun {
     // The executor running it, held by `owner` or `executor`. The exit drain waits for it to go
     // idle: Taskflow sets the future before it counts the run off (Executor::_tear_down_topology).
     const tp::TaskComposerExecutor* runner = nullptr;
-    // run() threw. Its thread erases the entry, but the exit drain may have moved it off the list
-    // first: the drain and free_finished_runs drop flagged entries instead of waiting for them.
-    // No test: the bound executors cannot be made to throw from run() through the Python API
-    // (Taskflow builds the graph lazily; its one throw needs a node of type NODE, which no plugin
-    // or Python constructor makes).
-    bool start_failed = false;
+    // A worker can still create an objective or need its server task while the exit handler
+    // waits without the GIL. Only that handler may release a run it has claimed.
+    bool draining = false;
 
-    bool finished() const { return start_failed || (future != nullptr && future->ready()); }
+    bool finished() const { return future != nullptr && future->ready(); }
 };
 
 // Accessed with the GIL held only. Never freed: it outlives module teardown.
@@ -151,13 +148,14 @@ struct DirectNodeRun {
     }
 };
 
-// Drop the runs that have finished, releasing their node and executor.
-void free_finished_runs() {
+// Detach the selected runs before dropping references that could re-enter Python.
+template <typename Done>
+void release_runs(Done done) {
     auto& runs = in_flight_runs();
     std::vector<std::shared_ptr<InFlightRun>> finished;
     auto running = runs.begin();
     for (auto& run : runs) {
-        if (run->finished())
+        if (done(*run))
             finished.push_back(std::move(run));
         else
             *running++ = std::move(run);
@@ -174,6 +172,20 @@ void free_finished_runs() {
     finished.clear();
 }
 
+void free_finished_runs() {
+    // The exit handler still needs the future and pool, but a completed run must
+    // release its getTask() view so the server can replace the finished node.
+    // Defer decrefs until the registry traversal is over (they can re-enter Python).
+    std::vector<nb::object> completed_nodes;
+    release_runs([&](InFlightRun& run) {
+        if (!run.finished())
+            return false;
+        if (run.draining && run.node.is_valid())
+            completed_nodes.push_back(std::move(run.node));
+        return !run.draining;
+    });
+}
+
 // Other executor plugins expose only the TaskComposerExecutor count. Poll those at
 // interpreter exit, after the run is ready. Taskflow has a native teardown barrier.
 constexpr auto EXIT_DRAIN_IDLE_POLL = std::chrono::milliseconds(1);
@@ -182,41 +194,31 @@ constexpr auto EXIT_DRAIN_IDLE_POLL = std::chrono::milliseconds(1);
 // started meanwhile may need the GIL), before the interpreter tears down what they use. Other threads may start runs while it waits: repeat until none is left. A run is
 // done when its executor is idle, not when its future is ready: Taskflow sets the future first,
 // and the worker is still in the executor's code after it.
-// A run still starting (null future) goes back on the list until its thread registers the
-// future. The starter assigns `future` with the GIL held, so the entries are sorted with the GIL
-// held, and only entries whose future was already set are touched without it.
+// The starter publishes its future or erases a failed start with the GIL held. Leave pending
+// starts alone. Claim only published runs, which stay registered throughout the native wait.
 void wait_for_in_flight_runs() {
     while (!in_flight_runs().empty()) {
-        std::vector<std::shared_ptr<InFlightRun>> runs;
-        runs.swap(in_flight_runs());
-        std::vector<std::shared_ptr<InFlightRun>> started;
-        std::vector<std::shared_ptr<InFlightRun>> starting;
-        for (auto& run : runs) {
-            if (run->future != nullptr)
-                started.push_back(std::move(run));
-            else if (!run->start_failed)
-                starting.push_back(std::move(run));
+        std::vector<InFlightRun*> started;
+        for (const auto& run : in_flight_runs()) {
+            if (run->future != nullptr) {
+                started.push_back(run.get());
+                run->draining = true;
+            }
         }
-        runs.clear();
         {
             nb::gil_scoped_release release;
-            for (auto& run : started) {
+            for (const auto* run : started) {
                 run->future->wait();
                 if (const auto* pool = dynamic_cast<const tp::TaskflowTaskComposerExecutor*>(run->runner))
                     pool->waitForIdle();
                 else
                     while (run->runner->getTaskCount() != 0)
                         std::this_thread::sleep_for(EXIT_DRAIN_IDLE_POLL);
-                run->executor.reset();
             }
             if (started.empty())
                 std::this_thread::yield();
         }
-        // Python references go with the GIL held.
-        started.clear();
-        for (auto& run : starting)
-            if (!run->start_failed)
-                in_flight_runs().push_back(std::move(run));
+        release_runs([](const InFlightRun& run) { return run.draining; });
     }
 }
 
@@ -256,7 +258,6 @@ std::unique_ptr<tp::TaskComposerFuture> run_held(const tp::TaskComposerNode& nod
         nb::gil_scoped_release release;
         future = run();
     } catch (...) {
-        entry->start_failed = true;
         auto& runs = in_flight_runs();
         runs.erase(std::remove(runs.begin(), runs.end(), entry), runs.end());
         throw;
@@ -264,6 +265,10 @@ std::unique_ptr<tp::TaskComposerFuture> run_held(const tp::TaskComposerNode& nod
     entry->future = future->copy();
     return future;
 }
+
+struct ExecutorSelfWaitError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 // loadConfig or addTask would replace (and free) a server task that a run or Python can reach,
 // or a call reached the server from inside one of its own loadConfig / addTask / addExecutor.
@@ -935,6 +940,9 @@ NB_MODULE(task_composer, m) {
         .def_static("schema", &tp::TaskComposerPipeline::schema, "The config schema of a TaskComposerPipeline.");
 
     // ========== TaskflowTaskComposerExecutor ==========
+    nb::exception<ExecutorSelfWaitError>(m, "ExecutorSelfWaitError", PyExc_RuntimeError).attr("__doc__") =
+        "A Taskflow worker or an OMPL objective callback tried to wait for its own executor.";
+
     nb::class_<tp::TaskflowTaskComposerExecutor, tp::TaskComposerExecutor>(m, "TaskflowTaskComposerExecutor")
         .def(nb::init<std::string, size_t>(), "name"_a = "TaskflowExecutor",
              // sig("..."): the default is this machine's core count; keep it out of the stub
@@ -960,6 +968,23 @@ NB_MODULE(task_composer, m) {
         .def("getTaskCount", &tp::TaskflowTaskComposerExecutor::getTaskCount)
         .def("isWorkerThread", &tp::TaskflowTaskComposerExecutor::isWorkerThread,
              "Return whether the calling thread belongs to this executor.")
+        .def("waitForIdle", [](const tp::TaskflowTaskComposerExecutor& self) {
+            if (self.isWorkerThread())
+                throw ExecutorSelfWaitError("A worker cannot call waitForIdle() on its own executor");
+            // A worker can be waiting for an OMPL search thread running a Python objective.
+            // Keep the same Python object that the objective tracks alive through the wait.
+            const nb::object executor = python_object(self);
+            const auto ompl = nb::module_::import_("tesseract_robotics.motion_planners_ompl");
+            if (nb::cast<bool>(ompl.attr("isObjectiveCallbackFor")(executor)))
+                throw ExecutorSelfWaitError("An OMPL objective callback cannot call waitForIdle() on its own executor");
+            {
+                nb::gil_scoped_release release;
+                self.waitForIdle();
+            }
+            free_finished_runs();
+        }, "Wait for all runs on this executor to finish, including Taskflow teardown. "
+           "TaskComposerFuture.wait() waits for one result. Raises ExecutorSelfWaitError "
+           "if a worker or OMPL objective callback would wait for itself.")
         .def_static("schema", &tp::TaskflowTaskComposerExecutor::schema,
                     "The config schema of a TaskflowTaskComposerExecutor.");
 
