@@ -18,6 +18,21 @@ import tesseract_robotics.common
 import tesseract_robotics.geometry
 
 
+def getCollisionObjectPairs(active_links: Sequence[tesseract_robotics.common.LinkId | str], static_links: Sequence[tesseract_robotics.common.LinkId | str], validator: tesseract_robotics.common.ContactAllowedValidator | None = None) -> list[tesseract_robotics.common.LinkIdPair]:
+    """
+    Return active-active and active-static candidates, excluding pairs allowed by the validator. An empty active list yields no pairs. No geometry is tested.
+    """
+
+def isLinkActive(active: Set[tesseract_robotics.common.LinkId | str], id: tesseract_robotics.common.LinkId | str) -> bool:
+    """Return True if the active set is empty or contains the link."""
+
+@overload
+def isContactAllowed(pair: tesseract_robotics.common.LinkIdPair | tuple[tesseract_robotics.common.LinkId | str, tesseract_robotics.common.LinkId | str], validator: tesseract_robotics.common.ContactAllowedValidator | None = None, verbose: bool = False) -> bool: ...
+
+@overload
+def isContactAllowed(id1: tesseract_robotics.common.LinkId | str, id2: tesseract_robotics.common.LinkId | str, validator: tesseract_robotics.common.ContactAllowedValidator | None = None, verbose: bool = False) -> bool:
+    """Return True for self-contact or when the validator allows the pair."""
+
 class ContinuousCollisionType(enum.Enum):
     CCType_None = 0
 

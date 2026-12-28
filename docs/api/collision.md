@@ -107,6 +107,35 @@ The continuous methods mirror the discrete ones. `remove…Plugin` and
 returns `None` for one. A manager keeps its factory alive: its code lives in a
 plugin library the factory loaded, so dropping the factory first is safe.
 
+## Inspect candidate pairs
+
+Use `getCollisionObjectPairs` to see which link pairs a filter leaves for
+testing. Supply disjoint lists of active and static links. This pairs each
+active link with the other active links and with each static link. Only a
+geometric query such as `contactTest` can tell you whether a pair touches.
+
+```python
+from tesseract_robotics.collision import getCollisionObjectPairs, isContactAllowed, isLinkActive
+from tesseract_robotics.common import ACMContactAllowedValidator, AllowedCollisionMatrix
+
+allowed = AllowedCollisionMatrix()
+allowed.addAllowedCollision("tool", "part", "grasp")
+validator = ACMContactAllowedValidator(allowed)
+pairs = getCollisionObjectPairs(["tool"], ["part", "table"], validator)
+assert [pair.orderedNameView() for pair in pairs] == [("table", "tool")]
+assert isContactAllowed("part", "tool", validator)
+assert not isContactAllowed(pairs[0], validator)
+```
+
+An allowed contact is excluded from checking. A link always allows contact
+with itself. An empty activity filter accepts every link, while an empty
+list of active candidates supplies no links to pair.
+
+```python
+assert isLinkActive(set(), "tool")
+assert getCollisionObjectPairs([], ["part", "table"]) == []
+```
+
 ## Contact Request
 
 Configure what contacts to find.

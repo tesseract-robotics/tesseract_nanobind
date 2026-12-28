@@ -61,7 +61,10 @@ _PRIVATE_EXTENSION_PATH = re.compile(r"\btesseract_robotics\.(\w+)\._\1\b")
 
 def publish_paths(stub: str) -> str:
     """Rewrite references to a wrapped package's private extension module to the package."""
-    return _PRIVATE_EXTENSION_PATH.sub(r"tesseract_robotics.\1", stub)
+    public = _PRIVATE_EXTENSION_PATH.sub(r"tesseract_robotics.\1", stub)
+    # Explicit signatures can already name the public module. StubGen sorts
+    # imports, so the two spellings are adjacent after rewriting.
+    return re.sub(r"^(import tesseract_robotics\.\w+\n)\1+", r"\1", public, flags=re.MULTILINE)
 
 
 # nanobind's Eigen sparse caster names its Python type `scipy.sparse.csr_matrix[<scalar>]`

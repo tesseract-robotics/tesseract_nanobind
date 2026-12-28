@@ -15,6 +15,7 @@
 #include <nanobind/stl/unordered_set.h>
 
 // tesseract_collision core
+#include <tesseract/collision/common.h>
 #include <tesseract/collision/types.h>
 #include <tesseract/collision/discrete_contact_manager.h>
 #include <tesseract/collision/continuous_contact_manager.h>
@@ -70,6 +71,20 @@
 namespace tc = tesseract::collision;
 namespace tcommon = tesseract::common;
 namespace tg = tesseract::geometry;
+
+// The set converter accepts any iterable. The vector converter excludes exact
+// strings but still splits subclasses. A single link name is never a collection.
+template <size_t Count>
+struct LinkCollections {
+    static void precall(PyObject** args, size_t, nb::detail::cleanup_list*) {
+        for (size_t i = 0; i < Count; ++i)
+            if (PyUnicode_Check(args[i]) || PyBytes_Check(args[i]))
+                throw nb::type_error(Count == 1 ? "isLinkActive: expected a set of links, got a single name"
+                                              : "getCollisionObjectPairs: expected link lists, got a single name");
+    }
+
+    static void postcall(PyObject**, size_t, PyObject*) {}
+};
 
 // Disable type caster for ContactResultVector so we can bind it as a class
 NB_MAKE_OPAQUE(tc::ContactResultVector);
@@ -408,6 +423,31 @@ NB_MODULE(collision, m) {
 
     // LinkId / JointId / LinkIdPair are registered in tesseract_common
     nb::module_::import_("tesseract_robotics.common._common");
+
+    // ========== Collision pairs and filters (common.h) ==========
+    m.def("getCollisionObjectPairs", &tc::getCollisionObjectPairs,
+          "active_links"_a, "static_links"_a, "validator"_a = nb::none(),
+          nb::call_policy<LinkCollections<2>>(),
+          "Return active-active and active-static candidates, excluding pairs allowed by the validator. "
+          "An empty active list yields no pairs. No geometry is tested.");
+    m.def("isLinkActive", &tc::isLinkActive, "active"_a, "id"_a,
+          nb::call_policy<LinkCollections<1>>(),
+          "Return True if the active set is empty or contains the link.");
+
+    using ValidatorPtr = tcommon::ContactAllowedValidator::ConstPtr;
+    m.def("isContactAllowed",
+          nb::overload_cast<const tcommon::LinkIdPair&, const ValidatorPtr&, bool>(&tc::isContactAllowed),
+          "pair"_a, "validator"_a = nb::none(), "verbose"_a = false,
+          nb::sig("def isContactAllowed(pair: tesseract_robotics.common.LinkIdPair | "
+                  "tuple[tesseract_robotics.common.LinkId | str, tesseract_robotics.common.LinkId | str], "
+                  "validator: tesseract_robotics.common.ContactAllowedValidator | None = None, "
+                  "verbose: bool = False) -> bool"),
+          "Return True for self-contact or when the validator allows the pair.");
+    m.def("isContactAllowed",
+          nb::overload_cast<const tcommon::LinkId&, const tcommon::LinkId&, const ValidatorPtr&, bool>(
+              &tc::isContactAllowed),
+          "id1"_a, "id2"_a, "validator"_a = nb::none(), "verbose"_a = false,
+          "Return True for self-contact or when the validator allows the pair.");
 
     // ========== Enums ==========
     nb::enum_<tc::ContinuousCollisionType>(m, "ContinuousCollisionType")

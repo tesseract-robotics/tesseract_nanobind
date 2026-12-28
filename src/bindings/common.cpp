@@ -36,6 +36,25 @@ constexpr double SATISFIES_LIMITS_DEFAULT_MAX_DIFF = 1e-6;
 #include <boost/uuid/uuid_io.hpp>
 #include <boost/uuid/string_generator.hpp>
 
+// The fixed-length std::pair caster accepts "AB" as ("A", "B"). That would
+// remove the wrong ACM entry and turn a single "AA" into allowed self-contact.
+struct LinkPairInput {
+    using Ids = std::pair<tesseract::common::LinkId, tesseract::common::LinkId>;
+    Ids ids;
+};
+
+namespace nanobind::detail {
+template <>
+struct type_caster<LinkPairInput> {
+    NB_TYPE_CASTER(LinkPairInput, make_caster<LinkPairInput::Ids>::Name)
+
+    bool from_python(handle src, uint32_t flags, cleanup_list*) noexcept {
+        return !PyUnicode_Check(src.ptr()) && !PyBytes_Check(src.ptr()) &&
+               try_cast(src, value.ids, (flags & cast_flags::convert) != 0);
+    }
+};
+}  // namespace nanobind::detail
+
 // GeneralResourceLocator's default `environment_variables`, copied from resource_locator.h:93/:103
 static const std::vector<std::string> GENERAL_RESOURCE_LOCATOR_DEFAULT_ENV_VARS = {
     "TESSERACT_RESOURCE_PATH", "ROS_PACKAGE_PATH", "AMENT_PREFIX_PATH"};
@@ -256,8 +275,8 @@ NB_MODULE(_common, m) {
     using tesseract::common::LinkIdPair;
     nb::class_<LinkIdPair>(m, "LinkIdPair")
         .def(nb::init<const LinkId&, const LinkId&>(), "link_id1"_a, "link_id2"_a)
-        .def("__init__", [](LinkIdPair* self, const std::pair<LinkId, LinkId>& p) {
-            new (self) LinkIdPair(p.first, p.second);
+        .def("__init__", [](LinkIdPair* self, const LinkPairInput& pair) {
+            new (self) LinkIdPair(pair.ids.first, pair.ids.second);
         }, "pair"_a)
         // first()/second() are in canonical (hash) order, not alphabetical; orderedNameView() is alphabetical.
         .def("first", &LinkIdPair::first, nb::rv_policy::copy)
@@ -279,7 +298,7 @@ NB_MODULE(_common, m) {
             const auto view = self.orderedNameView();
             return "LinkIdPair('" + view.first + "', '" + view.second + "')";
         });
-    nb::implicitly_convertible<std::pair<LinkId, LinkId>, LinkIdPair>();
+    nb::implicitly_convertible<LinkPairInput, LinkIdPair>();
 
     bind_eigen_geometry(m);  // common_eigen.cpp
 
