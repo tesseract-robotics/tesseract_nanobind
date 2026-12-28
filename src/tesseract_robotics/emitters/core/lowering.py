@@ -181,13 +181,18 @@ def _lower_instruction(
             ),
         ]
 
+    # Map the binding's empty key to the IR's numbered output marker.
     if instr.isSetDigitalInstruction():
         sd = instr.asSetDigitalInstruction()
-        return [SetDigital(key=sd.getKey(), index=int(sd.getIndex()), value=bool(sd.getValue()))]
+        return [
+            SetDigital(key=sd.getKey() or None, index=int(sd.getIndex()), value=bool(sd.getValue()))
+        ]
 
     if instr.isSetAnalogInstruction():
         sa = instr.asSetAnalogInstruction()
-        return [SetAnalog(key=sa.getKey(), index=int(sa.getIndex()), value=float(sa.getValue()))]
+        return [
+            SetAnalog(key=sa.getKey() or None, index=int(sa.getIndex()), value=float(sa.getValue()))
+        ]
 
     if instr.isSetToolInstruction():
         return [ToolChange(tool_id=int(instr.asSetToolInstruction().getTool()))]

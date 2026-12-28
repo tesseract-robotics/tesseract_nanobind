@@ -23,10 +23,9 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ..core.dsl import Block, Command, Writer
+from .profile import PARAM_DECIMALS as _PARAM_DECIMALS
 from .syntax import UR_IDENTIFIERS, comment_text
 
-#: Motion-parameter scalars (a, v, t, r) print with this many decimals.
-_PARAM_DECIMALS = 6
 #: `sleep(<s>)` prints its duration with this many decimals (1 µs).
 _SLEEP_DECIMALS = 6
 #: URScript blocking-time-out is disabled with `t=0` (move uses speed/accel).

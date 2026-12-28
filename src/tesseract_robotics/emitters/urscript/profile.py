@@ -11,6 +11,10 @@ import math
 from dataclasses import dataclass
 
 from ..core.errors import InvalidProfileError
+from ..core.precision import require_positive_at_precision
+
+#: Decimal places for URScript motion parameters.
+PARAM_DECIMALS = 6
 
 #: UR e-Series defaults (conservative, safe for a cold cell).
 _DEFAULT_LINEAR_SPEED_MS = 0.25
@@ -42,25 +46,12 @@ class UrScriptProfile:
     ) -> UrScriptProfile:
         """Validate and construct.
 
-        Speeds and accelerations must be finite and strictly positive; the blend
-        radius must be finite and non-negative (0 means exact stop at the waypoint).
+        Speeds and accelerations must remain positive at controller precision.
+        The blend radius must be finite and non-negative (0 means exact stop).
 
         Raises:
             InvalidProfileError: a value is out of range.
         """
-        positive = {
-            "linear_speed_ms": linear_speed_ms,
-            "linear_accel_mss": linear_accel_mss,
-            "joint_speed_rads": joint_speed_rads,
-            "joint_accel_radss": joint_accel_radss,
-        }
-        for label, value in positive.items():
-            if not (math.isfinite(value) and value > 0.0):
-                raise InvalidProfileError(f"{label} must be finite and > 0; got {value}")
-        if not (math.isfinite(blend_radius_m) and blend_radius_m >= 0.0):
-            raise InvalidProfileError(
-                f"blend_radius_m must be finite and >= 0; got {blend_radius_m}"
-            )
         return cls(
             linear_speed_ms=linear_speed_ms,
             linear_accel_mss=linear_accel_mss,
@@ -68,3 +59,17 @@ class UrScriptProfile:
             joint_accel_radss=joint_accel_radss,
             blend_radius_m=blend_radius_m,
         )
+
+    def __post_init__(self) -> None:
+        positive = {
+            "linear_speed_ms": self.linear_speed_ms,
+            "linear_accel_mss": self.linear_accel_mss,
+            "joint_speed_rads": self.joint_speed_rads,
+            "joint_accel_radss": self.joint_accel_radss,
+        }
+        for label, value in positive.items():
+            require_positive_at_precision(label, value, PARAM_DECIMALS)
+        if not (math.isfinite(self.blend_radius_m) and self.blend_radius_m >= 0.0):
+            raise InvalidProfileError(
+                f"blend_radius_m must be finite and >= 0; got {self.blend_radius_m}"
+            )

@@ -20,7 +20,10 @@ deterministic and goldens diff meaningfully.
 
 from __future__ import annotations
 
+import math
 from typing import Final
+
+from .errors import InvalidProfileError
 
 #: Millimetre fields: 3 decimals = 1 µm (see module docstring).
 MM_DECIMALS: Final[int] = 3
@@ -45,3 +48,11 @@ def fixed(value: float, decimals: int) -> str:
         `value` rounded to `decimals` places, never rendered as `-0.000…`.
     """
     return f"{round(value, decimals) + 0.0:.{decimals}f}"
+
+
+def require_positive_at_precision(label: str, value: float, decimals: int) -> None:
+    """Check the same fixed-point representation the controller will read."""
+    if not math.isfinite(value) or float(f"{value:.{decimals}f}") <= 0.0:
+        raise InvalidProfileError(
+            f"{label} must be finite and > 0 at {decimals} decimal places, got {value}"
+        )

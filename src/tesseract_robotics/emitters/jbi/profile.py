@@ -7,12 +7,14 @@ each move's `tcp_frame` through the frame binding (`jbi_frames`).
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 from ..core.errors import InvalidProfileError
+from ..core.precision import require_positive_at_precision
 
-_PERCENT_MIN = 0.0
+#: INFORM speeds in percent (MOVJ) and mm/s (MOVL).
+VJ_DECIMALS = 2
+V_DECIMALS = 1
 _PERCENT_MAX = 100.0
 
 
@@ -33,15 +35,14 @@ class JbiProfile:
         """Validate and construct.
 
         Raises:
-            InvalidProfileError: a value is non-finite or out of range.
+            InvalidProfileError: a speed is non-finite, out of range or rounds to zero.
         """
-        if not (math.isfinite(linear_speed_mms) and linear_speed_mms > 0.0):
-            raise InvalidProfileError(
-                f"linear_speed_mms must be finite and > 0; got {linear_speed_mms}"
-            )
-        if not (_PERCENT_MIN < joint_speed_percent <= _PERCENT_MAX):
-            raise InvalidProfileError(
-                f"joint_speed_percent must be in ({_PERCENT_MIN}, {_PERCENT_MAX}]; "
-                f"got {joint_speed_percent}"
-            )
         return cls(linear_speed_mms=linear_speed_mms, joint_speed_percent=joint_speed_percent)
+
+    def __post_init__(self) -> None:
+        require_positive_at_precision("linear_speed_mms", self.linear_speed_mms, V_DECIMALS)
+        require_positive_at_precision("joint_speed_percent", self.joint_speed_percent, VJ_DECIMALS)
+        if self.joint_speed_percent > _PERCENT_MAX:
+            raise InvalidProfileError(
+                f"joint_speed_percent must be <= {_PERCENT_MAX}, got {self.joint_speed_percent}"
+            )

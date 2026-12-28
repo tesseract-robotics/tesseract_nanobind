@@ -25,14 +25,12 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ..core.dsl import Command, Writer
+from .profile import V_DECIMALS as _V_DECIMALS
+from .profile import VJ_DECIMALS as _VJ_DECIMALS
 from .syntax import comment_text
 
 #: `C` table index is zero-padded to 5 digits (`C00000`, `C00012`, …).
 _POS_INDEX_WIDTH = 5
-#: `MOVJ … VJ=` joint speed percent is printed with 2 decimals.
-_VJ_DECIMALS = 2
-#: `MOVL … V=` linear speed (mm/s) is printed with 1 decimal.
-_V_DECIMALS = 1
 
 
 def pos_var_name(index: int) -> str:
