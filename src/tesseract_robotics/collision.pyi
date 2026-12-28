@@ -1401,6 +1401,23 @@ class ContactManagersPluginFactory:
     def getConfig(self) -> str:
         """The factory configuration as a YAML document string."""
 
+class InvalidVertexScalingError(ValueError):
+    """
+    A centroid needs at least one vertex. Scaling inputs and results must be finite.
+    """
+
+@overload
+def scaleVertices(vertices: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), device='cpu', writable=False)], scale: Annotated[NDArray[numpy.float64], dict(shape=(3), device='cpu', writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]:
+    """
+    Scale (N, 3) float64 vertices in metres about their centroid, the arithmetic mean of the rows. The three dimensionless scale factors act along the vertex frame's axes and may be zero or negative. Strides must be whole elements. Return an independent C-contiguous float64 array of the same shape in the same frame, leaving all inputs unchanged. Raises InvalidVertexScalingError for an empty array or a non-finite input or result.
+    """
+
+@overload
+def scaleVertices(vertices: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), device='cpu', writable=False)], center: Annotated[NDArray[numpy.float64], dict(shape=(3), device='cpu', writable=False)] | Sequence[float], scale: Annotated[NDArray[numpy.float64], dict(shape=(3), device='cpu', writable=False)] | Sequence[float]) -> Annotated[NDArray[numpy.float64], dict(shape=(None, 3), order='C')]:
+    """
+    Scale (N, 3) float64 vertices about center, both in metres in the same frame. The three dimensionless scale factors act along that frame's axes and may be zero or negative. Strides must be whole elements. Empty (0, 3) arrays are valid. Return an independent C-contiguous float64 array of the same shape in the same frame, leaving all inputs unchanged. Raises InvalidVertexScalingError for a non-finite input or result.
+    """
+
 def makeConvexMesh(mesh: tesseract_robotics.geometry.Mesh) -> tesseract_robotics.geometry.ConvexMesh:
     """Create a ConvexMesh from a Mesh using bullet's convex hull algorithm."""
 
