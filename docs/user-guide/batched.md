@@ -6,11 +6,11 @@ Jacobians return one result per input. [Inverse kinematics](#inverse-kinematics)
 pack the results together and return `M + 1` offsets for `M` inputs. For example, counts of
 `[2, 0, 3]` give offsets `[0, 2, 2, 5]`. The middle input keeps its place.
 
-In the [six-joint IRB2400 benchmark](#performance), batched forward kinematics ran **6× faster**
-than a Python loop over `calcFwdKin` and inverse kinematics ran **5.1× faster**. The kinematics
-calls also release the GIL. With 8 threads on one group, forward kinematics cost **85 ns a row against
-2.8 µs in the loop (33×)**, IK **232 ns against 5.8 µs (25×)** and Jacobians **164 ns against
-2.2 µs (13×)** (see [threads](#split-rows-across-threads)).
+[Compare Python batches with direct C++](batch-benchmarks.md) for kinematics, transforms,
+distance fields, contact queries and planning. The report includes a million-row run, a
+batch size sweep and the raw measurements. For the effects of adding workers, see
+[splitting rows across threads](#split-rows-across-threads) and the earlier
+[Python loop benchmarks](#performance).
 
 | Call | In | Out | Single-sample equivalent |
 |---|---|---|---|
@@ -28,6 +28,9 @@ calls also release the GIL. With 8 threads on one group, forward kinematics cost
 | `DiscreteContactManager.contactTest_each(ids, T, request, threads=t)` | `K` ids, `(M, K, 4, 4)` | `ContactArrays` and `(M + 1,)` offsets | the contacts of configuration `m`: set `ids` to `T[m]`, `contactTest`, `to_arrays()` ([below](#contact-queries)) |
 | `ContinuousContactManager.contactTest_each(ids, starts, ends, request, threads=t)` | `K` ids, two `(M, K, 4, 4)` arrays | full `ContactArrays` and `(M + 1,)` offsets | one [independent sweep](#independent-sweeps) from `starts[m]` to `ends[m]` |
 | `ContactTestEach(manager, threads=t).run(ids, T, request)` | `K` ids, `(M, K, 4, 4)` | as `contactTest_each` | the same, on workers and clones kept between calls ([below](#keeping-the-workers-contacttesteach)) |
+| [`Robot.contacts_each(q, joint_names=ids)`](collision.md#check-independent-joint-states) | `(M, N)` joint positions | `M` tuples of contacts | `robot.contacts(q[m], ids)` |
+| [`TaskComposer.plan_each(...)`](task-composer.md#plan-independent-candidates) | independent programs | one result per input, in order | `TaskComposer.plan(...)` per program |
+| [`createDiscreteSignedDistanceField` and `createSignedDistanceField`](collision.md#signed-distance-fields-as-obstacles) with `batched=True` | callback receives `(M, 3)` points | callback returns `(M,)` distances | one distance per callback |
 
 Use C-contiguous `float64` arrays to avoid conversion. A wrong joint count raises `ValueError`
 in the group calls. FK and Jacobians raise `KeyError` for links outside the group.
