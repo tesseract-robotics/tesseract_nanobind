@@ -11,6 +11,7 @@ import yaml
 from manifest import Camera, Entry
 
 from .contacts import CONTACTS
+from .wire import TARGET
 
 TEMPLATE: Final = Path(__file__).with_name("gallery.rviz")
 # Ogre's stock Orbit camera has a 45 degree vertical field of view.
@@ -27,7 +28,9 @@ class MissingView(Exception):
     """The example has no reviewed camera."""
 
 
-def config(entry: Entry, directory: Path, *, contacts: bool = False) -> Path:
+def config(
+    entry: Entry, directory: Path, *, contacts: bool = False, interactive: bool = False
+) -> Path:
     cameras = {"pick_and_place_example": PICK_CAMERA, "sdf_collision_example": SDF_CAMERA}
     camera = cameras.get(entry.module, entry.camera)
     if camera is None:
@@ -44,6 +47,15 @@ def config(entry: Entry, directory: Path, *, contacts: bool = False) -> Path:
                 "Topic": {"Value": CONTACTS, "Depth": 1},
             }
         )
+    if interactive:
+        settings["Visualization Manager"]["Displays"].append(
+            {
+                "Class": "rviz_default_plugins/InteractiveMarkers",
+                "Name": "Drag tool to plan",
+                "Enabled": True,
+                "Interactive Markers Namespace": TARGET,
+            }
+        )
     view = settings["Visualization Manager"]["Views"]["Current"]
     view["Distance"] = distance * tan(camera.fov_rad / 2) / tan(ORBIT_FOV_RAD / 2)
     view["Focal Point"] = dict(zip("XYZ", camera.look_at_m, strict=True))
@@ -55,9 +67,11 @@ def config(entry: Entry, directory: Path, *, contacts: bool = False) -> Path:
 
 
 @contextmanager
-def window(entry: Entry, directory: Path, *, contacts: bool = False) -> Iterator[Popen[bytes]]:
+def window(
+    entry: Entry, directory: Path, *, contacts: bool = False, interactive: bool = False
+) -> Iterator[Popen[bytes]]:
     title = f"Tesseract   /   {entry.title}     —     RViz 2"
-    view = config(entry, directory, contacts=contacts)
+    view = config(entry, directory, contacts=contacts, interactive=interactive)
     process = Popen(["rviz2", "-d", str(view), "-t", title])
     try:
         yield process

@@ -1,5 +1,6 @@
 """Playback node. The display is a reader and owns no planning state."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from subprocess import Popen
 from time import monotonic
@@ -46,7 +47,8 @@ class Display:
             if contacts
             else None
         )
-        self.scene.publish(geometry(timeline.scene.env, directory))
+        self.workcell = geometry(timeline.scene.env, directory)
+        self.scene.publish(self.workcell)
         self.path.publish(paths(timeline.scene))
 
     def publish(self, at: Seconds) -> None:
@@ -58,7 +60,7 @@ class Display:
             publisher, query = self.contacts
             publisher.publish(contact_markers(query, env, state))
 
-    def run(self, rviz: Popen[bytes], at: Seconds | None, speed: float) -> None:
+    def frames(self, rviz: Popen[bytes]) -> Iterator[Seconds]:
         deadline = monotonic() + DISCOVERY_TIMEOUT_S
         start = None
         duration = self.timeline.duration
@@ -73,9 +75,13 @@ class Display:
                     )
                 elif now >= deadline:
                     raise DisplayUnavailable("RViz did not subscribe to /tf and /tesseract/scene")
-            elapsed = 0.0 if start is None else (now - start) * speed
-            cursor = Seconds(min(elapsed % (duration + END_HOLD_S), duration))
-            self.publish(cursor if at is None else at)
+            yield Seconds(0 if start is None else now - start)
             rclpy.spin_once(self.node, timeout_sec=FRAME_PERIOD_S)
         if rviz.returncode:
             raise DisplayUnavailable(f"RViz exited with status {rviz.returncode}")
+
+    def run(self, rviz: Popen[bytes], at: Seconds | None, speed: float) -> None:
+        duration = self.timeline.duration
+        for elapsed in self.frames(rviz):
+            cursor = Seconds(min((elapsed * speed) % (duration + END_HOLD_S), duration))
+            self.publish(cursor if at is None else at)
