@@ -1,12 +1,16 @@
 """A Cartesian goal keeps the external work frame used by its plan."""
 
+import gc
+import weakref
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 
 from tesseract_robotics import get_tesseract_resource_path
 from tesseract_robotics.command_language import CompositeInstruction
 from tesseract_robotics.common import GeneralResourceLocator
-from tesseract_robotics.environment import Environment
+from tesseract_robotics.environment import Environment, Event
 from tesseract_robotics.motion_planners import assignCurrentStateAsSeed
 from tesseract_robotics.planning import (
     CartesianTarget,
@@ -110,3 +114,44 @@ def test_one_batch_snapshot_for_seeds_and_solves(
     assert all(results) and len(results) == len(seeded) == len(submitted) == 3
     assert submitted[0] is not robot.env
     assert all(env is submitted[0] for env in seeded + submitted)
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["scalar", "batch"])
+def test_retained_joint_group_releases_discarded_goal_scenes(batch: bool) -> None:
+    robot = Robot.from_tesseract_support(
+        "abb_irb2400", GeneralResourceLocator(paths=[get_tesseract_resource_path()])
+    )
+    group = robot.env.getJointGroup("manipulator")
+    q = np.zeros(len(group.getJointIds()))
+    goal = group.calcFwdKin(q)["tool0"]
+    program = MotionProgram("manipulator", "tool0", "base_link")
+    program.add_targets([StateTarget(q), CartesianTarget(Pose(goal)), StateTarget(q)])
+    composer = TaskComposer.from_config(num_threads=2)
+
+    def discard_plan() -> weakref.ReferenceType[Callable[[Event], None]]:
+        results = (
+            composer.plan_each(robot, [program, program], max_in_flight=2)
+            if batch
+            else [composer.plan(robot, program)]
+        )
+        for result in results:
+            assert result.successful, result.message
+            robot.check_goals(program, result)
+        request = results[0]._goals
+        assert request is not None
+        assert request.scene.environment is not robot.env
+
+        # A native Environment owns its callbacks and cannot itself be weakly referenced.
+        def observer(_: Event) -> None:
+            return None
+
+        request.scene.environment.addEventCallback(observer)
+        reference: weakref.ReferenceType[Callable[[Event], None]] = weakref.ref(observer)
+        del observer
+        assert reference() is not None
+        return reference
+
+    snapshots = [discard_plan() for _ in range(3)]
+    gc.collect()
+    assert sum(ref() is not None for ref in snapshots) == 0
+    np.testing.assert_array_equal(group.calcFwdKin(q)["tool0"].matrix, goal.matrix)
