@@ -149,10 +149,15 @@ def _program_planners(
         children.setdefault(info.parent_uuid, {})[info.uuid] = info
     used: set[_Family] = set()
 
-    def producers(node: TaskComposerNodeInfo, destination: str | None = None) -> set[_Family]:
+    def producers(
+        node: TaskComposerNodeInfo, destination: str | None = None
+    ) -> tuple[set[_Family], str | None]:
+        """Return the planner family and the parent key supplying its input or seed."""
+        incoming = node.input_port_mappings.data().get("program")
+        input_key = incoming if isinstance(incoming, str) else None
         if node.uuid in executed:
             used.update(executed[node.uuid])
-            return executed[node.uuid]
+            return executed[node.uuid], input_key
 
         scope = children.get(node.uuid, {})
         key = node.output_port_mappings.data().get("program")
@@ -166,7 +171,7 @@ def _program_planners(
         if node.type == TaskComposerNodeType.TASK or isinstance(key, list):
             # A raster task builds a graph at run time, with one output per segment.
             # Its independently planned segments must agree on the final settings.
-            return {family for child in scope.values() for family in producers(child)}
+            return {family for child in scope.values() for family in producers(child)[0]}, input_key
 
         final: set[_Family] = set()
         while scope and isinstance(key, str):
@@ -190,24 +195,28 @@ def _program_planners(
             if writer.type == TaskComposerNodeType.TASK and writer.output_port_mappings.contains(
                 "storage_keys"
             ):
-                occupied = len(writers) > 1 or key in node.input_port_mappings.data().values()
+                occupied = len(writers) > 1 or key in layout.graph_inputs.get(node.uuid, {})
                 key = _remap_source(writer, key, occupied, before, layout)
                 scope = before
                 continue
-            source = producers(writer, key)
+            source, key = producers(writer, key)
             if not final:
                 final = source
-            key = layout.parent_inputs.get(
-                writer.uuid, writer.input_port_mappings.data().get("program")
-            )
             scope = before
-        return final
+        # A graph may just forward one of several inputs. Resume from the key
+        # actually consumed, even when another port is literally named "program".
+        if isinstance(key, str) and node.uuid in layout.graph_inputs:
+            sources = layout.graph_inputs[node.uuid].get(key, set())
+            if len(sources) != 1:
+                raise GoalConfigurationError(f"Ambiguous graph input {key!r} in {node.name}")
+            return final, next(iter(sources))
+        return final, input_key
 
     returned = {
         family
         for info in nodes.values()
         if info.parent_uuid not in nodes
-        for family in producers(info)
+        for family in producers(info)[0]
     }
     return returned, used - returned
 
