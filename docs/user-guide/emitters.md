@@ -160,8 +160,12 @@ Names are validated, never mangled (`IdentifierError` names the rule broken):
 | JBI | letter, then letters/digits/`_`; at most 32 | Motoman `//NAME` |
 | URScript | letter or `_`, then letters/digits/`_`; not a keyword | URScript grammar |
 
-The default program name is the composite's description, which is often not a
-legal identifier: pass `program_name=` (or `module_name=` for RAPID).
+RAPID defaults to `MODULE main_program` and writes `main_program.mod` regardless
+of the composite's description. Pass distinct `module_name=` values when saving
+multiple modules in one directory.
+
+The other dialects use the composite's description (or `program` if empty).
+Pass `program_name=` if the description is an invalid identifier.
 
 Comments never contain a line break (`UnemittableTextError`); Fanuc remarks
 also reject `;`, INFORM comments are at most 32 characters. RAPID `TPWrite`

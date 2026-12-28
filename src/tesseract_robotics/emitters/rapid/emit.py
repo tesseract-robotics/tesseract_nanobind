@@ -51,7 +51,7 @@ def emit_rapid(
             joint name so `jointtarget` keeps six robax and carries the external
             DOF in `eax` (mm for LINEAR, deg for ROTARY). `None` emits a plain
             program (`eax` all `9E+09`).
-        module_name: RAPID `MODULE` name.
+        module_name: RAPID `MODULE` name. Defaults to `main_program` for every composite.
         proc_name: RAPID `PROC` name.
 
     Returns:
