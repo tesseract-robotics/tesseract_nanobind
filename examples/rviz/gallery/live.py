@@ -9,9 +9,11 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.utilities import ok
 from sensor_msgs.msg import JointState
+from tesseract_robotics.planning.collision import DiscreteContactQuery
 from tf2_msgs.msg import TFMessage
 from visualization_msgs.msg import MarkerArray
 
+from .contacts import CONTACTS, contact_markers
 from .playback import Seconds, Timeline
 from .visuals import geometry, paths
 from .wire import JOINTS, PATH, SCENE, TF, joints, transforms
@@ -29,7 +31,9 @@ class DisplayUnavailable(Exception):
 
 
 class Display:
-    def __init__(self, node: Node, timeline: Timeline, directory: Path) -> None:
+    def __init__(
+        self, node: Node, timeline: Timeline, directory: Path, *, contacts: bool = False
+    ) -> None:
         self.node = node
         self.timeline = timeline
         retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -37,14 +41,22 @@ class Display:
         self.path = node.create_publisher(MarkerArray, PATH, retained)
         self.tf = node.create_publisher(TFMessage, TF, 1)
         self.state = node.create_publisher(JointState, JOINTS, 1)
+        self.contacts = (
+            (node.create_publisher(MarkerArray, CONTACTS, 1), DiscreteContactQuery())
+            if contacts
+            else None
+        )
         self.scene.publish(geometry(timeline.scene.env, directory))
         self.path.publish(paths(timeline.scene))
 
     def publish(self, at: Seconds) -> None:
-        state = self.timeline.state_at(at)
+        env, state = self.timeline.sample(at)
         stamp = self.node.get_clock().now().to_msg()
         self.tf.publish(transforms(state, stamp))
         self.state.publish(joints(state, stamp))
+        if self.contacts is not None:
+            publisher, query = self.contacts
+            publisher.publish(contact_markers(query, env, state))
 
     def run(self, rviz: Popen[bytes], at: Seconds | None, speed: float) -> None:
         deadline = monotonic() + DISCOVERY_TIMEOUT_S

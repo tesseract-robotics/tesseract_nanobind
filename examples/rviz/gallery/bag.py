@@ -13,9 +13,11 @@ from manifest import Entry
 from rclpy.serialization import serialize_message
 from rosbag2_py._storage import QoS
 from sensor_msgs.msg import JointState
+from tesseract_robotics.planning.collision import DiscreteContactQuery
 from tf2_msgs.msg import TFMessage
 from visualization_msgs.msg import MarkerArray
 
+from .contacts import CONTACTS, contact_markers
 from .live import END_HOLD_S, FRAME_PERIOD_S
 from .playback import Seconds, Timeline
 from .view import config
@@ -60,7 +62,7 @@ def _write(
     writer.write(topic, serialize_message(message), stamp)  # type: ignore[call-overload]
 
 
-def export(timeline: Timeline, entry: Entry, destination: Path) -> None:
+def export(timeline: Timeline, entry: Entry, destination: Path, *, contacts: bool = False) -> None:
     """Write all assets and close the MCAP before making the folder available."""
     if destination.exists():
         raise FileExistsError(destination)
@@ -76,6 +78,9 @@ def export(timeline: Timeline, entry: Entry, destination: Path) -> None:
                 TF: "tf2_msgs/msg/TFMessage",
                 JOINTS: "sensor_msgs/msg/JointState",
             }
+            if contacts:
+                topics[CONTACTS] = MARKER_TYPE
+                query = DiscreteContactQuery()
             for index, (topic, message_type) in enumerate(topics.items(), start=1):
                 qos = QoS(1).reliable()
                 if topic in (SCENE, PATH):
@@ -88,10 +93,12 @@ def export(timeline: Timeline, entry: Entry, destination: Path) -> None:
                 stamp = StampNs(start + round(elapsed * NS_PER_SECOND))
                 sec, nsec = divmod(stamp, NS_PER_SECOND)
                 clock = Time(sec=sec, nanosec=nsec)
-                state = timeline.state_at(at)
+                env, state = timeline.sample(at)
                 _write(writer, TF, transforms(state, clock), stamp)
                 _write(writer, JOINTS, joints(state, clock), stamp)
+                if contacts:
+                    _write(writer, CONTACTS, contact_markers(query, env, state), stamp)
         finally:
             writer.close()
-        config(entry, root)
+        config(entry, root, contacts=contacts)
         root.rename(destination)

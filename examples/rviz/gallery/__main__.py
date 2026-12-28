@@ -25,6 +25,11 @@ def main() -> None:
     parser.add_argument("example", nargs="?", choices=sorted(EXAMPLES), metavar="EXAMPLE")
     parser.add_argument("--list", action="store_true", help="list available examples and exit")
     parser.add_argument(
+        "--contacts",
+        action="store_true",
+        help="show the closest contact inside the model's collision margin",
+    )
+    parser.add_argument(
         "--export",
         type=Path,
         metavar="DIR",
@@ -53,7 +58,7 @@ def main() -> None:
     timeline = Timeline.build(load_scene(args.example))
     if args.export:
         destination = Path(environ["INIT_CWD"]) / args.export
-        export(timeline, EXAMPLES[args.example], destination)
+        export(timeline, EXAMPLES[args.example], destination, contacts=args.contacts)
         print(f"Recorded {timeline.duration:.3f} s of motion in {destination}")
         return
     at = None if args.at is None else Seconds(args.at)
@@ -65,8 +70,8 @@ def main() -> None:
         try:
             with TemporaryDirectory(prefix="tesseract-rviz-") as tmp:
                 folder = Path(tmp)
-                display = Display(node, timeline, folder)
-                with window(EXAMPLES[args.example], folder) as rviz:
+                display = Display(node, timeline, folder, contacts=args.contacts)
+                with window(EXAMPLES[args.example], folder, contacts=args.contacts) as rviz:
                     display.run(rviz, at, args.speed)
         finally:
             node.destroy_node()

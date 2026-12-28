@@ -52,11 +52,15 @@ class Timeline:
         return cls(scene, phases, start)
 
     def state_at(self, at: Seconds) -> SceneState:
+        return self.sample(at)[1]
+
+    def sample(self, at: Seconds) -> tuple[Environment, SceneState]:
         """At a shared instant, use the new attachment and its first waypoint."""
         if not 0 <= at <= self.duration or not isfinite(at):
             raise InvalidPlaybackTime(f"{at} s outside [0, {self.duration}] s")
         for phase in reversed(self.phases):
             if at >= phase.start:
                 path = phase.path
-                return phase.env.getState(list(path.joint_names), path.sample(at - phase.start))
-        return self.scene.env.getState()
+                state = phase.env.getState(list(path.joint_names), path.sample(at - phase.start))
+                return phase.env, state
+        return self.scene.env, self.scene.env.getState()

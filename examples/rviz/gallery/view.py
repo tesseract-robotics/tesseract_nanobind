@@ -10,6 +10,8 @@ from typing import Final
 import yaml
 from manifest import Camera, Entry
 
+from .contacts import CONTACTS
+
 TEMPLATE: Final = Path(__file__).with_name("gallery.rviz")
 # Ogre's stock Orbit camera has a 45 degree vertical field of view.
 ORBIT_FOV_RAD: Final = pi / 4
@@ -17,19 +19,31 @@ ORBIT_FOV_RAD: Final = pi / 4
 CLOSE_TIMEOUT_S: Final = 5
 # Look through the front posts, keeping the tool and the shelf opening in view.
 PICK_CAMERA: Final = Camera((2.25, -0.15, 1.85), (0.0, 0.32, 1.13), 0.69)
+# A side view shows the probe travel and leaves space above for the signed distance.
+SDF_CAMERA: Final = Camera((0.25, 1.52, 0.38), (0.13, 0.0, 0.07), 0.65)
 
 
 class MissingView(Exception):
     """The example has no reviewed camera."""
 
 
-def config(entry: Entry, directory: Path) -> Path:
-    camera = PICK_CAMERA if entry.module == "pick_and_place_example" else entry.camera
+def config(entry: Entry, directory: Path, *, contacts: bool = False) -> Path:
+    cameras = {"pick_and_place_example": PICK_CAMERA, "sdf_collision_example": SDF_CAMERA}
+    camera = cameras.get(entry.module, entry.camera)
     if camera is None:
         raise MissingView(entry.module)
     x, y, z = (p - f for p, f in zip(camera.position_m, camera.look_at_m, strict=True))
     distance = dist(camera.position_m, camera.look_at_m)
     settings = yaml.safe_load(TEMPLATE.read_text())
+    if contacts:
+        settings["Visualization Manager"]["Displays"].append(
+            {
+                "Class": "rviz_default_plugins/MarkerArray",
+                "Name": "Closest contact",
+                "Enabled": True,
+                "Topic": {"Value": CONTACTS, "Depth": 1},
+            }
+        )
     view = settings["Visualization Manager"]["Views"]["Current"]
     view["Distance"] = distance * tan(camera.fov_rad / 2) / tan(ORBIT_FOV_RAD / 2)
     view["Focal Point"] = dict(zip("XYZ", camera.look_at_m, strict=True))
@@ -41,9 +55,10 @@ def config(entry: Entry, directory: Path) -> Path:
 
 
 @contextmanager
-def window(entry: Entry, directory: Path) -> Iterator[Popen[bytes]]:
+def window(entry: Entry, directory: Path, *, contacts: bool = False) -> Iterator[Popen[bytes]]:
     title = f"Tesseract   /   {entry.title}     —     RViz 2"
-    process = Popen(["rviz2", "-d", str(config(entry, directory)), "-t", title])
+    view = config(entry, directory, contacts=contacts)
+    process = Popen(["rviz2", "-d", str(view), "-t", title])
     try:
         yield process
     finally:
