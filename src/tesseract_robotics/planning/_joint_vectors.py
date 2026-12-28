@@ -77,16 +77,22 @@ def joint_order(
     return expected, [columns[name] for name in expected]
 
 
-def joint_vector(
-    values: ArrayLike, field: str, names: list[str], columns: list[int] | None = None
-) -> NDArray[np.float64]:
-    """Validate before indexing, so extra values cannot be discarded."""
+def joint_samples(values: ArrayLike, field: str, names: list[str]) -> NDArray[np.float64]:
+    """Read one sample per joint, retaining nonfinite measurements for inspection."""
     require_unmasked_joint_values(values)
     vector = np.asarray(values, dtype=np.float64)
     if vector.shape != (len(names),):
         raise JointCountMismatchError(
             f"Expected one value per joint for {field} ({len(names)}), got {vector.shape}"
         )
+    return vector
+
+
+def joint_vector(
+    values: ArrayLike, field: str, names: list[str], columns: list[int] | None = None
+) -> NDArray[np.float64]:
+    """Validate before indexing, so extra values cannot be discarded."""
+    vector = joint_samples(values, field, names)
     if not np.isfinite(vector).all():
         raise NonFiniteJointValueError(f"Nonfinite joint {field}: {vector}")
     return vector if columns is None else vector[columns]

@@ -62,7 +62,7 @@ from tesseract_robotics.planning._goals import check_goals
 from tesseract_robotics.planning._joint_vectors import (
     JointValueMapping,
     _joint_columns,
-    joint_vector,
+    joint_samples,
     named_joint_values,
 )
 from tesseract_robotics.planning.collision import Contact, DiscreteContactQuery, Metres
@@ -91,7 +91,7 @@ from tesseract_robotics.scene_graph import (
 @dataclass
 class RobotState:
     """
-    Snapshot of robot joint state.
+    Snapshot of robot joint state, including nonfinite readings for diagnosis.
 
     Attributes:
         joint_names: List of joint names
@@ -105,7 +105,6 @@ class RobotState:
         JointNamesTypeError: A joint name is empty or invalid.
         JointCountMismatchError: Expected one value per joint in each 1-D array.
         JointValueTypeError: A sample is masked.
-        NonFiniteJointValueError: A sample is NaN or infinite.
     """
 
     joint_names: list[str]
@@ -117,13 +116,13 @@ class RobotState:
         """Copy joint names and values, converting the arrays to float64 for C++ interop."""
         names = list(_joint_columns(self.joint_names))
         self.joint_names = names
-        self.joint_positions = joint_vector(self.joint_positions, "joint_positions", names).copy()
+        self.joint_positions = joint_samples(self.joint_positions, "joint_positions", names).copy()
         if self.joint_velocities is not None:
-            self.joint_velocities = joint_vector(
+            self.joint_velocities = joint_samples(
                 self.joint_velocities, "joint_velocities", names
             ).copy()
         if self.joint_accelerations is not None:
-            self.joint_accelerations = joint_vector(
+            self.joint_accelerations = joint_samples(
                 self.joint_accelerations, "joint_accelerations", names
             ).copy()
 
