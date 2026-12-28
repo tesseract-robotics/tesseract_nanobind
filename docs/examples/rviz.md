@@ -94,8 +94,11 @@ path and discards any pending result. The preview sends no controller commands.
 
 ## Share a recording
 
-The recipient can play a plan in stock RViz without installing Tesseract.
-Choose a new directory to export the motion without opening a window.
+Play a plan in stock RViz without installing Tesseract.
+[Download the ABB IRB 2400 recording](../assets/rviz/abb-demo.zip), unzip it
+and use `abb-demo` in place of `pick-demo` in the replay commands below.
+
+To share your own example, export it to a new directory without opening a window.
 
 ```bash
 pixi run rviz pick_and_place --export pick-demo
