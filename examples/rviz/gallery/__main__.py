@@ -10,6 +10,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.utilities import try_shutdown
 
+from .bag import export
 from .live import Display
 from .playback import Seconds, Timeline
 from .scene import EXAMPLES, load_scene
@@ -23,6 +24,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, prog="pixi run rviz")
     parser.add_argument("example", nargs="?", choices=sorted(EXAMPLES), metavar="EXAMPLE")
     parser.add_argument("--list", action="store_true", help="list available examples and exit")
+    parser.add_argument(
+        "--export",
+        type=Path,
+        metavar="DIR",
+        help="write a portable MCAP folder without opening RViz",
+    )
     parser.add_argument("--at", type=float, help="hold at this many seconds from the start")
     parser.add_argument("--speed", type=float, default=1.0, help="playback speed multiplier")
     parser.add_argument(
@@ -37,11 +44,18 @@ def main() -> None:
         return
     if not args.example:
         parser.error("choose an example, e.g. pick_and_place, or use --list")
+    if args.export and (args.at is not None or args.speed != 1.0):
+        parser.error("--export records the entire plan at its original speed")
     environ["ROS_DOMAIN_ID"] = str(args.domain)
     if not isfinite(args.speed) or args.speed <= 0:
         parser.error("--speed must be finite and positive")
     print(f"Preparing {EXAMPLES[args.example].title}…", flush=True)
     timeline = Timeline.build(load_scene(args.example))
+    if args.export:
+        destination = Path(environ["INIT_CWD"]) / args.export
+        export(timeline, EXAMPLES[args.example], destination)
+        print(f"Recorded {timeline.duration:.3f} s of motion in {destination}")
+        return
     at = None if args.at is None else Seconds(args.at)
     if at is not None and not 0 <= at <= timeline.duration:
         parser.error(f"--at must be in [0, {timeline.duration}] s")
