@@ -304,8 +304,7 @@ template <class Manager>
 void contact_test(Manager& manager, tc::ContactResultMap& collisions, const tc::ContactRequest& request) {
     const tc::ContactRequest held = request;
     nb::gil_scoped_release release;
-    if (!contact_test_each::empty_scene(manager.getCollisionObjects()))
-        manager.contactTest(collisions, held);
+    manager.contactTest(collisions, held);
 }
 
 // The thread count of contactTest_each and ContactTestEach, checked with the GIL held.
