@@ -55,3 +55,15 @@ def test_pairwise_directions_repeat_one_vector() -> None:
 def test_norm_repeats_one_vector() -> None:
     repeated = np.broadcast_to(XYZ[:1], XYZ.shape)
     np.testing.assert_array_equal(norm_each(repeated), norm_each(repeated.copy()))
+
+
+def test_packed_point_cloud_preserves_xyz_without_reading_color() -> None:
+    # Each record is 28 bytes. The start of the next point is 3.5 doubles away.
+    cloud = np.zeros(2, dtype=[("xyz", "f8", (3,)), ("rgba", "u4")])
+    points = cloud["xyz"]
+    points[:] = [[3.0, 4.0, 0.0], [0.0, 0.0, 2.0]]
+    cloud["rgba"] = [0x00FF00FF, 0xFF0000FF]
+    original = cloud.copy()
+    np.testing.assert_array_equal(Isometry3d.Identity().apply_points(points), original["xyz"])
+    np.testing.assert_array_equal(norm_each(points), [5.0, 2.0])
+    np.testing.assert_array_equal(cloud, original)

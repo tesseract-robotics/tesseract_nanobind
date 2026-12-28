@@ -148,7 +148,10 @@ struct type_caster<ndarray<Scalar, numpy, shape<Is...>, Order>>
       object array;
       try
       {
-        array = module_::import_("numpy").attr("asarray")(src);
+        // A field of a packed point record can have a byte stride that is not
+        // a whole number of scalars. Nanobind requires strides in elements.
+        constexpr const char* order = std::is_same_v<Order, f_contig> ? "F" : "C";
+        array = module_::import_("numpy").attr("asarray")(src, arg("order") = order);
         // numpy dtype.kind: b bool, i signed, u unsigned, f float. Strings (U, S), objects (O)
         // and complex (c) are refused; an integer target also refuses f.
         const char kind = borrow<str>(array.attr("dtype").attr("kind")).c_str()[0];
