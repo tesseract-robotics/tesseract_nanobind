@@ -7,6 +7,7 @@ This page covers setup, the pixi tasks, tests and the repository layout; the pag
 | Page | For | Covers |
 | --- | --- | --- |
 | [The native stack build](native-stack.md) | anyone building from source | the one script that builds the C++ stack, for CI and development |
+| [Native PR ledger](native-pull-requests.md) | maintainers updating the wheel | which fixes each fork carries, their dependencies and how to verify them |
 | [How the binaries are built](binaries.md) | release engineers | every binary from upstream source to the PyPI wheel |
 | [Wheel build caching](wheel-caching.md) | CI maintainers | the cache layers of the wheel workflow |
 | [Building against upstream main](upstream-main.md) | binding authors tracking upstream | the `upstream-main` branch and the API changes it absorbs |

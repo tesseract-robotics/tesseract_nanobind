@@ -212,6 +212,7 @@ nav:
       - Wheel build caching: developer/wheel-caching.md
       - Building against upstream main: developer/upstream-main.md
       - Keeping dependencies current: developer/dependencies.md
+      - Native PR ledger: developer/native-pull-requests.md
       - Linux wheels: developer/linux-wheels.md
       - macOS wheels: developer/macos-wheels.md
       - Windows wheels: developer/windows-wheels.md

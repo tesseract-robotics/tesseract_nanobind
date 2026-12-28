@@ -1,9 +1,9 @@
 """The upstream sources this wheel's C++ stack was built from.
 
-The wheels build against integration branches on the jf--- forks: upstream `master` plus the open
-upstream pull requests listed here and the changes `dependencies.rosinstall` describes that have
-none yet, so a release does not wait on upstream review. `dependencies.rosinstall` pins the same SHAs; `tests/test_build_identity.py` checks that
-the two agree.
+The selected branches carry upstream changes on top of the original base.
+A carried PR may have merged since the base was selected. The native PR ledger
+explains what to retain when updating the branches. See dependencies.rosinstall
+for the full list of sources, including Coal and its Tesseract plugin.
 """
 
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ class UpstreamSource:
     fork: str
     sha: str
     base_master_sha: str  # upstream master the branch was cut from
-    carried_pull_requests: tuple[int, ...]  # open upstream PRs merged into the branch
+    carried_pull_requests: tuple[int, ...]  # PRs applied on top of the base
 
 
 UPSTREAM_SOURCES: tuple[UpstreamSource, ...] = (
@@ -38,8 +38,8 @@ UPSTREAM_SOURCES: tuple[UpstreamSource, ...] = (
     UpstreamSource(
         repository="tesseract-robotics/trajopt",
         fork="jf---/trajopt",
-        sha="8967784c92b477267675db4d502bc5b67b665b0a",
+        sha="ed6e6766d60b95155036710e56b149a7305a2466",
         base_master_sha="12f9ce0f",
-        carried_pull_requests=(632, 638),  # #638 is stacked on #632
+        carried_pull_requests=(632, 638, 654, 663),
     ),
 )
