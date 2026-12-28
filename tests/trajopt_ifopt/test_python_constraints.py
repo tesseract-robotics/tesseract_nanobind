@@ -185,6 +185,50 @@ def _jac(q):
     return np.eye(2, len(q))
 
 
+def _endpoints() -> ti.NodesVariables:
+    start, end = ti.Node("start"), ti.Node("end")
+    start.addVar("joints", ["a", "b"], np.zeros(2), [ti.Bounds(0.0, 0.0)] * 2)
+    end.addVar("joints", ["a", "b"], np.zeros(2), [ti.Bounds(-1.0, 1.0)] * 2)
+    return ti.NodesVariables("arm", [start, end])
+
+
+@pytest.mark.parametrize("endpoint", [0, 1], ids=["fixed", "free"])
+def test_python_constraint_rejects_an_identical_foreign_set(endpoint):
+    nodes, other = _endpoints(), _endpoints()
+    rule = _TwoRows(nodes.getNode(endpoint).getVar("joints"))
+    with pytest.raises(ti.VarNotInVariableSetError, match="two_rows"):
+        rule.linkWithVariables(other)
+    assert rule.getVariables() is None
+    with pytest.raises(ti.ConstraintNotLinkedError):
+        rule.getJacobian()
+
+    rule.linkWithVariables(nodes)
+    assert rule.getVariables() is nodes
+    with pytest.raises(AttributeError):
+        setattr(rule, "var", other.getNode(endpoint).getVar("joints"))
+
+    problem = tsqp.TrajOptQPProblem(other)
+    with pytest.raises(ti.VarNotInVariableSetError):
+        problem.addConstraintSet(rule)
+    assert rule.getVariables() is None
+    with pytest.raises(ti.VarNotInVariableSetError):
+        problem.addCostSet(rule, tsqp.CostPenaltyType.SQUARED)
+
+
+def test_python_constraint_keeps_its_endpoint_alive():
+    # Only the rule holds the Var from this temporary trajectory.
+    rule = _TwoRows(_endpoints().getNode(1).getVar("joints"), jac=_jac)
+    node = rule.var.getParent()
+    assert node is not None
+    owner = node.getParent()
+    assert owner is not None
+    rule.linkWithVariables(owner)
+    owner.setVariables(np.array([0.0, 0.0, 0.6, 0.7]))
+    rule.update()
+    np.testing.assert_array_equal(rule.getValues(), [0.6, 0.7])
+    np.testing.assert_array_equal(rule.getJacobian().toarray(), np.eye(2, 4, k=2))
+
+
 def test_the_default_jacobian_has_the_contract_shape(manip):
     c = _two_rows(manip)
     np.testing.assert_allclose(c.getValues(), Q[:2])

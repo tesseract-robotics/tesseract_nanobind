@@ -5,7 +5,31 @@
 
 #include "trajopt_ifopt_bindings.h"
 
+#include <limits>
+
+namespace {
+struct NonFiniteCollisionStateError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
+struct InvalidCastCountError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
+void check_contact_state(const Eigen::Ref<const Eigen::VectorXd>& q, const tesseract::kinematics::JointGroup& manip) {
+    if (q.size() != manip.numJoints())
+        throw JointValuesSizeError("Collision state must contain one value per group joint");
+    if (!q.allFinite())
+        throw NonFiniteCollisionStateError("Collision state must contain finite values");
+}
+}  // namespace
+
 void bind_collision_terms(nb::module_& m) {
+    nb::exception<NonFiniteCollisionStateError>(m, "NonFiniteCollisionStateError", PyExc_ValueError)
+        .attr("__doc__") = "A collision query contains a nonfinite joint value.";
+    nb::exception<InvalidCastCountError>(m, "InvalidCastCountError", PyExc_ValueError)
+        .attr("__doc__") = "A collision gradient requires a nonnegative cast count.";
+
     // ========== trajopt_common::CollisionCoeffData ==========
     nb::class_<tc::CollisionCoeffData> collision_coeff_data(m, "CollisionCoeffData");
     bind_value_equality(collision_coeff_data);
@@ -103,6 +127,7 @@ void bind_collision_terms(nb::module_& m) {
           [](const Eigen::VectorXd& dof_vals, const tesseract::collision::ContactResult& contact_result,
              double margin, double margin_buffer, const tesseract::kinematics::JointGroup& manip) {
               tc::GradientResults results;
+              check_contact_state(dof_vals, manip);
               tc::getGradient(results, dof_vals, contact_result, margin, margin_buffer, manip);
               return results;
           },
@@ -111,13 +136,19 @@ void bind_collision_terms(nb::module_& m) {
     m.def("getGradient",
           [](const Eigen::VectorXd& dof_vals0, const Eigen::VectorXd& dof_vals1,
              const tesseract::collision::ContactResult& contact_result, double margin, double margin_buffer,
-             const tesseract::kinematics::JointGroup& manip) {
+             const tesseract::kinematics::JointGroup& manip, long cast_count) {
+              check_contact_state(dof_vals0, manip);
+              check_contact_state(dof_vals1, manip);
+              if (cast_count < 0 || cast_count >= std::numeric_limits<int>::max())
+                  throw InvalidCastCountError("getGradient: cast_count must be nonnegative and leave room for the final state");
               tc::GradientResults results;
-              tc::getGradient(results, dof_vals0, dof_vals1, contact_result, margin, margin_buffer, manip);
+              tc::getGradient(results, dof_vals0, dof_vals1, contact_result, margin, margin_buffer, manip, cast_count);
               return results;
           },
           "dof_vals0"_a, "dof_vals1"_a, "contact_result"_a, "margin"_a, "margin_buffer"_a, "manip"_a,
-          "Gradient of one continuous contact between `dof_vals0` and `dof_vals1`.");
+          "cast_count"_a = 1,
+          "Gradient of one contact on a segment. Pass evaluator.getCastCount(dof_vals0, dof_vals1) "
+          "for subdivided sweeps or discrete samples. The default is one continuous cast.");
 
     // ========== DiscreteCollisionEvaluator (base class) ==========
     // The queries are bound here only; virtual dispatch serves every evaluator. getJointGroup
@@ -127,6 +158,7 @@ void bind_collision_terms(nb::module_& m) {
              [](ti::DiscreteCollisionEvaluator& self, const Eigen::Ref<const Eigen::VectorXd>& dof_vals,
                 std::size_t max_allowed) {
                  tc::CollisionCacheData collision_data;
+                 check_contact_state(dof_vals, self.getJointGroup());
                  self.calcCollisions(collision_data, dof_vals, max_allowed);
                  return collision_data;
              },
@@ -176,6 +208,8 @@ void bind_collision_terms(nb::module_& m) {
                 const Eigen::Ref<const Eigen::VectorXd>& dof_vals1, bool vars0_fixed, bool vars1_fixed,
                 std::size_t max_allowed) {
                  tc::CollisionCacheData collision_data;
+                 check_contact_state(dof_vals0, self.getJointGroup());
+                 check_contact_state(dof_vals1, self.getJointGroup());
                  self.calcCollisionData(collision_data, dof_vals0, dof_vals1, vars0_fixed, vars1_fixed,
                                         max_allowed);
                  return collision_data;
@@ -183,6 +217,14 @@ void bind_collision_terms(nb::module_& m) {
              "dof_vals0"_a, "dof_vals1"_a, "vars0_fixed"_a, "vars1_fixed"_a, "max_allowed"_a,
              "Check collisions along the segment dof_vals0 -> dof_vals1, keeping at most max_allowed "
              "contacts per link pair; returns the contacts and their gradient result sets")
+        .def("getCastCount",
+             [](const ti::ContinuousCollisionEvaluator& self, const Eigen::Ref<const Eigen::VectorXd>& dof_vals0,
+                const Eigen::Ref<const Eigen::VectorXd>& dof_vals1) {
+                 check_contact_state(dof_vals0, self.getJointGroup());
+                 check_contact_state(dof_vals1, self.getJointGroup());
+                 return self.getCastCount(dof_vals0, dof_vals1);
+             },
+             "dof_vals0"_a, "dof_vals1"_a, "Number of equal casts for this segment, or zero for discrete samples.")
         .def("getJointGroup", &ti::ContinuousCollisionEvaluator::getJointGroup,
              nb::rv_policy::reference_internal)
         .def("getCollisionMarginBuffer", &ti::ContinuousCollisionEvaluator::getCollisionMarginBuffer)

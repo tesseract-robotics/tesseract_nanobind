@@ -136,3 +136,45 @@ def test_set_warm_start_bool_still_sets_the_option():
     problem = _convexified_problem()
     solver.init(problem.getNumQPVars(), problem.getNumQPConstraints())
     assert solver.setWarmStart(problem) is True
+
+
+@pytest.mark.parametrize("solver_type", SOLVERS)
+def test_clear_forgets_gradient_size(solver_type):
+    solver = solver_type()
+    assert solver.init(2, 1)
+    assert solver.updateGradient(GRADIENT)
+    assert solver.clear()
+    with pytest.raises(tsqp.QPSizeError):
+        solver.updateGradient(GRADIENT)
+    assert solver.init(1, 2)
+    assert solver.updateGradient(GRADIENT[:1])
+
+
+@pytest.mark.parametrize("solver_type", SOLVERS)
+def test_sqp_init_discards_previous_qp(solver_type):
+    qp = solver_type()
+    sqp = tsqp.TrustRegionSQPSolver(qp)
+    problem = _convexified_problem()
+    assert _drive(qp).size != problem.getNumQPVars()
+
+    assert sqp.init(problem)
+    assert qp.getSolverStatus() == tsqp.QPSolverStatus.UNINITIALIZED
+    sqp.stepSQPSolver()
+    assert qp.getSolverStatus() == tsqp.QPSolverStatus.INITIALIZED
+    assert qp.getSolution().size == problem.getNumQPVars()
+    assert qp.setWarmStart(problem)
+
+
+def test_piqp_rejected_bounds_preserve_row_partition():
+    solver = tsqp.PIQPSolver()
+    _drive(solver)
+    with pytest.raises(tsqp.QPSizeError):
+        solver.updateBounds(UPPER, UPPER[:1])
+    assert solver.solve()
+    assert solver.reusedSetup()
+    assert solver.equalityRows() == []
+
+    assert solver.updateBounds(UPPER, UPPER)
+    assert solver.solve()
+    assert not solver.reusedSetup()
+    assert solver.equalityRows() == [0, 1]

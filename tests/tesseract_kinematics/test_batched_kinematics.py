@@ -118,6 +118,25 @@ def _assert_csr_is(solutions, offsets, expected):
             np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("joint", [0, 5], ids=["base", "wrist"])
+def test_inv_kin_rigid_tip_targets(group, qs, reverse, joint):
+    seed = qs[0]
+    fk = group.calcFwdKin(seed)
+    link = KinGroupIKInput(fk["link_6"], WORKING_FRAME, "link_6")
+    tool = KinGroupIKInput(fk[TIP], WORKING_FRAME, TIP)
+    # The base moves the shared origin. The wrist changes only orientation.
+    changed = seed.copy()
+    changed[joint] = qs[1, joint]
+    other = KinGroupIKInput(group.calcFwdKin(changed)[TIP], WORKING_FRAME, TIP)
+
+    assert not np.array_equal(tool.pose.matrix, other.pose.matrix)
+    assert len(group.calcInvKin(link, seed)) > 0
+    assert len(group.calcInvKin(other, seed)) > 0
+    assert len(group.calcInvKin([tool, link] if reverse else [link, tool], seed)) > 0
+    assert len(group.calcInvKin([other, link] if reverse else [link, other], seed)) == 0
+
+
 def test_inv_kin_each_one_seed_is_the_loop(group, qs):
     poses = group.calcFwdKin_each(qs, [TIP])[:, 0]
     seed = np.zeros(group.numJoints())

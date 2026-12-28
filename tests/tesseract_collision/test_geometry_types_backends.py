@@ -97,10 +97,9 @@ SDF_SAMPLES = 16
 # [m] box_2m.bt: a 2 m cube as eight occupied 1 m nodes centred at (+-0.5, +-0.5, +-0.5).
 OCTREE_NODE = 1.0
 OCTREE_CENTRE = OCTREE_NODE / 2
-# [m] Radius of the sphere Bullet puts in each node: half the node edge inside it, half the face
-# diagonal around it (bullet_utils.cpp, createShapePrimitive(Octree)).
+# [m] Distances from a leaf centre to its nearest face and its farthest corner.
 OCTREE_SPHERE_INSIDE_RADIUS = OCTREE_NODE / 2
-OCTREE_SPHERE_OUTSIDE_RADIUS = float(np.sqrt(2 * (OCTREE_NODE / 2) ** 2))
+OCTREE_SPHERE_OUTSIDE_RADIUS = float(np.linalg.norm(np.full(3, OCTREE_NODE / 2)))
 
 
 # What an ADD_RAISES refusal says: Bullet's cast managers take convex shapes only; Bullet, Coal and

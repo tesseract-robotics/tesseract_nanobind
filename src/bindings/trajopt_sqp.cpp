@@ -172,19 +172,10 @@ bool solve_without_gil(tsqp::QPSolver& self) {
     return self.solve();
 }
 
-// (num_vars, num_cnts) from the last init(). OSQPEigenSolver keeps them private; its OSQP data
-// holds the same two numbers. PIQPSolver returns them (numVars(), numConstraints(), trajopt#638);
-// its update methods take the size of their data on trust as well. These are the only two
-// QPSolvers: QPSolver has no Python trampoline.
+// The native solver owns the dimensions and resets both on clear().
 std::pair<Eigen::Index, Eigen::Index> qp_solver_size(const tsqp::QPSolver& self) {
     idle(self);
-    if (const auto* osqp = dynamic_cast<const tsqp::OSQPEigenSolver*>(&self)) {
-        const auto* data = osqp->solver_->data()->getData();
-        return { static_cast<Eigen::Index>(data->n), static_cast<Eigen::Index>(data->m) };
-    }
-    if (const auto* piqp = dynamic_cast<const tsqp::PIQPSolver*>(&self))
-        return { piqp->numVars(), piqp->numConstraints() };
-    throw std::logic_error("QPSolver: the binding sizes only OSQPEigenSolver and PIQPSolver");
+    return { self.getNumVars(), self.getNumConstraints() };
 }
 
 void require_size(const char* method, const char* what, Eigen::Index size, const char* expected_name,
@@ -314,6 +305,7 @@ public:
     void setup() override { live().setup(); }
     void setVariables(const double* x) override { live().setVariables(x); }
     Eigen::VectorXd getVariableValues() const override { return live().getVariableValues(); }
+    std::vector<trajopt_ifopt::Bounds> getVariableBounds() const override { return live().getVariableBounds(); }
     void convexify() override { live().convexify(); }
     double evaluateTotalConvexCost(const Eigen::Ref<const Eigen::VectorXd>& var_vals) const override {
         return live().evaluateTotalConvexCost(var_vals);
@@ -450,6 +442,8 @@ int trajopt_qp_problem_traverse(PyObject* self, visitproc visit, void* arg) {
     return 0;
 }
 
+PyObject* exclusive_callback_owner(const std::shared_ptr<tsqp::SQPCallback>& callback);
+
 // The solver's Python references, read live: qp_solver and qp_problem are public and
 // reassignable. Also bound for solvers C++ built (TrajOptIfoptSolverProfile.create), whose
 // callbacks share their blocks with the profile's list: the use count leaves those out.
@@ -468,7 +462,7 @@ int trust_region_sqp_solver_traverse(PyObject* self, visitproc visit, void* arg)
     if (solvers_in_solve().count(&solver) == 0)
         Py_VISIT(exclusive_python_owner(solver.qp_problem));
     for (const auto& callback : TrustRegionSQPSolverAccess::callbacks(solver))
-        Py_VISIT(exclusive_python_owner(callback));
+        Py_VISIT(exclusive_callback_owner(callback));
     return 0;
 }
 
@@ -523,6 +517,18 @@ public:
         return nb::cast<bool>(nb_trampoline.base().attr(nb_ticket.key)(view_object, results));
     }
 };
+
+namespace {
+// Profile callbacks cross extension modules. The shared_ptr deleter's hidden RTTI
+// may differ there, but every Python SQPCallback uses this module's trampoline.
+// Borrow its owner only when no other holder (e.g. the profile) shares the block.
+PyObject* exclusive_callback_owner(const std::shared_ptr<tsqp::SQPCallback>& callback) {
+    if (callback.use_count() != 1)
+        return nullptr;
+    const auto* python = dynamic_cast<const PySQPCallback*>(callback.get());
+    return python != nullptr ? python->nb_trampoline.base().ptr() : nullptr;
+}
+}  // namespace
 
 NB_MODULE(trajopt_sqp, m) {
     m.doc() = "trajopt_sqp Python bindings - SQP solver for trajectory optimization";
@@ -1178,8 +1184,8 @@ NB_MODULE(trajopt_sqp, m) {
         .def("inequalityRows", [](const tsqp::PIQPSolver& self) { return idle(self).inequalityRows(); },
              "The constraint rows passed to PIQP as two-sided inequalities at its last setup, in the "
              "order of PIQPResult.z_l and z_u")
-        .def("numVars", [](const tsqp::PIQPSolver& self) { return idle(self).numVars(); }, "num_vars of the last init(); 0 before it")
-        .def("numConstraints", [](const tsqp::PIQPSolver& self) { return idle(self).numConstraints(); }, "num_cnts of the last init(); 0 before it");
+        .def("numVars", [](const tsqp::PIQPSolver& self) { return idle(self).getNumVars(); }, "num_vars of the last init(); 0 before it")
+        .def("numConstraints", [](const tsqp::PIQPSolver& self) { return idle(self).getNumConstraints(); }, "num_cnts of the last init(); 0 before it");
 
     // ========== TrustRegionSQPSolver ==========
 
@@ -1194,7 +1200,12 @@ NB_MODULE(trajopt_sqp, m) {
         nb::type_slots(trust_region_sqp_solver_slots))
         .def(nb::init<std::shared_ptr<tsqp::QPSolver>>(), "qp_solver"_a,
              "Construct with a QP solver (e.g., OSQPEigenSolver)")
-        .def("init", &tsqp::TrustRegionSQPSolver::init, "qp_prob"_a,
+        .def("init",
+             [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {
+                 const QPSolverUse use(*self.qp_solver);
+                 return self.init(qp_prob);
+             },
+             "qp_prob"_a,
              "Initialize the solver with a QP problem for incremental solving")
         .def("solve",
              [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {

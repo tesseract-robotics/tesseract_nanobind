@@ -61,6 +61,28 @@ def make_test_program():
 class TestCompositeInstructionSerialization:
     """Test CompositeInstruction XML/binary serialization."""
 
+    @pytest.mark.parametrize("binary", [False, True], ids=["xml", "binary"])
+    def test_nested_move_keeps_distinct_profile_overrides(self, binary: bool) -> None:
+        child = make_test_program()
+        move = child[1].asMoveInstruction()
+        move.setProfileOverrides({"SIMPLE": "GOAL"})
+        move.setPathProfileOverrides({"SIMPLE": "FINE"})
+        assert child[1].asMoveInstruction().getPathProfile("SIMPLE") == "FINE"
+        program = CompositeInstruction("DEFAULT")
+        program.push_back(child)
+
+        if binary:
+            result = composite_instruction_from_binary(composite_instruction_to_binary(program))
+        else:
+            result = composite_instruction_from_xml(composite_instruction_to_xml(program))
+
+        loaded = result[0].asCompositeInstruction()
+        assert len(loaded) == 3
+        assert loaded[1].asMoveInstruction().getProfile("SIMPLE") == "GOAL"
+        assert loaded[1].asMoveInstruction().getPathProfile("SIMPLE") == "FINE"
+        assert loaded[0].asMoveInstruction().getPathProfileOverrides() == {}
+        assert loaded[2].asMoveInstruction().getPathProfileOverrides() == {}
+
     def test_xml_roundtrip(self):
         """Test XML string serialization roundtrip."""
         original = make_test_program()

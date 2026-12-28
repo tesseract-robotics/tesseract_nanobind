@@ -19,9 +19,11 @@
     # be swept, FCL checking a pair in the order of its links, and #1459's tolerance for octree
     # leaves, + regression tests. Also carries #1467 for empty Bullet Simple queries
     # and #1468 for replacing active links and borrowing the original geometry.
-    # Branch fix/nanobind-replacement-629 on the fork.
+    # Adds corner-covering spheres, per-pose cast supports, contact archives
+    # and state, kinematics and model validation.
+    # Branch integration/nanobind-geometry-and-state on the fork.
     uri: https://github.com/jf---/tesseract.git
-    version: 1dbf56d87f59989f697b577163cb2cafea75408a
+    version: 4fe3e3688d8930e7d6ed03a40b9ee2425039b08c
 - git:
     local-name: tesseract_planning
     # master e3fb9aa4 + tesseract-robotics/tesseract_planning#849, #850 and #852 (the OMPL work of
@@ -32,17 +34,21 @@
     # #856 follows the joint path when computing derivatives and #863 enforces the
     # translational and angular limits independently for tesseract_nanobind#580.
     # #862 supports nested graphs, isolates plugin configuration and provides an idle wait.
-    # Branch feat/plan-each-and-tcp-timing on the fork.
+    # Also #797 with the short-step correction, nested motion, path override
+    # serialization and rejection of empty collision checks.
+    # Branch integration/nanobind-path-and-time on the fork.
     uri: https://github.com/jf---/tesseract_planning.git
-    version: 68244175e3727df1e2cade2ee019cd17a8cd5ce1
+    version: 7c945d2a608c26389630183c10f9d0794b8f0523
 - git:
     local-name: trajopt
     # master 12f9ce0f + tesseract-robotics/trajopt#638 (PIQP 0.8; the sizes the bindings check
     # QPSolver updates against) with #632, then #654 (the second endpoint of numerical
     # collision derivatives) and #663 (rank contacts by the error of either link).
-    # Branch integration/nanobind-contact-rows on the fork.
+    # Includes #655, the interval calculation from #588, cast support
+    # derivatives, signed joint constraints and QP outcome checks.
+    # Branch integration/nanobind-constraint-contracts on the fork.
     uri: https://github.com/jf---/trajopt.git
-    version: ed6e6766d60b95155036710e56b149a7305a2466
+    version: a810fd3e6799185fcd553b8e525d2c7320d2744b
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git
@@ -69,9 +75,10 @@
     local-name: coal
     # devel a0c4b8c8 + coal-library/coal#822 (GEOM_CUSTOM), #938 (GJK momentum cancellation),
     # the plane slab overlap fix for tesseract_collision_coal#58, and #936 (repeated support
-    # points). Branch integration/nanobind-gjk-plane-simplex on the fork.
+    # points). Retain oblique and tangent plane tests.
+    # Branch integration/nanobind-oblique-planes on the fork.
     uri: https://github.com/jf---/coal.git
-    version: e997aa30f13af41ae4062b5caf61ea73d680cdd1
+    version: 5238926abe855887b3c0fe84719ca38f5ae2b238
 - git:
     local-name: tesseract_collision_coal
     # main 72e85ed + active uncast meshes, query options, bounded CLOSEST, narrowphase counts, the
@@ -85,6 +92,8 @@
     # Also carries mesh query guards, narrowphase counters (#57), swept plane
     # witnesses (#58) and replacement membership (#59). The fork-only
     # collision_traversal option is retired and rejected by both factories.
-    # Branch fix/wheel-query-guards-484 on the fork.
+    # Carries the corner correction from #52, per-pose cast supports
+    # and checks for stale transforms.
+    # Branch integration/nanobind-voxel-corners on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: f194d4ff4742fbbb88c0d9c119692f54dba85221
+    version: bf34e74b99358e546ab3dcb71013b8fa0a3934b9

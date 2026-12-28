@@ -576,12 +576,6 @@ def test_profile_create_keys_distinct():
 TOTG_ACCEL_REL_TOL = 1e-6
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="upstream TOTG: a waypoint on a segment boundary gets a zero time step and "
-    "getAcceleration returns 0 (tesseract_planning time_optimal_trajectory_generation.cpp; "
-    "fix proposed in tesseract-robotics/tesseract_planning#797)",
-)
 def test_totg_acceleration_on_accelerating_phase_between_collinear_waypoints(abb_env):
     """Waypoint 1 of 5 collinear waypoints sits on the accelerating phase: a = +a_max, not 0."""
     program = CompositeInstruction("DEFAULT")

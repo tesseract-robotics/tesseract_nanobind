@@ -421,6 +421,12 @@ class JointAccelConstraint(ConstraintSet):
     def getValues(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Get current constraint values"""
 
+class NonFiniteCollisionStateError(ValueError):
+    """A collision query contains a nonfinite joint value."""
+
+class InvalidCastCountError(ValueError):
+    """A collision gradient requires a nonnegative cast count."""
+
 class CollisionCoeffData:
     @overload
     def __init__(self) -> None: ...
@@ -678,9 +684,9 @@ def getGradient(dof_vals: Annotated[NDArray[numpy.float64], dict(shape=(None,), 
     """Gradient of one discrete contact at `dof_vals`."""
 
 @overload
-def getGradient(dof_vals0: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], dof_vals1: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], contact_result: tesseract_robotics.collision.ContactResult, margin: float, margin_buffer: float, manip: tesseract_robotics.kinematics.JointGroup) -> GradientResults:
+def getGradient(dof_vals0: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], dof_vals1: Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')] | Sequence[float], contact_result: tesseract_robotics.collision.ContactResult, margin: float, margin_buffer: float, manip: tesseract_robotics.kinematics.JointGroup, cast_count: int = 1) -> GradientResults:
     """
-    Gradient of one continuous contact between `dof_vals0` and `dof_vals1`.
+    Gradient of one contact on a segment. Pass evaluator.getCastCount(dof_vals0, dof_vals1) for subdivided sweeps or discrete samples. The default is one continuous cast.
     """
 
 class DiscreteCollisionEvaluator:
@@ -715,6 +721,9 @@ class ContinuousCollisionEvaluator:
         """
         Check collisions along the segment dof_vals0 -> dof_vals1, keeping at most max_allowed contacts per link pair; returns the contacts and their gradient result sets
         """
+
+    def getCastCount(self, dof_vals0: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float], dof_vals1: Annotated[NDArray[numpy.float64], dict(shape=(None,), writable=False)] | Sequence[float]) -> int:
+        """Number of equal casts for this segment, or zero for discrete samples."""
 
     def getJointGroup(self) -> tesseract_robotics.kinematics.JointGroup: ...
 
