@@ -13,9 +13,9 @@ sys.path.insert(0, str(REPO / "scripts/demos"))
 
 import manifest  # noqa: E402
 
-# The 22 standard viewers plus the pipe cutter's dedicated CutViewer.
+# The 22 standard viewers, the pipe cutter's CutViewer and 12 low-level programs.
 # A new viewer must land in the manifest and raise this count deliberately.
-VIEWER_EXAMPLE_COUNT = 23
+VIEWER_EXAMPLE_COUNT = 35
 
 
 HERO_QUERY = (
@@ -47,6 +47,16 @@ def test_every_viewer_example_has_exactly_one_entry():
     examples = manifest.viewer_examples(EXAMPLES_DIR)
     assert len(examples) == VIEWER_EXAMPLE_COUNT
     assert {entry.module for entry in manifest.load_manifest()} == examples
+
+
+def test_each_low_level_viewer_has_its_own_recording_and_source():
+    entries = [e for e in manifest.load_manifest() if e.lowlevel]
+    assert len(entries) == 12
+    assert {e.module for e in entries} == manifest.viewer_examples(EXAMPLES_DIR / "lowlevel")
+    for entry in entries:
+        assert entry.status is manifest.Status.PUBLISHED
+        assert entry.page == "examples/low-level.md"
+        assert (EXAMPLES_DIR / entry.source_path).is_file()
 
 
 def test_every_entry_names_a_docs_page_that_exists():

@@ -545,6 +545,9 @@ and poster on that page. It also checks the player on the home page.
 During local work, `demo-players` can still generate a partial preview.
 
 Most examples animate link poses through `scripts/demos/scenes.py`.
+For modules under `examples/lowlevel/`, set `lowlevel = true` in the manifest
+and adapt the module's `run()` result in `scripts/demos/lowlevel_scenes.py`.
+Both the browser recorder and the RViz runner use that adapter.
 For a viewer that also animates the workpiece, register a recording function
 in `CUSTOM_RECORDINGS` in `scripts/demos/record.py`. The pipe cutter calls
 `CutViewer.seek()` at each frame and at the exact beam and material transitions.
@@ -568,7 +571,18 @@ To add a demo: give it a camera in the manifest and a builder in `scripts/demos/
 
 **Gallery cards are generated.** `players.py` writes each published entry's card from the manifest (`title`, `blurb`, `page` and `anchor`) into `docs/demos/cards/`, which `mkdocs.yml` excludes as pages. A card links its poster only when the lock lists it and the file was fetched; otherwise it is the card's text and a `::warning::`. No page links a demo file itself (`tests/docs/test_examples_gallery.py`): a hand-written image link to a poster that was never uploaded fails `zensical build --strict` from zensical 0.1.6, which checks that every image exists.
 
-**Hosting.** Recordings stay out of git, since each re-record would add its full size to history. The `demo-assets` release holds each file named by its SHA-256, and `scripts/demos/demos.lock.json` pins the hashes, so a re-record adds assets and older commits still build. To publish: `pixi run demo-fetch --stage DIR`, `gh release upload demo-assets DIR/* --clobber`, which is safe because the names are hashes. The tag has no digits on purpose: the wheel workflow and `setuptools_scm` act only on numeric tags. Upload before pushing: a file the release does not hold, or a published entry the lock has no recording or poster for, is a `::warning::` and the page builds without that player or poster (#446). Only a download whose bytes differ from the lock fails the build. Pages serves its own copies, which the build places in the site; nothing links to the release.
+**Hosting** uses the `demo-assets` release so that each new recording stays
+out of Git history and older commits can still build. The tag has no digits
+because the wheel workflow and `setuptools_scm` act only on numeric tags.
+
+Run `pixi run -e docs demo-fetch --stage DIR` to prepare the files listed in
+`scripts/demos/demos.lock.json`. Upload only new files to the release before
+pushing. Leave earlier versions in place.
+
+The fetch step warns about missing files for a partial local preview (#446).
+A download that differs from the lock fails immediately. In CI, the final
+`--require-all` check also blocks publication if a published recording,
+poster or player is absent. Pages serves the files from the built site.
 
 **Docs figures.** `pixi run docs-figures` renders the SVGs under `docs/assets/figures/` and records their inputs, the upstream SHAs and the output hashes in `figures.lock.json`. `--check` (and `tests/docs/test_figures_reproducible.py`) fails only on structure: the lock and the committed SVGs name the same figures, and every SVG, committed or freshly rendered, is well-formed and draws. Drift from the lock (an edited script or figure, an upstream bump, other bytes) is printed as stale and never fails CI (#446); re-run `pixi run docs-figures` when you want the record current.
 

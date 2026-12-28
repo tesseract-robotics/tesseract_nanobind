@@ -2,11 +2,10 @@
 
 from dataclasses import replace
 
+from lowlevel_scenes import VIEWS, load_low_level
 from manifest import Entry, load_manifest
 from scenes import SCENES, Scene
 from tesseract_robotics.planning import TaskComposer
-
-from .lowlevel import VIEWS, load_low_level
 
 EXAMPLES = {
     entry.module.removesuffix("_example").removesuffix("_viewer"): entry

@@ -1,8 +1,11 @@
 # Examples
 
-Every example is a script that runs on its own: installed as a console script, importable as a
-module, and tested in CI. The recorded ones play in the browser on their page: click a poster,
-then orbit, scrub and change the playback speed, with nothing installed.
+Explore **35 interactive 3D scenes** in your browser. Start with the
+[laser cutting a rotating pipe](tcp-path.md), [mobile manipulation](mobile-manipulation.md)
+or [12 low-level examples](#low-level-examples). Select a poster, then press
+**Play** to orbit, scrub or change the speed. Static scenes have an **Open** button.
+
+Run any example as a Python module. The top-level examples also install console scripts.
 
 ```bash
 tesseract_car_seat_example                              # an installed console script
@@ -139,10 +142,41 @@ has it). The page column links the walkthrough.
 
 ## Low-level examples
 
-`tesseract_robotics.examples.lowlevel` ports the C++ `tesseract_planning/examples` with
-the binding types alone, never `tesseract_robotics.planning`, and with the C++ parameters
-(`tests/examples/test_lowlevel_bindings_only.py` enforces the first). They are the
-reference for what the high-level examples above wrap. Run them as modules:
+`tesseract_robotics.examples.lowlevel` uses the C++ bindings directly. These
+[recordings](low-level.md) show each program's own result. Follow the source
+links to see the individual planning steps behind the high-level API.
+
+<div class="grid cards" markdown>
+
+--8<-- "docs/demos/cards/pick_and_place_c_api_example.md"
+
+--8<-- "docs/demos/cards/car_seat_c_api_example.md"
+
+--8<-- "docs/demos/cards/freespace_ompl_c_api_example.md"
+
+--8<-- "docs/demos/cards/basic_cartesian_c_api_example.md"
+
+--8<-- "docs/demos/cards/glass_upright_c_api_example.md"
+
+--8<-- "docs/demos/cards/descartes_raster_c_api_example.md"
+
+--8<-- "docs/demos/cards/puzzle_piece_c_api_example.md"
+
+--8<-- "docs/demos/cards/puzzle_piece_auxillary_axes_c_api_example.md"
+
+--8<-- "docs/demos/cards/tesseract_planning_composer_c_api_example.md"
+
+--8<-- "docs/demos/cards/tesseract_planning_lowlevel_c_api_example.md"
+
+--8<-- "docs/demos/cards/tesseract_planning_lowlevel_trajopt_ifopt_example.md"
+
+--8<-- "docs/demos/cards/scene_graph_c_api_example.md"
+
+</div>
+
+### C++ counterparts
+
+The ports use the parameters from the C++ examples. Run them as Python modules.
 
 ```bash
 python -m tesseract_robotics.examples.lowlevel.freespace_ompl_c_api_example
@@ -160,6 +194,10 @@ python -m tesseract_robotics.examples.lowlevel.freespace_ompl_c_api_example
 | `descartes_raster_c_api_example.py` | `motion_planners/examples/raster_example.cpp` | Descartes then TrajOpt, no task composer |
 | `tesseract_planning_composer_c_api_example.py` | — | The task composer steps, one by one |
 | `tesseract_planning_lowlevel_c_api_example.py` | — | Planners without the task composer |
+| `tesseract_planning_lowlevel_trajopt_ifopt_example.py` | — | OMPL followed by TrajOpt-Ifopt and PIQP |
+| `scene_graph_c_api_example.py` | `scene_graph_example.cpp` | Move a joint and reattach a link |
+| `tesseract_collision_c_api_example.py` | `bullet_discrete_simple_example.cpp` | Discrete contacts in the terminal |
+| `tesseract_kinematics_c_api_example.py` | `kinematics_example.cpp` | Forward and inverse kinematics in the terminal |
 
 `pythonic_api_example.py` (console module `tesseract_robotics.examples.pythonic_api_example`)
 shows the same steps through `tesseract_robotics.planning`.

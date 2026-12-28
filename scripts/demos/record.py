@@ -19,6 +19,7 @@ from lock import (
     sha256_bytes,
     write_lock,
 )
+from lowlevel_scenes import VIEWS, load_low_level
 from manifest import Entry, load_manifest
 from pipe_cut import FramesPerSecond, record_pipe_cut
 from scenes import SCENES, Scene
@@ -45,6 +46,7 @@ PATH_AXES_LENGTH_M = 0.03
 
 # These viewers animate more than link poses. Their own clocks drive the scene.
 CUSTOM_RECORDINGS = {"pipe_cut_example": record_pipe_cut}
+LOW_LEVEL = {f"{name}_example": name for name in VIEWS}
 
 
 class UnknownSceneError(KeyError):
@@ -66,8 +68,9 @@ def input_sources(module: str) -> list[Path]:
     A helper the example shares with another (`online_planning_scene`) shapes its recording
     as much as the example's own file does.
     """
-    example = EXAMPLES_DIR / f"{module}.py"
-    package = tesseract_robotics.examples.__name__
+    folder = EXAMPLES_DIR / "lowlevel" if module in LOW_LEVEL else EXAMPLES_DIR
+    example = folder / f"{module}.py"
+    package = tesseract_robotics.examples.__name__ + (".lowlevel" if module in LOW_LEVEL else "")
     siblings: set[str] = set()
     for node in ast.walk(ast.parse(example.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom) and node.module == package:
@@ -78,11 +81,11 @@ def input_sources(module: str) -> list[Path]:
             and node.module.startswith(f"{package}.")
         ):
             siblings.add(node.module.removeprefix(f"{package}.").split(".")[0])
-    helpers = sorted(EXAMPLES_DIR / f"{name}.py" for name in siblings)
+    helpers = sorted(folder / f"{name}.py" for name in siblings)
     return [
         example,
         *(path for path in helpers if path.is_file()),
-        Path(__file__).with_name("scenes.py"),
+        Path(__file__).with_name("lowlevel_scenes.py" if module in LOW_LEVEL else "scenes.py"),
     ]
 
 
@@ -159,7 +162,9 @@ def select(entries: list[Entry], only: list[str]) -> list[Entry]:
     """
     by_module = {entry.module: entry for entry in entries}
     for module in only:
-        if module not in by_module or (module not in SCENES and module not in CUSTOM_RECORDINGS):
+        if module not in by_module or not any(
+            module in handlers for handlers in (SCENES, CUSTOM_RECORDINGS, LOW_LEVEL)
+        ):
             raise UnknownSceneError(f"nothing to record for {module!r}")
         if by_module[module].camera is None:
             raise MissingCameraError(f"{module} has no camera to review it through")
@@ -184,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     for entry in selected:
         if entry.module in CUSTOM_RECORDINGS:
             data = CUSTOM_RECORDINGS[entry.module](FramesPerSecond(RECORD_FPS_HZ))
+        elif entry.lowlevel:
+            data = record_scene(entry, load_low_level(LOW_LEVEL[entry.module]))
         else:
             assert composer is not None
             data = record_scene(entry, SCENES[entry.module](composer))

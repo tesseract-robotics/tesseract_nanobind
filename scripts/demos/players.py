@@ -151,7 +151,7 @@ def _card(entry: Entry, script: str, with_poster: bool) -> str:
     link = f"{posixpath.relpath(entry.page, GALLERY_DIR)}#{entry.anchor}"
     poster = f"{PAGE_SOURCE_TO_DOCS}demos/posters/{entry.module}.png"
     body = (
-        f"**[{entry.title}]({link})** · [source]({SOURCE_URL}/{entry.module}.py)\n\n"
+        f"**[{entry.title}]({link})** · [source]({SOURCE_URL}/{entry.source_path.as_posix()})\n\n"
         f"    {entry.blurb}\n\n"
         f"    `{script}`\n"
     )
@@ -186,12 +186,16 @@ def cards(
         if entry.status is not Status.PUBLISHED:
             files[f"{entry.module}.md"] = ""
             continue
-        if entry.module not in scripts:
+        if entry.lowlevel:
+            script = f"python -m tesseract_robotics.examples.lowlevel.{entry.module}"
+        elif entry.module in scripts:
+            script = scripts[entry.module]
+        else:
             raise MissingConsoleScriptError(f"{entry.module}: no console script in pyproject.toml")
         with_poster = _has_poster(entry, lock, present)
         if not with_poster:
             warn(f"posters/{entry.module}.png: missing; the {entry.module} card has no poster")
-        files[f"{entry.module}.md"] = _card(entry, scripts[entry.module], with_poster)
+        files[f"{entry.module}.md"] = _card(entry, script, with_poster)
     return files
 
 

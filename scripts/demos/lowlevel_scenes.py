@@ -3,11 +3,12 @@
 from importlib import import_module
 
 from scenes import Scene
+
 from tesseract_robotics.environment import Environment, MoveLinkCommand
 from tesseract_robotics.examples.lowlevel.example_support import EnvironmentInitError
 from tesseract_robotics.viewer import RecordingPhase, Trajectory
 
-# Each low-level example reuses a camera reviewed for the same workcell.
+# RViz starts each example at the corresponding standard workcell's camera.
 VIEWS = {
     "basic_cartesian_c_api": "basic_cartesian",
     "car_seat_c_api": "car_seat",
@@ -57,7 +58,13 @@ def load_low_level(name: str) -> Scene:
         trajectory = Trajectory.from_composite(
             results["trajectory"], untimed_step_s=DESCARTES_STEP_S
         )
-        return Scene(env, [RecordingPhase(env, trajectory)])
+        # Draw this same timed copy in Viser. The source program has no clock.
+        info = results["trajectory"].getManipulatorInfo()
+        return Scene(
+            env,
+            [RecordingPhase(env, trajectory)],
+            decorations=[lambda viewer: viewer.plot_trajectory(trajectory, info)],
+        )
     if name in {"basic_cartesian_c_api", "glass_upright_c_api", "freespace_ompl_c_api"}:
         program = results["result"].raw_results
     else:
