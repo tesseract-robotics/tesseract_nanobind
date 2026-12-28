@@ -1,5 +1,8 @@
 {
   "collision": {
+    "CoalDiscreteBVHManager": {
+      "wont_fix": "The plugin factory returns a `DiscreteContactManager`. Python uses that interface to clone and query Coal. Only the batch engine needs the concrete type to call `contactTestIndependent`."
+    },
     "CollisionObjectSpec.__init__": {
       "wont_fix": "Spells the C++ aggregate initialization `{id, mask_id, shapes, shape_poses, enabled}`; `shapes` refuses None, as `addCollisionObject` does."
     },
@@ -51,8 +54,20 @@
     "countPrimitiveTest": {
       "wont_fix": "Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`."
     },
-    "tesseract/collision/common.h": {
-      "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
+    "getCollisionObjectPairs": {
+      "issue": "#634"
+    },
+    "isContactAllowed": {
+      "issue": "#634"
+    },
+    "isLinkActive": {
+      "issue": "#634"
+    },
+    "processResult": {
+      "wont_fix": "A backend updates its internal `ContactTestData` and returns a borrowed pointer into the result map. Python reads contacts from the map after the query."
+    },
+    "scaleVertices": {
+      "issue": "#635"
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
@@ -598,6 +613,9 @@
     },
     "PlannerValidatorIncompatibleError.__init__": {
       "wont_fix": "The Python exception is bound (`PlannerValidatorIncompatibleError(RuntimeError)`); the C++ constructor is how the planner raises it, not API."
+    },
+    "isObjectiveCallbackFor": {
+      "wont_fix": "The binding tracks which executor is waiting for an OMPL objective callback. Python uses this to reject reentry into `plan_each` even when the callback runs outside the Taskflow worker pool."
     }
   },
   "motion_planners_trajopt_ifopt": {
@@ -673,6 +691,9 @@
     },
     "TaskComposerPipeline.__init__": {
       "wont_fix": "`parent_uuid` stays unbound: `TaskComposerGraph::addNode` sets a node's parent when the graph takes it."
+    },
+    "TaskflowTaskComposerExecutor.waitForIdle": {
+      "issue": "#633"
     }
   },
   "time_parameterization": {
