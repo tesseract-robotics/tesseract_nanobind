@@ -1,0 +1,90 @@
+[project]
+name = "tesseract-rviz-gallery"
+version = "0.1.0"
+requires-python = "==3.12.*"
+
+[tool.pixi.workspace]
+channels = ["conda-forge", "robostack-jazzy"]
+platforms = [
+    "osx-arm64",
+    { subdir = "linux-64", glibc = "2.39" },
+    { subdir = "linux-aarch64", glibc = "2.39" },
+]
+
+[tool.pixi.dependencies]
+python = "3.12.*"
+ros-jazzy-rviz2 = "*"
+ros-jazzy-rclpy = "*"
+ros-jazzy-rmw-cyclonedds-cpp = "*"
+ros-jazzy-tf2-msgs = "*"
+ros-jazzy-geometry-msgs = "*"
+ros-jazzy-std-msgs = "*"
+ros-jazzy-visualization-msgs = "*"
+ros-jazzy-sensor-msgs = "*"
+ros-jazzy-trajectory-msgs = "*"
+numpy = ">=2.0"
+scipy = ">=1.17.1"
+pyyaml = "*"
+loguru = ">=0.7"
+trimesh = ">=4"
+pillow = "*"
+viser = ">=1.1.1"
+
+[tool.pixi.pypi-dependencies]
+tesseract-robotics-nanobind = "==0.36.0.1"
+
+[tool.pixi.activation.env]
+RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
+ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST"
+ROS_HOME = "$PIXI_PROJECT_ROOT/.ros"
+PYTHONDONTWRITEBYTECODE = "1"
+PYTHONPATH = "$PIXI_PROJECT_ROOT/../../scripts/demos"
+TWC_SUPPORT_PATH = "$PIXI_PROJECT_ROOT/../../ws/src/tesseract_ros_workcell/twc_support"
+TESSERACT_NANOBIND_SAMPLE_CLOUD = "$PIXI_PROJECT_ROOT/../../docs/assets/sample.ply"
+
+[tool.pixi.tasks]
+rviz = "python -m gallery"
+
+[tool.pixi.feature.test.dependencies]
+pytest = ">=8"
+pytest-xdist = "*"
+mypy = ">=2.5,<3"
+ruff = "*"
+
+[tool.pixi.feature.test.pypi-dependencies]
+pytest-testmon = ">=2"
+types-pyyaml = "*"
+
+[tool.pixi.feature.test.tasks]
+test = {cmd = "python -m pytest -n auto --dist loadscope --testmon -q tests", env = {PYTEST_XDIST_AUTO_NUM_WORKERS = "3"}}
+typecheck = "mypy --strict gallery tests"
+lint = "ruff check gallery tests"
+
+[tool.pixi.environments]
+default = {solve-group = "gallery"}
+test = {features = ["test"], solve-group = "gallery"}
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+follow_imports = "silent"
+follow_imports_for_stubs = true
+follow_untyped_imports = true
+# Jazzy generates unannotated message constructors and re-exports their classes.
+untyped_calls_exclude = [
+    "builtin_interfaces.msg", "geometry_msgs.msg", "std_msgs.msg",
+    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg",
+    "rclpy.qos.QoSProfile", "rclpy.node.Node.destroy_node",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "builtin_interfaces.msg", "geometry_msgs.msg", "std_msgs.msg",
+    "sensor_msgs.msg", "tf2_msgs.msg", "visualization_msgs.msg",
+]
+implicit_reexport = true

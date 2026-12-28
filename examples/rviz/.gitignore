@@ -1,0 +1,4 @@
+.ros/
+.testmon*
+.mypy_cache/
+.ruff_cache/
