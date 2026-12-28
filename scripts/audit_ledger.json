@@ -1,5 +1,8 @@
 {
   "collision": {
+    "CoalDiscreteBVHManager": {
+      "wont_fix": "The plugin factory returns a `DiscreteContactManager`. Python uses that interface to clone and query Coal. Only the batch engine needs the concrete type to call `contactTestIndependent`."
+    },
     "CollisionObjectSpec.__init__": {
       "wont_fix": "Spells the C++ aggregate initialization `{id, mask_id, shapes, shape_poses, enabled}`; `shapes` refuses None, as `addCollisionObject` does."
     },
@@ -51,8 +54,8 @@
     "countPrimitiveTest": {
       "wont_fix": "Counting hook the C++ backends call at their narrowphase sites; Python reads the totals through `narrowphaseStats()`."
     },
-    "tesseract/collision/common.h": {
-      "wont_fix": "Helpers for C++ collision backends; a Python subclass cannot be a backend."
+    "processResult": {
+      "wont_fix": "A backend updates its internal `ContactTestData` and returns a borrowed pointer into the result map. Python reads contacts from the map after the query."
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
@@ -598,6 +601,9 @@
     },
     "PlannerValidatorIncompatibleError.__init__": {
       "wont_fix": "The Python exception is bound (`PlannerValidatorIncompatibleError(RuntimeError)`); the C++ constructor is how the planner raises it, not API."
+    },
+    "isObjectiveCallbackFor": {
+      "wont_fix": "The binding uses the callback's executor to reject reentry into `plan_each` and `waitForIdle` even when an OMPL objective callback runs outside the Taskflow worker pool."
     }
   },
   "motion_planners_trajopt_ifopt": {

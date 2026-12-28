@@ -309,6 +309,10 @@ def py_key(node: ast.expr | None) -> TypeKey:
         if len(arrays) == 1 and all(k in arrays or _is_number_sequence(k) for k in keys):
             return arrays[0]
         widened = {source for k in keys if (source := _implicit_source(k)) is not None}
+        # The LinkIdPair converter also accepts a tuple of two LinkIds.
+        # A tuple element spelled LinkId | str already has the LinkId key.
+        if ("class", "LinkIdPair") in keys:
+            widened.add(("tuple", ("class", "LinkId"), ("class", "LinkId")))
         return _union(k for k in keys if k not in widened)
     node = members[0]
     if isinstance(node, ast.Subscript):
