@@ -107,7 +107,7 @@ def _rotary_axis(kin: tp.RelativeTCPKinematics, q: Vector) -> int | None:
 def _linear_ramps(
     interval: str,
     delta_m: Vector,
-    dt_s: Seconds,
+    times: tuple[Seconds, Seconds],
     first: _WorkingFrameTwist,
     last: _WorkingFrameTwist,
     cap: TCPLimits,
@@ -128,8 +128,8 @@ def _linear_ramps(
         if axis is not None:
             _check_signed_ramps(
                 interval + " linear travel bound",
-                distance_m,
-                dt_s,
+                (0.0, distance_m),
+                times,
                 float(first.linear_m_s @ axis),
                 float(last.linear_m_s @ axis),
                 velocity=cap.speed_m_s,
@@ -140,8 +140,8 @@ def _linear_ramps(
         # A change in direction alone need not change speed.
         _check_ramps(
             interval + " feed travel bound",
-            distance_m,
-            dt_s,
+            (0.0, distance_m),
+            times,
             math.hypot(*first.linear_m_s),
             math.hypot(*last.linear_m_s),
             velocity=cap.speed_m_s,
@@ -179,7 +179,8 @@ def check_tcp(
     single_axis = _rotary_axis(kin, rows[0].q) if check_angle else None
     previous_mean: Vector | None = None
     for i, (left, right) in enumerate(pairwise(poses)):
-        dt = Seconds(rows[i + 1].time_s - rows[i].time_s)
+        times = (rows[i].time_s, rows[i + 1].time_s)
+        dt = Seconds(times[1] - times[0])
         delta = right.translation - left.translation
         mean = delta / dt
         interval = f"{sources[i][-1]}..{sources[i + 1][0]} {name}"
@@ -202,7 +203,7 @@ def check_tcp(
             previous_mean = mean
 
         if first is not None and last is not None:
-            _linear_ramps(interval, delta, dt, first, last, cap)
+            _linear_ramps(interval, delta, times, first, last, cap)
 
         if check_angle:
             # One rotary joint gives an unwrapped lower bound even for turns over π.
@@ -223,8 +224,8 @@ def check_tcp(
                         raise UnsupportedTimingError(f"{interval} needs velocities")
                     _check_signed_ramps(
                         interval + " angular travel bound",
-                        b.q[single_axis] - a.q[single_axis],
-                        dt,
+                        (a.q[single_axis], b.q[single_axis]),
+                        times,
                         a.v[single_axis],
                         b.v[single_axis],
                         velocity=cap.angular_speed_rad_s,
@@ -234,8 +235,8 @@ def check_tcp(
                     continue
                 _check_ramps(
                     interval + " angular travel bound",
-                    angle,
-                    dt,
+                    (0.0, angle),
+                    times,
                     math.hypot(*first.angular_rad_s),
                     math.hypot(*last.angular_rad_s),
                     velocity=cap.angular_speed_rad_s,

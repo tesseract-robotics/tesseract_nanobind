@@ -175,8 +175,8 @@ def _joints(
             if len(rates) == 2:
                 _check_signed_ramps(
                     where,
-                    right.q[k] - left.q[k],
-                    dt,
+                    (left.q[k], right.q[k]),
+                    (left.time_s, right.time_s),
                     rates[0],
                     rates[1],
                     velocity=cap.velocity,
