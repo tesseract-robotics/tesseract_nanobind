@@ -45,14 +45,14 @@ A successful result has ROS status `SUCCEEDED`, empty `failure`, the original me
 |---|---|
 | Rejected | Another request owns the worker, a previous solve is draining, or shutdown has begun. No deferred request queue. |
 | Aborted | `failure` identifies the reason, `message` provides details and the trajectory is empty. Causes include invalid input, loss of a coherent state, timeout, planner errors, endpoint mismatch and unrepresentable timing. |
-| Cancelled | Once accepted, cancellation suppresses the result trajectory and display publication. The blocking C++ call may continue to completion before another goal is admitted. |
+| Cancelled | An accepted cancellation takes precedence over pending validation. The result trajectory stays empty and the server publishes no display copy. A blocking C++ call may still need to finish before the next goal. |
 | Lost server or transport | Use a separate client deadline. The server budget runs on its own steady clock from admission. It cannot guarantee delivery to a disconnected client. |
 
 ## Assumptions and limits
 
 - The model is the fixed `abb_irb2400` support fixture, group `manipulator`, tool `tool0`, working frame `base_link`. No moving fixtures, grippers, tool changes or independently edited scenes. The server rejects a group missing an active axis or containing a non-revolute axis.
 - Samples must have positive ROS timestamps. The 500 ms example budget applies to ROS sample age and steady time since the last new measurement. Observed deviations above 0.0001 rad from the starting pose invalidate the solve. The same tolerance bounds each requested endpoint. Configure and justify these values for another cell.
-- The server checks source continuity against discovered ROS endpoints. Discovery can lag. Best-effort transport can lose states. No endpoint observation authenticates an individual packet or establishes the physical history between samples.
+- Dedicate the encoder topic to one trusted publisher throughout each goal. The server requires one discovered endpoint when processing a sample and checks it again before solving and publishing. Observed changes in subscription matches also break tracking. Jazzy's Python subscription supplies no per-sample writer ID. These checks cannot prove the source of a queued sample or establish the physical history between samples.
 - The output is a checked preview of sampled positions with available derivatives. No continuous collision, joint dynamics, controller interpolation or execution guarantee is made.
 - This example installs [the released planner](https://pypi.org/project/tesseract-robotics-nanobind/0.36.0.1/) and [matching support data](https://pypi.org/project/tesseract-robotics-nanobind-support/0.36.0.1/) from PyPI, Python 3.12 and RoboStack Jazzy with Cyclone DDS. The server manifest targets macOS ARM64 and Linux x86-64 or ARM64 with glibc 2.39. ROS interface generation stays in the example's Pixi environment.
 

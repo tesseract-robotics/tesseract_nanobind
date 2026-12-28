@@ -4,6 +4,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -27,6 +28,8 @@ constexpr auto SolveBudget = 10s;
 constexpr auto TransportBudget = 5s;
 constexpr auto PollPeriod = EncoderPeriod / 5;
 constexpr std::size_t PrerollSamples = 4;
+// Room for this goal, an unrelated one, and a duplicate of each.
+constexpr std::size_t FeedbackDepth = 4;
 
 void require(bool ok, const std::string &reason) {
   if (!ok) throw std::runtime_error(reason);
@@ -42,18 +45,22 @@ void capture() {
   log.exceptions(std::ios::failbit | std::ios::badbit);
   log.open(dir / "results.tsv");
   auto client = rclcpp_action::create_client<Motion>(node, "preview/plan");
-  // Feedback may arrive before Jazzy registers the accepted goal handle.
-  // Keep the wire UUID even when the goal response is still in flight.
-  Feedback::ConstSharedPtr feedback;
+  // Jazzy can deliver wire feedback before the goal handle exposes its UUID.
+  std::map<rclcpp_action::GoalUUID, Feedback::ConstSharedPtr> feedback;
+  std::optional<rclcpp_action::GoalUUID> accepted_id;
+  bool awaiting_ack = false;
   const auto topics = node->get_node_topics_interface();
   const auto action = topics->resolve_topic_name("preview/plan");
   const auto display = topics->resolve_topic_name("preview/trajectory");
-  // Keep the expected single snapshot plus one slot to detect a duplicate.
-  const auto feedback_qos = rclcpp::QoS(rclcpp::KeepLast(2));
+  const auto feedback_qos = rclcpp::QoS(rclcpp::KeepLast(FeedbackDepth));
   auto events = node->create_subscription<Feedback>(
       action + "/_action/feedback", feedback_qos, [&](Feedback::ConstSharedPtr msg) {
-        require(!feedback, "Duplicate feedback");
-        feedback = msg;
+        const auto &id = msg->goal_id.uuid;
+        if (!awaiting_ack && accepted_id != id) return;
+        auto [entry, first] = feedback.try_emplace(id, msg);
+        require(feedback.size() <= FeedbackDepth, "Early feedback history exceeded");
+        // Only a duplicate for our accepted goal is an error.
+        if (!first) entry->second.reset();
       });
   auto encoder = node->create_publisher<State>("joint_states", rclcpp::SensorDataQoS());
   rclcpp::executors::SingleThreadedExecutor executor;
@@ -98,11 +105,21 @@ void capture() {
     std::cerr << "Attempt " << i + 1 << '/' << trials << '\n';
     const auto began = Clock::now();
     const auto deadline = began + SolveBudget + TransportBudget;
+    awaiting_ack = true;
     auto pending = client->async_send_goal(goal);
     wait([&] { return pending.wait_for(0s) == std::future_status::ready; },
          deadline, "Goal acknowledgement timed out");
     auto handle = pending.get();
     require(handle != nullptr, "Rejected goal");
+    accepted_id = handle->get_goal_id();
+    awaiting_ack = false;
+    auto has_feedback = [&] {
+      const auto entry = feedback.find(*accepted_id);
+      if (entry == feedback.end()) return false;
+      require(entry->second != nullptr, "Duplicate feedback");
+      return true;
+    };
+    has_feedback();  // Reject duplicates already received before acknowledgement.
     auto result = client->async_get_result(handle);
     wait([&] { return result.wait_for(0s) == std::future_status::ready; },
          deadline, "Result timed out");
@@ -112,8 +129,8 @@ void capture() {
     const auto &value = *reply.result;
     require(reply.code == rclcpp_action::ResultCode::SUCCEEDED && value.failure.empty(),
             "Unsuccessful action " + value.failure + " " + value.message);
-    wait([&] { return feedback != nullptr; }, deadline, "Missing feedback");
-    require(feedback->goal_id.uuid == reply.goal_id && feedback->feedback.start == value.start,
+    wait(has_feedback, deadline, "Missing feedback");
+    require(feedback.at(reply.goal_id)->feedback.start == value.start,
             "Feedback and result disagree");
     const auto accepted = handle->get_goal_stamp();
     const rclcpp::Time start(value.start.header.stamp, RCL_ROS_TIME);
@@ -128,7 +145,8 @@ void capture() {
     samples.erase(samples.begin(), samples.lower_bound(end));
 
     const auto uid = rclcpp_action::to_string(reply.goal_id);
-    feedback.reset();
+    feedback.clear();
+    accepted_id.reset();
     rclcpp::SerializedMessage data;
     rclcpp::Serialization<Motion::Result>().serialize_message(&value, &data);
     std::ofstream out;

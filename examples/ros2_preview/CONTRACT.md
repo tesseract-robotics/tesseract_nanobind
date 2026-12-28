@@ -8,7 +8,7 @@ A client can verify the response using its request, the measured starting pose a
 |---|---|
 | Cycle the encoder columns and reverse the goal columns | The same named joints reach the same target. Match derivatives to those columns too. |
 | Supply duplicate names, an incomplete vector, an invalid angle or a nonfinite measurement | The node must reject the input before planning or invalidate the pending answer. It must never fill an omitted axis. |
-| Change the observed pose and return it to the start, interrupt the stream, replace a publisher or reset ROS time | The previous solution must never escape. A new measurement and a new request can start a fresh solve. |
+| Change the observed pose and return it to the start, interrupt the stream, change the discovered publisher endpoint or reset ROS time | The previous solution must never escape. A new measurement and a new request can start a fresh solve. |
 | Expire or cancel a goal during a blocking solve | Expect an empty failed or cancelled result and no display copy. Reject overlap until the worker drains. A fresh request must produce only its own trajectory. |
 | Remove the display subscriber or make publishing throw | The caller still receives the checked motion. A failed display publication is described in the reply. |
 | Return two valid encoder samples sent before the goal | Both live clients must reject the earlier confirmation even when the goal ID, feedback and trajectory agree. |
@@ -20,7 +20,11 @@ Use ROS time to date an observation relative to the solve. Use a steady clock to
 
 The encoder and server must use the same ROS clock. Both live clients check that the confirmation follows the measured start and the server's goal acceptance. Only the server observes solve completion. A ROS clock jump callback or a backward step in the locally sampled clock invalidates tracking. A delayed packet alone cannot reset the ordering check.
 
-One visible publisher and a matching discovered endpoint are necessary in this example. Discovery is asynchronous. Network loss can hide samples and graph queries cannot prove which device produced a packet. Keep the configured domain trusted and isolated.
+### Encoder publisher
+
+Use one trusted writer on a dedicated topic. The server checks the discovered endpoint when it processes a sample and again before planning and publication. A visible change breaks tracking. The subscription's cumulative match count can also expose a second writer that connected and disconnected between graph queries. The [queued confirmation test](tests/test_encoder_match.py) exercises that case.
+
+On Jazzy, `rclpy` supplies timestamps and sequence number fields with a sample. It omits the DDS writer ID. Discovery and match events are asynchronous. A sample can arrive before a change becomes observable, and best-effort delivery can lose samples. A deployment requiring proof of the sender of each sample is outside this example's scope.
 
 ### Cancellation and shutdown
 
