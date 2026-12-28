@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import perf_counter_ns
@@ -13,12 +13,12 @@ from ..planning_validity import PlannedPath, TrajectoryInvalidError
 
 DEFAULT_ROUNDS = 5
 NANOSECONDS_PER_SECOND = 1_000_000_000
-_SOLVE_TIME_NS: ContextVar[int] = ContextVar("planning_solve_time_ns", default=0)
+_WALL_TIME_NS: ContextVar[int] = ContextVar("planning_wall_time_ns", default=0)
 
 
 def solve_timer() -> float:
-    """pytest-benchmark's clock for planning cases, in seconds of wall time spent solving."""
-    return _SOLVE_TIME_NS.get() / NANOSECONDS_PER_SECOND
+    """pytest-benchmark's clock in seconds through result collection, before validation."""
+    return _WALL_TIME_NS.get() / NANOSECONDS_PER_SECOND
 
 
 class PlanningBenchmarkError(AssertionError):
@@ -63,6 +63,7 @@ class SolveTotals:
     failures: int = 0
     timeouts: int = 0
     elapsed_ns: int = 0
+    elapsed_wall_ns: int = 0
     errors: list[str] = field(default_factory=list)
     unchecked: set[str] = field(default_factory=set)
     batch_exceptions: int = 0
@@ -80,7 +81,7 @@ class SolveTotals:
             self.errors.append(f"{label}: no planning call was made")
 
     def summary(self) -> dict[str, object]:
-        elapsed_s = self.elapsed_ns / NANOSECONDS_PER_SECOND
+        wall_s = self.elapsed_wall_ns / NANOSECONDS_PER_SECOND
         return {
             "attempts": self.attempts,
             "valid_plans": self.valid_plans,
@@ -90,8 +91,9 @@ class SolveTotals:
             "batch_exceptions": self.batch_exceptions,
             "batch_timeouts": self.batch_timeouts,
             "unobserved_batch_slots": self.unobserved_batch_slots,
-            "elapsed_solve_s": elapsed_s,
-            "valid_plans_per_second": self.valid_plans / elapsed_s if elapsed_s else None,
+            "elapsed_solve_s": self.elapsed_ns / NANOSECONDS_PER_SECOND,
+            "elapsed_wall_s": wall_s,
+            "valid_plans_per_second": self.valid_plans / wall_s if wall_s else None,
             "unchecked": sorted(self.unchecked),
             "plans_verified": not self.errors,
         }
@@ -103,7 +105,7 @@ class SolveTotals:
 
 
 class PlanningRound:
-    """Measure just the solve, then check its exact result before another solve can use it."""
+    """Measure a caller interval and its planner calls, then validate the exact results."""
 
     def __init__(self, label: str, totals: SolveTotals) -> None:
         self.label = label
@@ -112,20 +114,41 @@ class PlanningRound:
         self.unchecked = totals.unchecked
         self.solves = 0
 
+    def _measure_wall[Result](self, collect: Callable[[], Result]) -> Result:
+        begin = perf_counter_ns()
+        try:
+            return collect()
+        finally:
+            elapsed = perf_counter_ns() - begin
+            self.totals.elapsed_wall_ns += elapsed
+            _WALL_TIME_NS.set(_WALL_TIME_NS.get() + elapsed)
+
     def _time[Result](self, solve: Callable[[], Result]) -> Result:
         self.solves += 1
         begin = perf_counter_ns()
         try:
             return solve()
         finally:
-            elapsed = perf_counter_ns() - begin
-            self.totals.elapsed_ns += elapsed
-            _SOLVE_TIME_NS.set(_SOLVE_TIME_NS.get() + elapsed)
+            self.totals.elapsed_ns += perf_counter_ns() - begin
+
+    def _scalar[Result: PlannedPath](self, solve: Callable[[], Result], request: int) -> Result:
+        self.totals.attempts += 1
+        try:
+            return self._time(solve)
+        except Exception as error:
+            if isinstance(error, TimeoutError):
+                self.totals.timeouts += 1
+            else:
+                self.totals.failures += 1
+            self.errors.append(
+                f"{self.label}, solve {self.solves}, request {request}: {type(error).__name__}: {error}"
+            )
+            raise _RoundFailedError from None
 
     def _check[Result: PlannedPath](
-        self, result: Result, check: Callable[[Result], None], request: int
+        self, result: Result, check: Callable[[Result], None], request: int, *, solve_index: int
     ) -> None:
-        label = f"{self.label}, solve {self.solves}, request {request}"
+        label = f"{self.label}, solve {solve_index}, request {request}"
         if not result.successful:
             message = result.message.casefold()
             if "timeout" in message or "timed out" in message or "time limit exceeded" in message:
@@ -148,20 +171,9 @@ class PlanningRound:
     def solve[Result: PlannedPath](
         self, solve: Callable[[], Result], check: Callable[[Result], None], *, request: int = 1
     ) -> Result:
-        self.totals.attempts += 1
-        try:
-            result = self._time(solve)
-        except Exception as error:
-            if isinstance(error, TimeoutError):
-                self.totals.timeouts += 1
-            else:
-                self.totals.failures += 1
-            self.errors.append(
-                f"{self.label}, solve {self.solves}, request {request}: {type(error).__name__}: {error}"
-            )
-            raise _RoundFailedError from None
+        result = self._measure_wall(lambda: self._scalar(solve, request))
         error_count = len(self.errors)
-        self._check(result, check, request)
+        self._check(result, check, request, solve_index=self.solves)
         if len(self.errors) != error_count:
             raise _RoundFailedError
         return result
@@ -169,13 +181,21 @@ class PlanningRound:
     def solve_series[Result: PlannedPath](
         self, calls: Sequence[tuple[Callable[[], Result], Callable[[Result], None]]]
     ) -> None:
-        """Check each independent scalar request before starting the next one."""
+        """Collect the complete scalar loop before checking independent requests."""
+
+        def submit() -> Iterator[tuple[int, int, Result, Callable[[Result], None]]]:
+            for request, (solve, check) in enumerate(calls, start=1):
+                try:
+                    result = self._scalar(solve, request)
+                except _RoundFailedError:
+                    continue  # Failure recorded. The next request is independent.
+                yield self.solves, request, result, check
+
         error_count = len(self.errors)
-        for request, (solve, check) in enumerate(calls, start=1):
-            try:
-                self.solve(solve, check, request=request)
-            except _RoundFailedError:
-                continue  # Failure recorded. It cannot invalidate an independent request.
+        results = self._measure_wall(lambda: deque(submit()))
+        while results:
+            solve_index, request, result, check = results.popleft()
+            self._check(result, check, request, solve_index=solve_index)
         if len(self.errors) != error_count:
             raise _RoundFailedError
 
@@ -187,7 +207,7 @@ class PlanningRound:
             self.errors.append(f"{self.label}: batch has no requests")
             raise _RoundFailedError
         try:
-            results = deque(self._time(solve))
+            results = self._measure_wall(lambda: deque(self._time(solve)))
         except Exception as error:
             self.totals.batch_exceptions += 1
             self.totals.batch_timeouts += int(isinstance(error, TimeoutError))
@@ -206,7 +226,7 @@ class PlanningRound:
         self.totals.attempts += len(checks)
         error_count = len(self.errors)
         for index, check in enumerate(checks, start=1):
-            self._check(results.popleft(), check, index)
+            self._check(results.popleft(), check, index, solve_index=self.solves)
         if len(self.errors) != error_count:
             raise _RoundFailedError
 
@@ -250,10 +270,10 @@ def benchmark_plans(
         if index >= warmup_rounds + rounds:
             finish()
 
-    token = _SOLVE_TIME_NS.set(0)
+    token = _WALL_TIME_NS.set(0)
     try:
         benchmark.pedantic(target, teardown=teardown, rounds=rounds, warmup_rounds=warmup_rounds)
         if not benchmark.enabled:  # pytest-benchmark omits teardown when disabled.
             finish()
     finally:
-        _SOLVE_TIME_NS.reset(token)
+        _WALL_TIME_NS.reset(token)
