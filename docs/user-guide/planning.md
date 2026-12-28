@@ -169,15 +169,20 @@ An unknown profile or ambiguous planner raises `GoalConfigurationError`. Registe
 profile under the executing planner's namespace and the move's profile name. The planning
 helpers register these together. A composite-only TrajOpt configuration uses the native
 hard defaults for standard names. When a pipeline has one move profile family, planning
-checks the names before submitting work. Hybrid pipelines use the planners that ran.
+checks the names before submitting work. In a hybrid graph, the check follows the returned
+program back to the planner that wrote it. A seed planner can have different constraints.
+If multiple writers could supply the result, give the final planner a distinct output port.
 
 Call `robot.check_goals(program, result)` to check a result again. It returns `None` on
 success and raises `GoalValidationError` for a failed or missed plan. Hard Cartesian
 goals require matching working and tool frames and the same resolved TCP offset.
 Seeding, solving and checking use one environment snapshot per call to `plan` or
-`plan_each`. Moving a positioner afterwards leaves the original check reproducible.
+`plan_each`. The checker resolves each named tool calibration before submitting the
+corresponding motion. Keep calibration callbacks stable while the planner runs.
+Rechecking uses the submitted calibration even if the lookup has since changed.
+Moving a positioner afterwards also leaves the original check reproducible.
 Changing the scene revision or using another scene raises `GoalConfigurationError`.
-Plan again to evaluate a different workpiece position.
+Plan again to evaluate a different workpiece position or a recalibrated tool.
 
 The time stamps come from the pipeline's time parameterization task, which moves along the
 planned path as fast as the joint limits allow. The shipped pipelines run iterative spline
