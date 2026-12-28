@@ -58,8 +58,8 @@ def _check(where: str, value: float, limit: float | None, unit: str) -> None:
 
 def _check_signed_ramps(
     where: str,
-    displacement: float,
-    dt: float,
+    positions: tuple[float, float],
+    times: tuple[Seconds, Seconds],
     initial_rate: float,
     final_rate: float,
     *,
@@ -71,8 +71,8 @@ def _check_signed_ramps(
     for sign in (1, -1):
         _check_ramps(
             where,
-            sign * displacement,
-            dt,
+            (sign * positions[0], sign * positions[1]),
+            times,
             sign * initial_rate,
             sign * final_rate,
             velocity=velocity,
@@ -84,14 +84,14 @@ def _check_signed_ramps(
 def _exact_ramp_mean(
     initial_rate: float,
     final_rate: float,
-    dt: float,
+    dt: Fraction,
     acceleration: float,
     velocity: float | None,
 ) -> Fraction:
     """Recompute a cancelling signed bound from the supplied binary values."""
     first = Fraction(float(initial_rate))
     last = Fraction(float(final_rate))
-    rise = Fraction(float(acceleration)) * Fraction(float(dt))
+    rise = Fraction(float(acceleration)) * dt
     peak = (first + last + rise) / 2
     if velocity is not None:
         peak = min(peak, Fraction(float(velocity)))
@@ -100,8 +100,8 @@ def _exact_ramp_mean(
 
 def _check_ramps(
     where: str,
-    progress: float,
-    dt: float,
+    positions: tuple[float, float],
+    times: tuple[Seconds, Seconds],
     initial_rate: float,
     final_rate: float,
     *,
@@ -115,6 +115,8 @@ def _check_ramps(
     For feed or multi-axis rotation only a lower bound on travel is available.
     The rate cannot exceed either v0 + a*t or v1 + a*(dt - t), or the speed cap.
     """
+    progress = positions[1] - positions[0]
+    dt = times[1] - times[0]
     change = abs(final_rate - initial_rate) / dt
     _check(where + " rate-change bound", change, acceleration, unit + "/s²")
     if initial_rate == final_rate == 0:
@@ -139,18 +141,23 @@ def _check_ramps(
     deficit = (up * (up / rise) + down * (down / rise)) / 2
     mean = progress / dt
     fastest = peak - deficit
-    scale = max(abs(peak), deficit)
-    # Cancellation can leave a signed mean whose relative tolerance is
-    # smaller than one ulp of the rates being subtracted. Only recompute
-    # when that roundoff can affect the decision. It grants no extra travel.
-    if (
-        _RATE_ROUNDOFF * abs(fastest) < math.ulp(scale)
-        and abs(mean - fastest) <= _RATE_ROUNDOFF * scale
-    ):
-        bound = _exact_ramp_mean(initial_rate, final_rate, dt, acceleration, velocity)
-        if Fraction(float(progress)) > bound * Fraction(float(dt)):
+    if not math.isfinite(mean) or not math.isfinite(fastest):
+        raise InvalidTimingError(f"{where} cannot represent the mean rate over {dt} s")
+    # Near the decision boundary, rounding any term of mean - peak + deficit
+    # can change the verdict. Recover both differences from the input samples.
+    if abs(mean - fastest) <= _RATE_ROUNDOFF * (abs(mean) + abs(peak) + deficit):
+        duration = Fraction(times[1]) - Fraction(times[0])
+        distance = Fraction(float(positions[1])) - Fraction(float(positions[0]))
+        actual = distance / duration
+        bound = _exact_ramp_mean(initial_rate, final_rate, duration, acceleration, velocity)
+        # A cancelled mean can have less relative allowance than one rounding
+        # step of the terms above. In that case compare the exact signed areas.
+        allowance = Fraction(_RATE_ROUNDOFF) * max(abs(actual), abs(bound))
+        if allowance < math.ulp(max(abs(peak), deficit)):
+            allowance = Fraction(0)
+        if actual > bound + allowance:
             raise TimingViolation(
-                f"{where} mean rate bound {mean} {unit}/s exceeds {float(bound)} {unit}/s"
+                f"{where} mean rate bound {float(actual)} {unit}/s exceeds {float(bound)} {unit}/s"
             )
         return
     _check(where + " mean rate bound", mean, fastest, unit + "/s")
