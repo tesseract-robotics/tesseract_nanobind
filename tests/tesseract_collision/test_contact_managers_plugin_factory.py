@@ -18,7 +18,7 @@ from tesseract_robotics.collision import (
     ContactResultMap,
     ContactTestType,
 )
-from tesseract_robotics.common import Isometry3d, PluginInfo
+from tesseract_robotics.common import GeneralResourceLocator, Isometry3d, PluginInfo
 
 from ..contact_manager_backends import (
     BACKENDS_YAML,
@@ -257,3 +257,50 @@ def test_registered_plugin_rejecting_its_config_raises_creation_error(
     )
     with pytest.raises(ContactManagerCreationError, match=factory_class(rejecting)):
         _method(contact_manager_factory, "create{kind}ContactManager", kind)("Rejected")
+
+
+def _create_coal_manager(
+    factory: ContactManagersPluginFactory, name: str, via: str, config: str
+) -> None:
+    discrete = name == COAL_DISCRETE_BVH
+    info = PluginInfo()
+    info.class_name = factory_class(name)
+    info.config = config
+    if via != "direct":
+        register = (
+            factory.addDiscreteContactManagerPlugin
+            if discrete
+            else factory.addContinuousContactManagerPlugin
+        )
+        register("Configured", info)
+        if via == "yaml":
+            factory = ContactManagersPluginFactory(factory.getConfig(), GeneralResourceLocator())
+    create = (
+        factory.createDiscreteContactManager if discrete else factory.createContinuousContactManager
+    )
+    manager = create("Configured", info) if via == "direct" else create("Configured")
+    assert manager.getName() == "Configured"
+
+
+@pytest.mark.parametrize("name", [COAL_DISCRETE_BVH, COAL_CAST_BVH])
+@pytest.mark.parametrize("via", ["direct", "registered", "yaml"])
+@pytest.mark.parametrize("query", ["collide", "distance"])
+def test_coal_factory_accepts_closest_query(
+    contact_manager_factory: ContactManagersPluginFactory, name: str, via: str, query: str
+) -> None:
+    _create_coal_manager(contact_manager_factory, name, via, f"closest_query: {query}")
+
+
+@pytest.mark.parametrize("name", [COAL_DISCRETE_BVH, COAL_CAST_BVH])
+@pytest.mark.parametrize("via", ["direct", "registered", "yaml"])
+@pytest.mark.parametrize("retired", ["leaf_box", "as_built", "null"])
+def test_coal_factory_rejects_retired_traversal(
+    contact_manager_factory: ContactManagersPluginFactory, name: str, via: str, retired: str
+) -> None:
+    """A retired option must fail by name even alongside a valid query (#484)."""
+    # The old plugin accepted both options with collide. With distance it already rejected leaf_box.
+    config = f"closest_query: collide\ncollision_traversal: {retired}"
+    # Loading a YAML registry can reject the key before a manager is created.
+    error = RuntimeError if via == "yaml" else ContactManagerCreationError
+    with pytest.raises(error, match="collision_traversal"):
+        _create_coal_manager(contact_manager_factory, name, via, config)
