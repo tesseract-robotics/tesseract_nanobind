@@ -91,6 +91,7 @@ All three calls take a `Robot` and a `MotionProgram` (or a `CompositeInstruction
 
     result = plan_freespace(robot, program)
     assert result.successful, result.message
+    robot.check_goals(program, result)
     ```
 
 === "plan_cartesian"
@@ -237,6 +238,82 @@ planner puts `tcp_frame` · `tcp_offset` on each Cartesian target, expressed in 
 [TCP offsets](../api/environment.md#tcp-offsets) has the lookup rule of a named offset.
 `Robot.fk` and `Robot.ik` take a link, not a named TCP: apply or strip the offset yourself (see
 [Tool frames](kinematics.md#tool-frames)).
+
+### Check a moving workpiece
+
+A stationary laser still moves relative to a rotating pipe. At a radius of 100 mm,
+a chuck speed of 1 rad/s gives a relative speed of 0.1 m/s. Recheck the original
+request with `robot.check_goals(program, result)`. Use the same pipe frame and
+laser focus offset for [`tcp_path`](../examples/tcp-path.md) and
+[`check_timing`](../examples/check-timing.md) on `result.trajectory`.
+
+A pin on the pipe can clear a fixed stop at −0.05 and +0.05 rad and hit it at
+zero. `contacts_each` checks individual joint states. Use
+[`contacts_along`](collision.md#find-contacts-between-waypoints) to inspect the
+segments between them. The cast resolution matters on a rotating link.
+Adding a stop changes the scene, so plan again before rechecking the goals.
+
+Run this example with the installed package. The pin and stop have a combined
+radius of 3 mm. At each adjacent sample their centres are about 5 mm apart.
+The cast finds the contact on segment 5, counting from zero.
+
+```python
+import numpy as np
+
+from tesseract_robotics.examples.pipe_cut_example import CHUCK_SPEED, build_cell
+from tesseract_robotics.examples.pipe_cut_geometry import FOCAL_LENGTH, HALF_LENGTH, TUBE_RADIUS
+from tesseract_robotics.planning import (
+    JointRateLimits, JointTarget, MotionProgram, Pose, Robot, TaskComposer,
+    TCPLimits, create_obstacle, sphere,
+)
+from tesseract_robotics.planning.collision import Metres
+from tesseract_robotics.planning.path_contacts import Radians
+
+
+def check_rotating_pipe() -> None:
+    robot = Robot.build(build_cell())
+    radius = Metres(0.0015)
+    pin = Pose.from_xyz(0, HALF_LENGTH, TUBE_RADIUS)
+    create_obstacle(robot, "pin", sphere(radius), pin, parent_link="pipe")
+    stop = Pose(robot.env.getState().link_transforms["pin"])  # pin at zero chuck angle
+
+    angles = np.linspace(Radians(-0.55), Radians(0.45), 11)
+    robot.set_joints({"chuck": float(angles[0])})
+    parked = robot.get_state().as_dict()
+    names = robot.get_joint_names("cut")
+    offset = Pose.from_xyz(0, 0, FOCAL_LENGTH)
+    program = MotionProgram("cut", "tool0", "pipe", tcp_offset=offset).set_joint_names(names)
+    for angle in angles:
+        target = {**parked, "chuck": angle}
+        program.move_to(JointTarget([target[name] for name in names]))
+
+    result = TaskComposer.from_config(num_threads=1).plan(robot, program)
+    assert result.successful, result.message
+    robot.check_goals(program, result)
+    path = robot.tcp_path(program, result.trajectory)
+    assert len(path.points) == len(result)
+
+    limits = {
+        name: JointRateLimits("rad", cap["velocity"], cap["acceleration"])
+        for name, cap in robot.get_joint_limits("cut").items()
+    }
+    frame = robot.get_manipulator_info("cut", "tool0", "pipe", tcp_offset=offset)
+    tcp = TCPLimits(frame, speed_m_s=TUBE_RADIUS * CHUCK_SPEED, angular_speed_rad_s=CHUCK_SPEED)
+    robot.check_timing(result.trajectory, limits, tcp=tcp)
+
+    # Change the cell and inspect the old trajectory against the new stop.
+    create_obstacle(robot, "stop", sphere(radius), stop)
+    rows = robot.contacts_each(result.to_numpy(), joint_names=result[0].joint_names)
+    assert not any(rows)
+    report = robot.contacts_along(
+        result.trajectory, max_revolute_step=Radians(0.01),
+        max_prismatic_step=Metres(0.005), margin=Metres(0),
+    )
+    assert {hit.segment for hit in report.contacts} == {5}
+
+
+check_rotating_pipe()
+```
 
 ## Standard toolpaths
 
