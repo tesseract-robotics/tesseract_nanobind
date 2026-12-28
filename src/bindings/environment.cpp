@@ -70,8 +70,7 @@ void validate_active_joint_ids(const std::vector<tc::JointId>& active,
     std::string unknown;
     for (const auto& id : ids) {
         if (std::find(active.begin(), active.end(), id) == active.end()) {
-            if (!unknown.empty()) unknown += ", ";
-            unknown += id.isValid() ? id.name() : "''";
+            append_unknown_name(unknown, id.name());
         }
     }
     if (!unknown.empty())
@@ -190,8 +189,7 @@ std::string unknown_floating_joint_ids(const te::Environment& env, const std::ve
     std::string unknown;
     for (const auto& id : ids) {
         if (floating.find(id) == floating.end()) {
-            if (!unknown.empty()) unknown += ", ";
-            unknown += id.name();
+            append_unknown_name(unknown, id.name());
         }
     }
     return unknown;
@@ -238,8 +236,7 @@ void validate_joint_ids_exist(const te::Environment& env,
     std::string unknown;
     for (const auto& id : ids) {
         if (!env.getJoint(id)) {
-            if (!unknown.empty()) unknown += ", ";
-            unknown += id.name();
+            append_unknown_name(unknown, id.name());
         }
     }
     if (!unknown.empty())
@@ -579,8 +576,7 @@ NB_MODULE(environment, m) {
         const std::vector<tc::JointId> active = self.getActiveJointIds();
         for (const auto& id : joint_ids) {
             if (std::find(active.begin(), active.end(), id) == active.end()) {
-                if (!unknown.empty()) unknown += ", ";
-                unknown += id.name();
+                append_unknown_name(unknown, id.name());
             }
         }
         if (!unknown.empty())
@@ -711,8 +707,7 @@ NB_MODULE(environment, m) {
                 std::string unknown;
                 for (const auto& id : link_ids) {
                     if (!self.getLink(id)) {
-                        if (!unknown.empty()) unknown += ", ";
-                        unknown += id.name();
+                        append_unknown_name(unknown, id.name());
                     }
                 }
                 if (!unknown.empty())

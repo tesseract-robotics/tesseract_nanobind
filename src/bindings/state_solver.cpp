@@ -44,8 +44,7 @@ std::string unknown_names(const std::vector<Id>& ids, const std::vector<Id>& all
     std::string unknown;
     for (const auto& id : ids) {
         if (std::find(allowed.begin(), allowed.end(), id) == allowed.end()) {
-            if (!unknown.empty()) unknown += ", ";
-            unknown += id.isValid() ? id.name() : "''";
+            append_unknown_name(unknown, id.name());
         }
     }
     return unknown;
