@@ -15,7 +15,7 @@ register both, and a pipeline reads only its own.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
@@ -113,18 +113,30 @@ def descartes_nodes(
     """
     return [
         DescartesNode(path, ns, kind)
-        for path, ns, kind in planner_nodes(factory, pipeline, node)
+        for path, ns, kind in planner_layout(factory, pipeline, node).planners
         if kind in _DESCARTES_FAMILIES
     ]
 
 
-def planner_nodes(
+@dataclass(slots=True)
+class PlannerLayout:
+    """Built planner paths and the routing details absent from the execution trace."""
+
+    planners: list[tuple[str, str, str]] = field(default_factory=list)
+    parent_inputs: dict[str, str] = field(default_factory=dict)
+    graph_outputs: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    remap_copies: dict[str, bool] = field(default_factory=dict)
+
+
+def planner_layout(
     factory: TaskComposerPluginFactory, pipeline: str, node: TaskComposerNode
-) -> list[tuple[str, str, str]]:
-    """Planner paths, built namespaces and factory classes, including nested graphs."""
+) -> PlannerLayout:
+    """Read the built graph once, before the executor takes ownership."""
     plugins = factory.getTaskComposerNodePlugins()
     info = plugins[pipeline]
-    return list(_Walk(factory, plugins).node(node, info.class_name, _config(info), pipeline))
+    walk = _Walk(factory, plugins)
+    walk.layout.planners.extend(walk.node(node, info.class_name, _config(info), pipeline))
+    return walk.layout
 
 
 def check_descartes_profile_types(
@@ -152,7 +164,7 @@ def check_descartes_profile_types(
         return
     mismatches: list[str] = []
     if planners is None:
-        planners = planner_nodes(factory, pipeline, node)
+        planners = planner_layout(factory, pipeline, node).planners
     for path, ns, kind in planners:
         if kind not in _DESCARTES_FAMILIES:
             continue
@@ -181,6 +193,7 @@ class _Walk:
     def __init__(self, factory: TaskComposerPluginFactory, plugins: dict[str, PluginInfo]) -> None:
         self._factory = factory
         self._plugins = plugins
+        self.layout = PlannerLayout()
 
     def task(self, name: str, path: str) -> Iterator[tuple[str, str, str]]:
         """Build the configured node `name` as the factory builds it, and walk it."""
@@ -195,6 +208,29 @@ class _Walk:
         if class_name.endswith("MotionPlannerTaskFactory"):
             yield path, node.getNamespace(), class_name
             return
+        if class_name == "RemapTaskFactory":
+            # Native copy assigns, while moving inserts only into a free destination.
+            mode = config.get("copy", False)
+            if isinstance(mode, bool):
+                self.layout.remap_copies[node.getUUID()] = mode
+        if isinstance(node, TaskComposerGraph):
+            # TaskComposerNodeInfo exposes only local keys. Overrides name the
+            # storage in the parent used for the copies into and out of a graph.
+            incoming = node.getOverrideInputPortMappings().data().get("program")
+            if isinstance(incoming, str):
+                self.layout.parent_inputs[node.getUUID()] = incoming
+            overrides = node.getOverrideOutputPortMappings().data()
+            copies: dict[str, set[str]] = {}
+            for port, local in node.getOutputPortMappings().data().items():
+                parent = overrides.get(port, local)
+                # The native graph validates equal cardinality and copies each pair.
+                for source, destination in zip(
+                    [local] if isinstance(local, str) else local,
+                    [parent] if isinstance(parent, str) else parent,
+                    strict=True,
+                ):
+                    copies.setdefault(destination, set()).add(source)
+            self.layout.graph_outputs[node.getUUID()] = copies
         children = node.getNodes().values() if isinstance(node, TaskComposerGraph) else ()
         for child in children:
             child_path = f"{path}/{child.getName()}"
