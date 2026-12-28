@@ -65,9 +65,25 @@ def _package_version(locked: dict[str, object] | None) -> str:
     return str(locked["version"])
 
 
-# (environment, platform, package manager, name) -> (locked version, proposed version)
+# Only the proposal's channel must still contain the package.
+@dataclass(frozen=True)
+class _PixiMove:
+    before: str
+    after: str
+    channel: str | None
+
+
+def _pixi_move(before: dict[str, object] | None, after: dict[str, object] | None) -> _PixiMove:
+    channel = None
+    if after is not None and "conda" in after:
+        # Pixi reports <channel>/<subdir>/<archive> as a URL or a local path.
+        channel, _, _ = str(after["conda"]).replace("\\", "/").rsplit("/", 2)
+    return _PixiMove(_package_version(before), _package_version(after), channel)
+
+
+# (environment, platform, package manager, name) -> proposed move
 type _PixiKey = tuple[str, str, str, str]
-type _PixiChanges = dict[_PixiKey, tuple[str, str]]
+type _PixiChanges = dict[_PixiKey, _PixiMove]
 
 
 # Conda permits arbitrary letter suffixes. A bare patch letter is not an RC.
@@ -78,8 +94,21 @@ _CONDA_PRE = re.compile(
 )
 
 
+def _conda_prerelease(version: str) -> bool:
+    public = version.partition("+")[0]
+    if public[-1:].lower() in {"a", "b", "c"} and _NUMERIC_RELEASE.fullmatch(public[:-1]):
+        return False  # Bare Conda patch letter, e.g. OpenSSL 1.1.1a.
+    try:
+        return Version(version).is_prerelease
+    except InvalidVersion:
+        # Conda's wider grammar also admits non-PEP 440 versions with a pre-release suffix.
+        return bool(_CONDA_PRE.search(public))
+
+
 @cache
-def _conda_is_newer(manifest: Path, platform: str, name: str, before: str, after: str) -> bool:
+def _conda_is_newer(
+    manifest: Path, channel: str, platform: str, name: str, before: str, after: str
+) -> bool:
     """Ask Pixi to compare against the proposal in the solve's cached channel metadata."""
     diagnostics = []
     for relation in (">", "<="):
@@ -90,6 +119,8 @@ def _conda_is_newer(manifest: Path, platform: str, name: str, before: str, after
                 "--offline",
                 "--manifest-path",
                 str(manifest),
+                "--channel",
+                channel,
                 "--platform",
                 platform,
                 f"{name}=={after},{relation}{before}",
@@ -108,15 +139,18 @@ def _conda_is_newer(manifest: Path, platform: str, name: str, before: str, after
     )
 
 
-def _pixi_move_status(manifest: Path, key: _PixiKey, before: str, after: str) -> str:
+def _pixi_move_status(manifest: Path, key: _PixiKey, move: _PixiMove) -> str:
+    before, after = move.before, move.after
     if before == after or "-" in (before, after):
         return INFO  # Build changes, additions and removals are not upgrades.
     _, platform, kind, name = key
     # Dotted numeric releases have the same ordering under both schemes.
     if kind == "conda" and not all(_NUMERIC_RELEASE.fullmatch(v) for v in (before, after)):
-        if not _conda_is_newer(manifest, platform, name, before, after):
+        if not move.channel:
+            raise PixiUpgradeError(f"Missing channel for proposed {name} {after}")
+        if not _conda_is_newer(manifest, move.channel, platform, name, before, after):
             return INFO
-        return PRE if _CONDA_PRE.search(after) else BEHIND
+        return PRE if _conda_prerelease(after) else BEHIND
     try:
         current, latest = Version(before), Version(after)
     except InvalidVersion as error:
@@ -128,28 +162,63 @@ def _pixi_move_status(manifest: Path, key: _PixiKey, before: str, after: str) ->
     return PRE if latest.is_prerelease else BEHIND
 
 
-def _pixi_changes(manifest: Path, *args: str) -> _PixiChanges:
+def _pixi_command(manifest: Path, *args: str) -> str:
     result = subprocess.run(
-        ["pixi", *args, "--json", "--manifest-path", str(manifest)],
+        ["pixi", *args, "--manifest-path", str(manifest)],
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0:
         raise PixiUpgradeError(result.stderr.strip())
+    return result.stdout
+
+
+def _pixi_changes(manifest: Path, *args: str) -> _PixiChanges:
+    report = _pixi_command(manifest, *args, "--json")
     try:
         return {
-            (environment, platform, entry["type"], entry["name"]): (
-                _package_version(entry["before"]),
-                _package_version(entry["after"]),
+            (environment, platform, entry["type"], entry["name"]): _pixi_move(
+                entry["before"], entry["after"]
             )
-            for environment, platforms in json.loads(result.stdout)["environment"].items()
+            for environment, platforms in json.loads(report)["environment"].items()
             for platform, entries in platforms.items()
             for entry in entries
             if entry.get("explicit")
         }
-    except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as error:
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         raise PixiUpgradeError(f"Invalid pixi {args[0]} report: {error}") from error
+
+
+def _environment_channels(manifest: Path) -> dict[str, list[str]]:
+    report = _pixi_command(manifest, "info", "--json")
+    try:
+        return {env["name"]: env["channels"] for env in json.loads(report)["environments_info"]}
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise PixiUpgradeError(f"Invalid pixi info report: {error}") from error
+
+
+def _preserve_channels(manifest: Path, original: dict[str, list[str]]) -> None:
+    # An environment's first inline dependency can prepend the workspace
+    # channels, shadowing its own packages. Restore the original order before solving.
+    current = _environment_channels(manifest)
+    if current == original:
+        return
+    for name, channels in original.items():
+        if current.get(name) != channels:
+            _pixi_command(
+                manifest,
+                "workspace",
+                "channel",
+                "add",
+                "--environment",
+                name,
+                "--frozen",
+                "--no-install",
+                *channels,
+            )
+    if _environment_channels(manifest) != original:
+        raise PixiUpgradeError("Pixi changed the channel order during the stable probe")
 
 
 def _exclude_prereleases(manifest: Path, key: _PixiKey, versions: set[str]) -> None:
@@ -182,25 +251,26 @@ def _exclude_prereleases(manifest: Path, key: _PixiKey, versions: set[str]) -> N
 
 def _pixi_upgrades(manifest: Path) -> _PixiChanges:
     preview = _pixi_changes(manifest, "upgrade", "--dry-run")
-    if not any(_pixi_move_status(manifest, key, *move) == PRE for key, move in preview.items()):
+    if not any(_pixi_move_status(manifest, key, move) == PRE for key, move in preview.items()):
         return preview
 
     # Pixi only re-solves a lock that violates a one-off constraint. Seed the
     # disposable lock with the RC, without raising the manifest's lower bound.
     # --no-install can differ from --dry-run. Never announce its extra moves.
     seeded = _pixi_changes(manifest, "upgrade", "--pinning-strategy", "no-pin", "--no-install")
-    for key, (before, after) in preview.items():
-        if before != after and seeded.get(key) != (before, after):
+    for key, move in preview.items():
+        if move.before != move.after and seeded.get(key) != move:
             raise PixiUpgradeError(
                 f"Pixi changed the proposed upgrade of {key[-1]} during the stable probe"
             )
     selected = preview
     rejected: dict[_PixiKey, set[str]] = defaultdict(set)
+    channels = _environment_channels(manifest)
     while True:
         candidates = {
-            key: after
-            for key, (before, after) in selected.items()
-            if _pixi_move_status(manifest, key, before, after) == PRE
+            key: move.after
+            for key, move in selected.items()
+            if _pixi_move_status(manifest, key, move) == PRE
         }
         if not candidates:
             break
@@ -209,22 +279,25 @@ def _pixi_upgrades(manifest: Path) -> _PixiChanges:
                 raise PixiUpgradeError(f"Pixi selected excluded prerelease {key[-1]} {version}")
             rejected[key].add(version)
             _exclude_prereleases(manifest, key, rejected[key])
+        _preserve_channels(manifest, channels)
         # Every dry run is relative to the same seed. A new constraint can
         # invalidate a stable candidate from a previous round, even for another pin.
         alternatives = _pixi_changes(manifest, "lock", "--dry-run")
         selected = preview.copy()
         for key in preview.keys() & alternatives.keys():
-            seed, candidate = alternatives[key]
-            current, expected = preview[key]
-            if seed != expected:
-                raise PixiUpgradeError(f"Expected {key[-1]} {expected} in preview lock, got {seed}")
-            selected[key] = current, candidate
+            candidate = alternatives[key]
+            expected = preview[key].after
+            if candidate.before != expected:
+                raise PixiUpgradeError(
+                    f"Expected {key[-1]} {expected} in preview lock, got {candidate.before}"
+                )
+            selected[key] = _PixiMove(preview[key].before, candidate.after, candidate.channel)
 
     # Keep the original prerelease visible if no newer stable version was solvable.
     for key, move in preview.items():
         if (
-            _pixi_move_status(manifest, key, *move) == PRE
-            and _pixi_move_status(manifest, key, *selected[key]) == INFO
+            _pixi_move_status(manifest, key, move) == PRE
+            and _pixi_move_status(manifest, key, selected[key]) == INFO
         ):
             selected[key] = move
     return selected
@@ -238,8 +311,8 @@ def pixi_rows(repo: Path = pins.REPO) -> list[Row]:
         copyfile(repo / "pyproject.toml", manifest)
         copyfile(repo / "pixi.lock", preview / "pixi.lock")
         moves = {
-            key: (before, after, _pixi_move_status(manifest, key, before, after))
-            for key, (before, after) in _pixi_upgrades(manifest).items()
+            key: (move.before, move.after, _pixi_move_status(manifest, key, move))
+            for key, move in _pixi_upgrades(manifest).items()
         }
 
     tables: dict[tuple[str, str], list[str]] = defaultdict(list)

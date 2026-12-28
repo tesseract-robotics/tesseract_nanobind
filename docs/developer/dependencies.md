@@ -25,9 +25,10 @@ only a pre-release is newer. Different upgrade pairs appear on separate rows wit
 their environment and platform. This check also works with Pixi 0.85.
 
 PyPI versions follow PEP 440. For non-numeric Conda versions such as `1.1.1w`, the
-checker asks Pixi to compare the proposal against the locked version using cached
-channel metadata. It recognizes common development, alpha, beta, preview and RC
-suffixes. Failed lookups, failed solves and inconsistent previews exit 2.
+checker compares versions with Pixi using cached metadata from the proposal's channel.
+The stable probe preserves each environment's channel order. An RC post-release
+such as `2.0rc1.post1` remains a pre-release. Bare Conda patch letters such as
+`1.1.1a` denote stable releases. Failed lookups, solves and inconsistent previews exit 2.
 
 The stable selection is advisory. `deps-upgrade` runs the ordinary Pixi upgrade,
 which can choose a pre-release. Review its changes before committing.
