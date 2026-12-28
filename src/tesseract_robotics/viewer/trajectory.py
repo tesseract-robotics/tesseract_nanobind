@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from math import isfinite, nextafter
+from math import isfinite
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -12,11 +12,21 @@ from numpy.typing import ArrayLike, NDArray
 from tesseract_robotics.command_language import (
     CompositeInstruction,
     JointWaypointPoly,
-    MoveInstructionPoly,
     MoveInstructionType,
     StateWaypointPoly,
 )
-from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning._composite_clock import (
+    CompositeClock,
+    CompositeClockError,
+    composite_moves,
+    elapsed_times,
+)
+from tesseract_robotics.planning._joint_vectors import (
+    joint_order,
+    joint_vector,
+    real_joint_values,
+    require_unmasked_joint_values,
+)
 from tesseract_robotics.planning.errors import (
     DuplicateJointError,
     JointCountMismatchError,
@@ -34,86 +44,12 @@ from .errors import (
 )
 
 
-@dataclass
-class _CompositeClock:
-    offset_s: float | None = None
-    previous_s: float = 0.0
-
-
-def _composite_moves(
-    composite: CompositeInstruction, parent_clocks: tuple[_CompositeClock, ...] = ()
-) -> Iterator[tuple[MoveInstructionPoly, tuple[_CompositeClock, ...]]]:
-    """Yield moves in execution order with their enclosing clocks."""
-    clocks = (*parent_clocks, _CompositeClock(offset_s=None if parent_clocks else 0.0))
-    for instruction in composite:
-        if instruction.isCompositeInstruction():
-            yield from _composite_moves(instruction.asCompositeInstruction(), clocks)
-        elif instruction.isMoveInstruction():
-            yield instruction.asMoveInstruction(), clocks
-
-
-def _elapsed_times(
-    times_s: list[float],
-    move_clocks: list[tuple[_CompositeClock, ...]],
-    rows: list[NDArray[np.float64]],
-) -> list[float]:
-    elapsed_times_s: list[float] = []
-    for index, (time_s, clocks) in enumerate(zip(times_s, move_clocks, strict=True)):
-        previous_elapsed_s = elapsed_times_s[-1] if elapsed_times_s else 0.0
-        offset_s = 0.0
-        # A child inherits its parent's clock unless it starts over at the boundary.
-        for scope in clocks:
-            if scope.offset_s is None:
-                if time_s == 0.0 and offset_s < previous_elapsed_s:
-                    if not np.array_equal(rows[index - 1], rows[index]):
-                        raise TrajectoryShapeError(
-                            f"move {index} clock restart changes the boundary pose"
-                        )
-                    offset_s = previous_elapsed_s
-                scope.offset_s = offset_s
-            offset_s = scope.offset_s
-
-        clock = clocks[-1]
-        if time_s < clock.previous_s:
-            raise TrajectoryShapeError(
-                f"move {index} time decreases from {clock.previous_s} s to {time_s} s"
-            )
-        elapsed_s = offset_s + time_s
-        if not isfinite(elapsed_s):
-            raise TrajectoryShapeError(f"move {index} has nonfinite elapsed time {elapsed_s} s")
-        if elapsed_s < previous_elapsed_s:
-            previous = move_clocks[index - 1]
-            child = previous[-1]
-            # Adding a restarted child's duration can round one ULP above
-            # the parent's boundary (0.1 + 0.2 versus 0.3 seconds).
-            if child is clock and time_s == clock.previous_s:
-                # An exact repeat retains the normalized parent boundary.
-                elapsed_s = previous_elapsed_s
-            elif (
-                len(previous) > len(clocks)
-                and previous[len(clocks) - 1] is clock
-                and child.offset_s is not None
-                and child.offset_s > offset_s
-                and child.previous_s > 0.0
-                and nextafter(elapsed_s, previous_elapsed_s) == previous_elapsed_s
-                and np.array_equal(rows[index - 1], rows[index])
-            ):
-                elapsed_s = previous_elapsed_s
-            else:
-                raise TrajectoryShapeError(
-                    f"move {index} elapsed time decreases from {previous_elapsed_s} s to {elapsed_s} s"
-                )
-        if (
-            elapsed_times_s
-            and elapsed_s == previous_elapsed_s
-            and not np.array_equal(rows[index - 1], rows[index])
-        ):
-            raise TrajectoryShapeError(
-                f"move {index} changes pose without advancing elapsed time ({elapsed_s} s)"
-            )
-        elapsed_times_s.append(elapsed_s)
-        clock.previous_s = time_s
-    return elapsed_times_s
+def _trajectory_matrix(rows: ArrayLike) -> NDArray[np.float64]:
+    """Validate nested scalars before conversion can discard their masks."""
+    if isinstance(rows, Sequence):
+        for row in rows:
+            require_unmasked_joint_values(row)
+    return real_joint_values(rows)
 
 
 @dataclass(frozen=True)
@@ -156,7 +92,7 @@ class Trajectory:
             EmptyTrajectoryError: no waypoints.
             TrajectoryShapeError: shapes disagree, or times decrease.
         """
-        q = np.asarray(positions, dtype=np.float64)
+        q = _trajectory_matrix(positions)
         t = np.asarray(times_s, dtype=np.float64)
         if q.size == 0 or t.size == 0:
             raise EmptyTrajectoryError("trajectory has no waypoints")
@@ -186,7 +122,7 @@ class Trajectory:
             EmptyTrajectoryError: no rows.
             TrajectoryShapeError: `rows` is not 2-D, or its shape disagrees with `joint_names`.
         """
-        a = np.asarray(rows, dtype=np.float64)
+        a = _trajectory_matrix(rows)
         if a.size == 0:
             raise EmptyTrajectoryError("trajectory has no waypoints")
         if a.ndim != 2:
@@ -229,11 +165,11 @@ class Trajectory:
         joint_names: list[str] | None = None
         rows: list[NDArray[np.float64]] = []
         times_s: list[float] = []
-        move_clocks: list[tuple[_CompositeClock, ...]] = []
+        move_clocks: list[tuple[CompositeClock, ...]] = []
         move_types: list[MoveInstructionType] = []
         has_timing = False
         first_joint_move: int | None = None
-        for index, (move, clocks) in enumerate(_composite_moves(composite)):
+        for index, (move, clocks) in enumerate(composite_moves(composite)):
             wp = move.getWaypoint()
             waypoint: StateWaypointPoly | JointWaypointPoly
             if wp.isStateWaypoint():
@@ -284,7 +220,12 @@ class Trajectory:
                     "the program mixes timed state and untimed joint waypoints "
                     f"at move {first_joint_move}"
                 )
-            elapsed_times_s = _elapsed_times(times_s, move_clocks, rows)
+            try:
+                elapsed_times_s = elapsed_times(
+                    times_s, move_clocks, lambda i: bool(np.array_equal(rows[i - 1], rows[i]))
+                )
+            except CompositeClockError as error:
+                raise TrajectoryShapeError(str(error)) from error
             return cls.build(joint_names, np.stack(rows), elapsed_times_s, move_types)
         if untimed_step_s is None:
             raise UntimedTrajectoryError(

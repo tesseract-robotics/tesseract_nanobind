@@ -44,6 +44,7 @@ from numpy.typing import ArrayLike
 if TYPE_CHECKING:
     from tesseract_robotics.planning.core import Robot
 
+from tesseract_robotics.collision import makeConvexMesh
 from tesseract_robotics.common import (
     GeneralResourceLocator,
     Isometry3d,
@@ -58,7 +59,7 @@ from tesseract_robotics.geometry import (
     Geometry,
     Mesh,
     Sphere,
-    createConvexMeshFromPath,
+    createMeshFromPath,
     createMeshFromResource,
 )
 from tesseract_robotics.planning.errors import (
@@ -82,7 +83,7 @@ from tesseract_robotics.scene_graph import (
 FILE_SCHEME: Final = "file://"
 URL_SCHEMES: Final = ("package://", FILE_SCHEME)
 
-# Triangulate faces; right for visual and plain meshes, wrong for convex hull input.
+# Triangulate source meshes. Hull construction uses only their vertices.
 TRIANGULATE: Final = True
 
 # Condense the file's meshes into one (upstream: for visual meshes only). A file that still yields
@@ -283,7 +284,7 @@ def convex_mesh_from_file(
     """
     locator = locator or GeneralResourceLocator()
     path = Path(_locate(filepath, locator).getFilePath())
-    meshes = createConvexMeshFromPath(str(path), _scale_vector(scale), TRIANGULATE, FLATTEN_CONVEX)
+    meshes = createMeshFromPath(str(path), _scale_vector(scale), TRIANGULATE, FLATTEN_CONVEX)
     if meshes is None or len(meshes) == 0:
         raise MeshLoadError(
             f"Failed to load a convex mesh from {filepath}; "
@@ -293,7 +294,7 @@ def convex_mesh_from_file(
         raise AmbiguousMeshError(
             f"{filepath} holds {len(meshes)} meshes; convex_mesh_from_file returns one."
         )
-    return meshes[0]
+    return makeConvexMesh(meshes[0])
 
 
 def _add_visual_and_collision(

@@ -352,8 +352,8 @@ def create_trajopt_upright_profiles(
     - Collision: margin=0.01 m, collision_margin_buffer=0.01 m, coeff=1 (`DISCRETE` evaluator)
     - Cartesian constraint: coeff=[0,0,0,1,1,1] (position free, orientation constrained)
 
-    The UPRIGHT profile keeps tool orientation constant while allowing position to vary.
-    Essential for tasks like carrying a glass of water without spilling.
+    Each Cartesian waypoint supplies its own target orientation. The profile
+    constrains all three rotation components and leaves position free.
 
     Args:
         profile_names: Profile names to register (default: `UPRIGHT_PROFILE_NAMES`)

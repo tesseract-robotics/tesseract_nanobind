@@ -575,6 +575,33 @@ def test_loop_on_wraps_to_the_start(viewer, env):
     assert viewer._gui_play.value is True
 
 
+@pytest.mark.parametrize(
+    ("duration_s", "fractions"),
+    [(0.020, (2 / 3, 1 / 3)), (PLAYBACK_DT_S, (1.0, 0.0)), (PLAYBACK_DT_S / 2, (1.0, 0.0))],
+)
+def test_loop_displays_wrapped_poses(viewer, env, duration_s, fractions):
+    viewer.update_environment(env)
+    traj = Trajectory.build(JOINT_NAMES, [np.zeros(6), Q], [0.0, duration_s])
+    with viewer._pose_lock:  # Only our two 30 Hz ticks can move the slider.
+        viewer.update_trajectory(traj)
+        for fraction in fractions:
+            viewer._tick()
+            xyz, _ = link_poses(env, JOINT_NAMES, fraction * Q)["tool0"]
+            np.testing.assert_allclose(
+                viewer._link_frames["tool0"].position, xyz, rtol=0, atol=POSE_ATOL_M
+            )
+            assert viewer._gui_time.value == viewer._t_s
+
+
+def test_single_pose_loop_holds_zero(viewer, env):
+    viewer.update_environment(env)
+    with viewer._pose_lock:
+        viewer.update_trajectory(Trajectory.build(JOINT_NAMES, [Q], [0.0]))
+        viewer._tick()
+        assert viewer._gui_time.value == viewer._t_s == 0.0
+        assert viewer._gui_play.value
+
+
 def test_speed_zero_holds_time(viewer, env):
     viewer.update_environment(env)
     viewer._gui_speed.value = 0.0

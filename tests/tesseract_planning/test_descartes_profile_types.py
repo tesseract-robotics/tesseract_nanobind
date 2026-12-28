@@ -19,6 +19,8 @@ from tesseract_robotics.common import GeneralResourceLocator, PluginInfo
 from tesseract_robotics.motion_planners import ProfileOverrideNotDispatchedError
 from tesseract_robotics.planning import (
     CartesianTarget,
+    GoalConfigurationError,
+    GoalValidationError,
     MotionProgram,
     MoveType,
     Pose,
@@ -323,3 +325,68 @@ def test_non_move_profile_override_is_refused():
 
     with pytest.raises(ProfileOverrideNotDispatchedError, match="not a Descartes move profile"):
         create_descartes_default_profiles(move_profile=solver)
+
+
+@pytest.mark.parametrize("scalar", ["D", "F"])
+def test_python_move_profile_checks_cartesian_goals(robot, composer, scalar):
+    default = _cls("DescartesDefaultMoveProfile", scalar)()
+    called = False
+
+    class Edge(_cls("DescartesEdgeEvaluator", scalar)):
+        def evaluate(self, start, end):
+            nonlocal called
+            called = True
+            return True, float(np.linalg.norm(end.values - start.values))
+
+    class Custom(_cls("DescartesMoveProfile", scalar)):
+        def __eq__(self, other):
+            return isinstance(other, Custom)
+
+        def createWaypointSampler(self, *args):
+            return default.createWaypointSampler(*args)
+
+        def createEdgeEvaluator(self, *args):
+            return Edge()
+
+        def createStateEvaluator(self, *args):
+            return default.createStateEvaluator(*args)
+
+    profiles = ProfileDictionary()
+    profiles.addProfile(DESCARTES_DEFAULT_NAMESPACE, DESCARTES_PROFILE_NAMES, Custom())
+    program = _linear_program(robot)
+    result = composer.plan(robot, program, pipeline=f"Descartes{scalar}Pipeline", profiles=profiles)
+    assert result.successful and result.raw_results is not None, result.message
+    assert called
+    robot.check_goals(program, result, profiles=profiles)
+
+    # Equal Python objects can still dispatch different hooks.
+    other = ProfileDictionary()
+    other.addProfile(DESCARTES_DEFAULT_NAMESPACE, DESCARTES_PROFILE_NAMES, Custom())
+    with pytest.raises(GoalConfigurationError, match="differs from the run"):
+        robot.check_goals(program, result, profiles=other)
+
+    # Replace the last pose with the first in both representations.
+    last = result.raw_results.flatten()[-1].asMoveInstruction()
+    last.getWaypoint().asStateWaypoint().setPosition(result[0].positions)
+    result[-1].positions = result[0].positions.copy()
+    with pytest.raises(GoalValidationError, match="move 3 .*translation"):
+        robot.check_goals(program, result)
+
+
+@pytest.mark.parametrize("scalar", ["D", "F"])
+def test_configured_default_profile_snapshot(robot, composer, scalar):
+    class Configured(_cls("DescartesDefaultMoveProfile", scalar)):
+        def __init__(self, fixed):
+            super().__init__()
+            self.target_pose_fixed = fixed
+
+    profile = Configured(True)
+    profiles = ProfileDictionary()
+    profiles.addProfile(DESCARTES_DEFAULT_NAMESPACE, DESCARTES_PROFILE_NAMES, profile)
+    program = _linear_program(robot)
+    result = composer.plan(robot, program, pipeline=f"Descartes{scalar}Pipeline", profiles=profiles)
+    assert result.successful, result.message
+    robot.check_goals(program, result, profiles=profiles)
+    profile.target_pose_fixed = False
+    with pytest.raises(GoalConfigurationError, match="differs from the run"):
+        robot.check_goals(program, result, profiles=profiles)

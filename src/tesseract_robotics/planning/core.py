@@ -327,6 +327,7 @@ class Robot:
     def get_state(self, joint_names: list[str] | None = None) -> RobotState:
         """
         Get current robot state.
+        The full state lists a URDF mimic follower separately from its leader.
 
         Args:
             joint_names: Specific joints to query (all if None)
@@ -361,6 +362,7 @@ class Robot:
     ) -> None:
         """
         Set robot joint positions. Omitted joints keep their current values.
+        Supply both the leader and its URDF mimic follower to move them together.
 
         Args:
             joint_values: Finite real positions (rad revolute, m prismatic), by name or paired
@@ -572,6 +574,7 @@ class Robot:
     ) -> tuple[Contact, ...]:
         """
         Check a joint state for collisions, without moving the environment.
+        A URDF mimic follower keeps its stored position unless you supply it explicitly.
 
         Holds one contact manager between calls and rebuilds it when the scene or the active
         manager changes, so the answer is always for the environment's current geometry, allowed
@@ -665,6 +668,7 @@ class Robot:
 
         Each input row gets its own tuple of contacts, including empty and repeated rows.
         Omitted joints keep their current values and the environment stays in its current state.
+        Include a column for each mimic follower that moves with its leader.
         Only the supplied configurations are checked.
 
         Args:
