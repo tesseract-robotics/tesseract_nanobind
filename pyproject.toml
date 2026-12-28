@@ -321,6 +321,9 @@ stubs = { cmd = "python scripts/generate_stubs.py", depends-on = [
 stubs-check = { cmd = "python scripts/generate_stubs.py --check", description = "Fail if any committed .pyi stub differs from the built extension modules" }
 
 [tool.pixi.target.unix.tasks]
+_build-batched-benchmark = { cmd = 'python scripts/native_stack.py exec --libomp-prefix "$CONDA_PREFIX" -- cmake -S tests/benchmarks/batched -B .native/batched -GNinja -DCMAKE_BUILD_TYPE=Release && cmake --build .native/batched' }
+bench-batched = { cmd = "python -m tests.benchmarks.batched", depends-on = ["_build-batched-benchmark"], env = { PYTHONPATH = "$PIXI_PROJECT_ROOT/.native/batched", OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1" }, description = "Compare Python batches with C++ across kinematics, geometry, collision and planning" }
+bench-batched-report = { cmd = "python -m tests.benchmarks.batched.report", description = "Render paired benchmark CSV as Markdown tables" }
 bench-plan-each = { cmd = "python -m tests.benchmarks.plan_each_report", env = { OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1" }, description = "Compare plan and plan_each on Linux and macOS with separate peak RSS per process" }
 
 [tool.pixi.target.osx-arm64.tasks]
