@@ -112,6 +112,26 @@ zero-row batch returns `()`. The columns follow `joint_names`, in radians for ro
 metres for linear joints. Omitted joints stay at their current positions. Only the supplied
 configurations are checked. Use `threads=` to cap workers in the collision stage.
 
+### Check a coupled gripper
+
+`Robot.get_state()` reports a URDF `<mimic>` follower separately from its leader. Changing the
+leader alone leaves the follower at its stored position. Supply both measured positions or use
+the URDF relation `follow = multiplier * drive + offset` to compute the follower.
+
+On a parallel gripper, the pads start at x = ±50 mm and both slides point along +x.
+The right slide `follow` declares `<mimic joint="drive" multiplier="-1" offset="0"/>`.
+The pads and a workpiece at x = 10 mm are spheres of radius 10 mm.
+Start with `gripper.set_joints({"drive": 0.005, "follow": -0.005})` (metres), then
+check a drive position of 25 mm at zero collision margin.
+
+| Query | Right pad centre | Result |
+|---|---|---|
+| `gripper.contacts({"drive": 0.025})` | 45 mm | `()` (15 mm clear) |
+| `gripper.contacts({"drive": 0.025, "follow": -0.025})` | 25 mm | `right_pad` and `workpiece` overlap by 5 mm |
+
+Both queries leave the stored positions unchanged. To close the gripper in the scene, pass
+both values to `set_joints`. For `contacts_each`, include both columns in every row.
+
 ### With a contact manager
 
 For many joint states, use [`contactTest_each`](batched.md#contact-queries) to check a stack of
@@ -763,6 +783,19 @@ contacts = collideImplicitSDF(ball, other, config)          # list[ImplicitSDFCo
 Python shapes are correct but slow.
 
 ## Collision in planning
+
+For a full sweep, use `CollisionCheckProgramType.ALL`. In a continuous check,
+`ALL_EXCEPT_START` removes the first **interval**. With two poses and one cast,
+that leaves no coverage. `contactCheckProgram` raises `RuntimeError` when no
+checks remain. The low-level `checkTrajectory` keeps the native range semantics,
+so an empty contact list alone cannot establish coverage. `START_ONLY` and
+`END_ONLY` request individual states.
+
+TrajOpt can exclude a fixed state from an optimization row because the solver
+cannot move it. Check fixed endpoints explicitly when validating a returned path.
+When two features of the same pair are in range, the closest eligible feature
+must still reach the row. A zero default coefficient disables every pair without
+a positive override.
 
 Planners check collisions themselves; you configure them through profiles, not through the
 contact manager. TrajOpt's collision term is a `TrajOptCollisionConfig` (margin, coefficient,
