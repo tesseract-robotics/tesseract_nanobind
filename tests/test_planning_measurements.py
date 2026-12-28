@@ -1,6 +1,7 @@
 """A failed measured solve remains visible when later solves succeed."""
 
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import ClassVar
 
 import pytest
@@ -189,12 +190,82 @@ def test_standalone_batch_counts_all_rounds_including_failed_calls(
     for index in range(1, 4):
         totals.measure(f"batch, round {index}", run)
     assert seen == [result] * 4
-    assert totals.attempts == 6 and totals.valid_plans == 4
+    assert totals.summary()["requests"] == 6
+    assert totals.attempts == totals.valid_plans == 4
     assert totals.elapsed_ns == 400
-    assert totals.timeouts == 2 and totals.failures == 0
+    assert totals.timeouts == totals.failures == 0
+    assert totals.batch_timeouts == totals.batch_exceptions == 1
+    assert totals.unobserved_batch_slots == 2
     assert totals.summary()["valid_plans_per_second"] == 10_000_000
     with pytest.raises(PlanningBenchmarkError, match="batch, round 2.*TimeoutError"):
         totals.require_valid()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "diagnostic"),
+    [
+        (RuntimeError("executor closed"), "batch raised RuntimeError: executor closed"),
+        (TimeoutError("request 2"), "batch raised TimeoutError: request 2"),
+        (2, "cannot match 2 batch results to 3 requests"),
+        (4, "cannot match 4 batch results to 3 requests"),
+    ],
+)
+def test_unobserved_batch_blocks_dependent_phases_and_reporting(
+    outcome: int | Exception, diagnostic: str
+) -> None:
+    def batch() -> list[PlanningResult]:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return [PlanningResult(True)] * outcome
+
+    def check(_result: PlanningResult) -> None:
+        raise AssertionError("an unmatched slot was checked")
+
+    def run(round_: PlanningRound) -> None:
+        round_.solve_batch(batch, [check] * 3)
+        raise AssertionError("the dependent phase ran after the batch failed")
+
+    benchmark = _Benchmark()
+    with pytest.raises(PlanningBenchmarkError, match=rf"round 1, solve 1: {diagnostic}"):
+        benchmark_plans(benchmark, run, rounds=1, warmup_rounds=0)
+    for key in ("attempts", "valid_plans", "timeouts", "failures"):
+        assert benchmark.extra_info[key] == 0
+    assert benchmark.extra_info["requests"] == 3
+    assert benchmark.extra_info["batch_timeouts"] == int(isinstance(outcome, TimeoutError))
+    assert benchmark.extra_info["batch_exceptions"] == int(isinstance(outcome, Exception))
+    assert benchmark.extra_info["unobserved_batch_slots"] == 3
+    assert benchmark.extra_info["plans_verified"] is False
+    rows: list[BenchmarkRow] = [{"extra_info": benchmark.extra_info}]
+    pytest_benchmark_group_stats(rows)
+    assert rows == []
+
+
+def test_valid_batch_checks_each_path_against_its_request() -> None:
+    robot, _ = freespace_problem()
+    names = robot.get_joint_names("manipulator")
+    plans = [
+        PlanningResult(True, trajectory=[TrajectoryPoint(names, joints)])
+        for joints in (JOINT_START, JOINT_END)
+    ]
+    seen: list[PlanningResult] = []
+
+    def check(index: int, result: PlanningResult) -> None:
+        assert result is plans[index]
+        expected = (JOINT_START, JOINT_END)[index]
+        start = dict(zip(names, map(float, expected), strict=True))
+        assert_trajectory_valid(robot, result, JointGoal.build(expected), start=start)
+        seen.append(result)
+
+    def run(round_: PlanningRound) -> None:
+        round_.solve_batch(lambda: plans, [partial(check, index) for index in range(len(plans))])
+
+    benchmark = _Benchmark()
+    benchmark_plans(benchmark, run, rounds=1, warmup_rounds=0)
+    assert seen == plans
+    assert benchmark.extra_info["attempts"] == benchmark.extra_info["valid_plans"] == 2
+    for key in ("timeouts", "failures", "batch_exceptions", "unobserved_batch_slots"):
+        assert benchmark.extra_info[key] == 0
+    assert benchmark.extra_info["plans_verified"] is True
 
 
 def test_validation_releases_the_previous_plan_before_the_next_round() -> None:
