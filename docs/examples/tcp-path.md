@@ -1,7 +1,18 @@
 # Inspect the laser path in the pipe frame
 
-The chuck turns the pipe while the arm feeds the laser along it. In the pipe
-frame the laser traces a circle when viewed along each hole's axis. Use
+Watch the chuck rock back and forth as the ABB arm travels along the pipe.
+Orbit the cell to look down the beam. The laser pierces the steel, goes dark,
+then traces the rim until the cutout drops away.
+
+--8<-- "docs/demos/players/pipe_cut_example.html"
+
+At the top of each circle, the arm reverses direction. For an instant the focus
+stands still in the cell and moves at **80 mm/s** relative to the steel.
+[See how the seven axes work together](kinematics.md#laser-cutting-a-rotating-pipe).
+
+## Measure the rim
+
+In the pipe frame the laser traces a circle when viewed along each hole's axis. Use
 `robot.tcp_path(program, result.trajectory)` to measure a plan in its working
 frame. The query returns one pose per input state, in order, with the original
 time in seconds or `None`.

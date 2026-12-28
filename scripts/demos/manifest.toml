@@ -19,6 +19,18 @@ look_at = [0.81, -0.04, 0.55]
 fov_rad = 0.6109
 
 [[example]]
+module = "pipe_cut_example"
+page = "examples/tcp-path.md"
+title = "Laser cutting a rotating pipe"
+blurb = "Watch the chuck turn under an ABB laser. The beam pierces the steel, cuts five circular openings and leaves a glowing trace on the pipe."
+status = "published"
+anchor = "inspect-the-laser-path-in-the-pipe-frame"
+[example.camera]
+position = [2.57, -1.02, 1.67]
+look_at = [0.60, 0.08, 0.83]
+fov_rad = 0.768
+
+[[example]]
 module = "abb_irb2400_viewer"
 page = "examples/planning.md"
 title = "ABB IRB2400"
@@ -71,8 +83,8 @@ module = "freespace_clearance_objective_example"
 page = "examples/ompl.md"
 title = "Clearance objective"
 blurb = "A Python OMPL objective with a cost threshold ends the optimize loop early; red lines mark each cube's closest approach."
-status = "excluded"
-reason = "awaiting review of its first recording"
+status = "published"
+anchor = "ending-the-optimize-loop-on-cost"
 [example.camera]
 position = [1.55, -1.35, 1.25]
 look_at = [0.4, 0, 0.6]

@@ -191,7 +191,9 @@ An ABB IRB 2400 feeds along the tube. A rotary chuck supplies the transverse
 motion. Halfway around each hole the arm reverses direction. For an instant
 the focus is stationary in the cell, yet it moves at about **80 mm/s** on the steel.
 
-![The ABB and the cutting head at the same instant, at rest in the cell and moving at 80 mm/s on the steel](../assets/tube-cutting.png)
+[![The ABB and the cutting head at the same instant, at rest in the cell and moving at 80 mm/s on the steel](../assets/tube-cutting.png)](tcp-path.md)
+
+[Play the five cuts and inspect the path in the pipe frame](tcp-path.md).
 
 ```bash
 tesseract_pipe_cut_example

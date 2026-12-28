@@ -20,6 +20,7 @@ from lock import (
     write_lock,
 )
 from manifest import Entry, load_manifest
+from pipe_cut import FramesPerSecond, record_pipe_cut
 from scenes import SCENES, Scene
 
 import tesseract_robotics.examples
@@ -41,6 +42,9 @@ EXAMPLES_DIR = Path(tesseract_robotics.examples.__file__).parent
 DEFAULT_FLOOR_SIZE_M = MIN_FLOOR_SIZE_M
 # Waypoint triad axis length [m]: small, so a dense toolpath's triads don't merge.
 PATH_AXES_LENGTH_M = 0.03
+
+# These viewers animate more than link poses. Their own clocks drive the scene.
+CUSTOM_RECORDINGS = {"pipe_cut_example": record_pipe_cut}
 
 
 class UnknownSceneError(KeyError):
@@ -68,7 +72,11 @@ def input_sources(module: str) -> list[Path]:
     for node in ast.walk(ast.parse(example.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom) and node.module == package:
             siblings.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(f"{package}."):
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module.startswith(f"{package}.")
+        ):
             siblings.add(node.module.removeprefix(f"{package}.").split(".")[0])
     helpers = sorted(EXAMPLES_DIR / f"{name}.py" for name in siblings)
     return [
@@ -151,7 +159,7 @@ def select(entries: list[Entry], only: list[str]) -> list[Entry]:
     """
     by_module = {entry.module: entry for entry in entries}
     for module in only:
-        if module not in by_module or module not in SCENES:
+        if module not in by_module or (module not in SCENES and module not in CUSTOM_RECORDINGS):
             raise UnknownSceneError(f"nothing to record for {module!r}")
         if by_module[module].camera is None:
             raise MissingCameraError(f"{module} has no camera to review it through")
@@ -170,11 +178,15 @@ def main(argv: list[str] | None = None) -> int:
     previous = read_lock() if args.only and LOCK_PATH.exists() else None
 
     # One composer: every from_config() reloads the plugins (~4.3 s).
-    composer = TaskComposer.from_config()
+    composer = TaskComposer.from_config() if any(e.module in SCENES for e in selected) else None
     recordings = dict(previous.recordings) if previous else {}
     posters = dict(previous.posters) if previous else {}
     for entry in selected:
-        data = record_scene(entry, SCENES[entry.module](composer))
+        if entry.module in CUSTOM_RECORDINGS:
+            data = CUSTOM_RECORDINGS[entry.module](FramesPerSecond(RECORD_FPS_HZ))
+        else:
+            assert composer is not None
+            data = record_scene(entry, SCENES[entry.module](composer))
         recordings[entry.module] = store(entry, data, DEMOS_DIR, fps=RECORD_FPS_HZ)
         posters.pop(entry.module, None)
         print(f"{entry.module}: {len(data) / 1e6:.1f} MB")
