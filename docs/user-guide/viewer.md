@@ -68,9 +68,13 @@ Waypoint times decide the playback speed:
 
 Pass `untimed_step_s` to `update_trajectory` for programs without timing data.
 Velocity or acceleration data make a state timed, even at zero seconds.
-After a child finishes, the parent resumes on its own clock. A pose change
-at the same instant, a clock that goes backwards, or a discontinuous restart
-raises `TrajectoryShapeError` with the move index.
+After a child finishes, the parent resumes on its own clock. Adding the duration
+of a restarted child can round one floating-point step above the parent time
+(`0.1 + 0.2` and `0.3` seconds). Only at that return, with an identical pose,
+the viewer treats a one-step shortfall as the same instant. An actual reversal
+that small is indistinguishable from rounding here. Positive steps stay distinct.
+Other reversals, a pose change at the same instant or a discontinuous restart
+raise `TrajectoryShapeError` with the move index.
 
 A trajectory you computed yourself goes through `Trajectory`:
 

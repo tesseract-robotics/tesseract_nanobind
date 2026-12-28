@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite, nextafter
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -82,9 +82,27 @@ def _elapsed_times(
         if not isfinite(elapsed_s):
             raise TrajectoryShapeError(f"move {index} has nonfinite elapsed time {elapsed_s} s")
         if elapsed_s < previous_elapsed_s:
-            raise TrajectoryShapeError(
-                f"move {index} elapsed time decreases from {previous_elapsed_s} s to {elapsed_s} s"
-            )
+            previous = move_clocks[index - 1]
+            child = previous[-1]
+            # Adding a restarted child's duration can round one ULP above
+            # the parent's boundary (0.1 + 0.2 versus 0.3 seconds).
+            if child is clock and time_s == clock.previous_s:
+                # An exact repeat retains the normalized parent boundary.
+                elapsed_s = previous_elapsed_s
+            elif (
+                len(previous) > len(clocks)
+                and previous[len(clocks) - 1] is clock
+                and child.offset_s is not None
+                and child.offset_s > offset_s
+                and child.previous_s > 0.0
+                and nextafter(elapsed_s, previous_elapsed_s) == previous_elapsed_s
+                and np.array_equal(rows[index - 1], rows[index])
+            ):
+                elapsed_s = previous_elapsed_s
+            else:
+                raise TrajectoryShapeError(
+                    f"move {index} elapsed time decreases from {previous_elapsed_s} s to {elapsed_s} s"
+                )
         if (
             elapsed_times_s
             and elapsed_s == previous_elapsed_s
