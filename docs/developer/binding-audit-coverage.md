@@ -341,6 +341,7 @@ Each rule is listed with what it accepts and why. "Structural" means a predicate
 | rule | accepts | why | how |
 |---|---|---|---|
 | `out-param` | a non-const lvalue-ref out-param returned in a tuple (or alone for `void`) | Python has no out-params | structural |
+| `vertex-array` | scaling reads and mutates `VectorVector3d& vertices` | Python takes and returns float64 XYZ rows. Both signatures retain the vertices, so omitting the center cannot cover the explicit-center overload. | structural |
 | `stringstream` | a `std::stringstream&` the C++ writes into, returned as `str` | same | structural |
 | `byte-buffer` | a `(const uint8_t*, size_t)` pair bound as one `bytes` | Python passes one buffer | structural |
 | `scalar-last-quaternion` | `Quaterniond(x, y, z, w)`, `from_xyzw` | project-wide scalar-last order | table |

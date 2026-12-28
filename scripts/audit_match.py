@@ -262,6 +262,29 @@ def _cover(
     otherwise pair by raw arity with the wrong 5-argument Python overload. A Python overload
     covers only if its parameter types do not contradict the C++ ones (#247).
     """
+    if (
+        ov.returns_void
+        and ov.out_positions == (0,)
+        and ov.params
+        and ("class", "VectorVector3d") in (ov.params[0] or ())
+        and ov.names in (("vertices", "scale"), ("vertices", "center", "scale"))
+    ):
+        # Native scaling reads the vertices it mutates. Removing this argument
+        # would let the centroid form cover the explicit-center overload.
+        # audit_stub canonicalizes annotations with ast.unparse, including
+        # shape=(3) becoming shape=3. The result is always a C-order XYZ array.
+        rows = "Annotated[NDArray[numpy.float64], dict(shape=(None, 3)"
+        axis = "Annotated[NDArray[numpy.float64], dict(shape=3"
+        candidates = [
+            p
+            for p in pys
+            if p.arity == ov.arity
+            and p.params[0].startswith(rows)
+            and p.returns == f"{rows}, order='C')]"
+            and all(arg.startswith((axis + ",", axis + ")")) for arg in p.params[1:])
+        ]
+        params = (frozenset({("ndarray", "float64")}), *ov.params[1:])
+        return _covered("vertex-array", _fits(params, ov.arity, candidates, ancestors), ov.names)
     if ov.out_params:
         reduced = ov.arity.reduced(len(ov.out_params))
         fits = _fits(ov.returned_out_params(), reduced, pys, ancestors)

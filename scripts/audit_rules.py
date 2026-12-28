@@ -33,6 +33,9 @@ PROTOCOL_RULES = {
 }
 # Deviations accepted by rule; each is printed with its reason in the report.
 ACCEPTED = {
+    "vertex-array": "Native scaling reads and writes a `VectorVector3d&`. Python accepts an "
+    "`(N, 3)` float64 array and returns independent rows of the same shape. Both overloads "
+    "retain the vertex input.",
     "out-param": "A non-const lvalue-reference out-param (or a by-value `Eigen::Ref` of a "
     "non-const matrix) is returned in a tuple with the result (Phase A precedent: "
     "checkTrajectory), or alone when the C++ returns `void`.",
