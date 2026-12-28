@@ -52,11 +52,13 @@ def tcp_error(
     working = links[info.working_frame.name()]
     tool = links[info.tcp_frame.name()] * offset
     reached = working.inverse() * tool
-    group = env.getJointGroup(info.manipulator)
+    # Clones share cached joint groups. Fetching one here would tie each
+    # snapshot's lifetime to the caller's wrapper for the live group.
+    active_links = env.getActiveLinkIds(names)
     # TrajOpt measures in the target axes for active and dynamic TCPs.
     # With a static TCP and a moving workpiece it reverses the error transform.
-    if group.isActiveLinkId(info.tcp_frame):
+    if info.tcp_frame in active_links:
         return reached, calcTransformError(target, reached)
-    if group.isActiveLinkId(info.working_frame):
+    if info.working_frame in active_links:
         return reached, calcTransformError(reached, target)
     raise GoalConfigurationError("Both TCP and working frame are static")
