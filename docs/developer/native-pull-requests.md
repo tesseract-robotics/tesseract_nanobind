@@ -15,9 +15,17 @@ A new dependency branch must preserve the preceding changes and pass their tests
 
 | Dependency | Integration branch | Upstream |
 |---|---|---|
-| Coal library | [Accelerated GJK and plane overlap](https://github.com/jf---/coal/tree/integration/nanobind-gjk-plane-simplex) | [Coal PRs](https://github.com/coal-library/coal/pulls) |
-| Tesseract Coal plugin | [Query guards and contact managers](https://github.com/jf---/tesseract_collision_coal/tree/fix/wheel-query-guards-484) | [Plugin PRs](https://github.com/tesseract-robotics/tesseract_collision_coal/pulls) |
-| TrajOpt | [PIQP 0.8 and collision rows](https://github.com/jf---/trajopt/tree/integration/nanobind-contact-rows) | [TrajOpt PRs](https://github.com/tesseract-robotics/trajopt/pulls) |
+| Coal library | [Accelerated GJK and plane overlap](https://github.com/jf---/coal/tree/integration/nanobind-oblique-planes) | [Coal PRs](https://github.com/coal-library/coal/pulls) |
+| Tesseract Coal plugin | [Query guards and contact managers](https://github.com/jf---/tesseract_collision_coal/tree/integration/nanobind-voxel-corners) | [Plugin PRs](https://github.com/tesseract-robotics/tesseract_collision_coal/pulls) |
+| TrajOpt | [PIQP 0.8 and collision rows](https://github.com/jf---/trajopt/tree/integration/nanobind-constraint-contracts) | [TrajOpt PRs](https://github.com/tesseract-robotics/trajopt/pulls) |
+| Tesseract core | [Geometry, state and cast supports](https://github.com/jf---/tesseract/tree/integration/nanobind-geometry-and-state) | [Core PRs](https://github.com/tesseract-robotics/tesseract/pulls) |
+| Planning | [Path, interpolation and retiming](https://github.com/jf---/tesseract_planning/tree/integration/nanobind-path-and-time) | [Planning PRs](https://github.com/tesseract-robotics/tesseract_planning/pulls) |
+
+!!! warning "Rebuild the five native sources together"
+    The contact record carries per-link support points and the part of the cast that produced them.
+    Rebuild the managers, planner, optimizers and Python modules together. Mixing these C++ layouts
+    in one process is unsafe. The new reader accepts ordinary legacy contact and command archives.
+    Upgrade both readers before exchanging contacts with cast supports or moves with path overrides.
 
 The Coal library's plane correction still needs a separate upstream PR to satisfy the
 [Coal release policy](https://github.com/tesseract-robotics/tesseract_nanobind/issues/418#issuecomment-8133157892).
@@ -27,7 +35,7 @@ Plugin #58 covers the plugin side. Track both in [Nanobind #484](https://github.
 
 | Order | Change | What this branch carries | Test for the next update |
 |---|---|---|---|
-| 1 | [Coal #938](https://github.com/coal-library/coal/pull/938) | Accelerated GJK recovers from a cancelled search direction. The cast manager also needs the custom shapes from [Coal #822](https://github.com/coal-library/coal/pull/822). | Two 100 mm cubes overlap by 50 mm before and after a quarter turn. Check the discrete and stationary cast cases in `test_aligned_shapes_backends.py`. |
+| 1 | [Coal #938](https://github.com/coal-library/coal/pull/938) | Accelerated GJK recovers from a cancelled search direction. The cast manager also needs the custom shapes from [Coal #822](https://github.com/coal-library/coal/pull/822). | For two aligned 100 mm cubes whose centres are 50 mm apart, require −50 mm signed distance. Earlier builds could miss the contact entirely after a quarter turn. Run `test_aligned_shapes_backends.py`. |
 | 2 | [TrajOpt #663](https://github.com/tesseract-robotics/trajopt/pull/663) | Rank discrete contacts by maximum error across both links. | Keep the worst rows in order for all four moving-link names, all 24 peg orders and caps 1–3. Run `test_contact_row_cap.py` with Coal present. |
 | 3 | [Plugin #58](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/58) and the Coal plane overlap correction | The plugin expands a plane for the broadphase. Coal must retain a box wholly inside the resulting slab. The library change is tracked under [Nanobind #484](https://github.com/tesseract-robotics/tesseract_nanobind/issues/484). | Raising another pair's margin from 10 to 100 mm must preserve an 8 mm gap at a 10 mm margin and exclude a 12 mm gap. See `test_plane_pair_margins.py`. |
 | 4 | [TrajOpt #654](https://github.com/tesseract-robotics/trajopt/pull/654) | Perturb the second endpoint in its own argument. The upstream merge is newer than our PIQP base. | In `test_collision_endpoint_derivatives.py`, reverse the segment. Only the endpoint with deepest penetration contributes to the derivative. |
@@ -48,25 +56,28 @@ a fresh check with the same scene and margin. A sampled check can miss contact b
 | [Tesseract core](https://github.com/tesseract-robotics/tesseract/pulls) | [Core #1456](https://github.com/tesseract-robotics/tesseract/pull/1456), [Core #1457](https://github.com/tesseract-robotics/tesseract/pull/1457), [Core #1458](https://github.com/tesseract-robotics/tesseract/pull/1458), [Core #1459](https://github.com/tesseract-robotics/tesseract/pull/1459), [Core #1467](https://github.com/tesseract-robotics/tesseract/pull/1467) and [Core #1468](https://github.com/tesseract-robotics/tesseract/pull/1468) plus the fork changes recorded in the manifest. | Check shape registration and active membership on replacement alongside plugin #59. Counters depend on core #1458. |
 | [Planning](https://github.com/tesseract-robotics/tesseract_planning/pulls) | [Planning #849](https://github.com/tesseract-robotics/tesseract_planning/pull/849), [Planning #850](https://github.com/tesseract-robotics/tesseract_planning/pull/850), [Planning #851](https://github.com/tesseract-robotics/tesseract_planning/pull/851), [Planning #852](https://github.com/tesseract-robotics/tesseract_planning/pull/852), [Planning #862](https://github.com/tesseract-robotics/tesseract_planning/pull/862) for planners and execution. [Planning #830](https://github.com/tesseract-robotics/tesseract_planning/pull/830), [Planning #835](https://github.com/tesseract-robotics/tesseract_planning/pull/835), [Planning #844](https://github.com/tesseract-robotics/tesseract_planning/pull/844), [Planning #856](https://github.com/tesseract-robotics/tesseract_planning/pull/856), [Planning #859](https://github.com/tesseract-robotics/tesseract_planning/pull/859) and [Planning #863](https://github.com/tesseract-robotics/tesseract_planning/pull/863) for motion and timing. | Check planner output, nested waits and timing in the working frame. The bounded 5.8 rad wrist turn in [Planning #864](https://github.com/tesseract-robotics/tesseract_planning/issues/864) is exercised by `test_constant_tcp_limits.py`. |
 
-### Pending decisions
+### Integration decisions
 
-1. **Separate geometry from filtering.** [Plugin #52](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/52) supplies spherical octree support. Test
-   whether the circumscribed sphere encloses every voxel corner. A face-diagonal radius
-   leaves corners outside. [Plugin #60](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/60) concerns active membership. Updating poses when an
-   empty list selects all links is a separate core environment operation.
-2. **Differentiate the quantity the solver uses.** Check one moving witness under
-   [TrajOpt #588](https://github.com/tesseract-robotics/trajopt/pull/588) before combining contacts under [TrajOpt #656](https://github.com/tesseract-robotics/trajopt/pull/656). Verify that ranking, row
-   values and derivatives use the same aggregation. If smoothing is used, specify its
-   length scale in metres independently of joint-space sampling.
-   The numerical check for #654 uses two free endpoints. For an interior contact with one
-   endpoint fixed, the analytic Jacobian omits the fixed column's contribution and the
-   numerical one retains it. Compare the free column separately against central differences.
-3. **Keep the time fix once.** [Planning #786](https://github.com/tesseract-robotics/tesseract_planning/pull/786) and [Planning #812](https://github.com/tesseract-robotics/tesseract_planning/pull/812) share the last-pair check.
-   Preserve both the last-pair and nonfinite tests when combining the [TOTG](https://github.com/tesseract-robotics/tesseract_planning/issues/820)
-   and [Ruckig](https://github.com/tesseract-robotics/tesseract_planning/issues/821) series. [Planning #797](https://github.com/tesseract-robotics/tesseract_planning/pull/797) addresses acceleration separately.
-4. **Test what reaches the consumer.** [Planning #841](https://github.com/tesseract-robotics/tesseract_planning/pull/841) concerns program contact reporting,
-   [Planning #845](https://github.com/tesseract-robotics/tesseract_planning/pull/845) checks timed controller samples, and [TrajOpt #655](https://github.com/tesseract-robotics/trajopt/pull/655) checks solver sizes.
-   Changing one boundary does not validate the others.
+| Priority | Native change | Consumer evidence to keep |
+|---|---|---|
+| P0 | [Plugin #52](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/52) and the Bullet and FCL ports | A leaf of side `s` needs a radius of `sqrt(3) * s / 2` to enclose its corners. `test_voxel_enclosure.py` checks penetration and positive separation across all seven managers. |
+| P0 | [TrajOpt #588](https://github.com/tesseract-robotics/trajopt/pull/588) interval derivatives plus separate support points in core, Coal and Bullet | A rotating box can present different vertices at the ends of a cast. The middle cast in `test_cast_support_derivatives.py` gives a 0.1 m gap. Its two joint derivatives are +0.5 and +0.1 m/rad. Averaging the vertices reverses both signs. Reversing travel swaps the two derivatives. |
+| P0 | [Plugin #60](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/60) activity with core transform updates | An empty active set selects all links. An active plane can stay stationary. Reject attempts to sweep it before changing another link. |
+| P0 | Planning program and edge checks | Use `ALL` for full coverage. Reject zero checks. A joint-name permutation must preserve the path and its contacts. Preserve nested OMPL moves even when the same instruction occurs twice. |
+| P1 | [TrajOpt #656](https://github.com/tesseract-robotics/trajopt/pull/656) addresses aggregation. Here the exact worst contact sets each row, and the supporting planes share one penalty. | Preserve both constraints at a corner. Filter fixed-only contacts before choosing the closest movable feature. A zero default disables pairs without overrides. |
+| P1 | [TrajOpt #655](https://github.com/tesseract-robotics/trajopt/pull/655) solver dimensions plus checks on both solver backends | A rejected setup or nonfinite trial must end the solve without returning the previous solution. Exercise OSQP and PIQP after reuse. |
+| P1 | [Planning #797](https://github.com/tesseract-robotics/tesseract_planning/pull/797) plus a correction for shortened integration steps | Keep the accelerating and braking assertions in `test_time_parameterization.py`. Repeating a goal must retain the preceding positive-length move. |
+| P1 | [Planning #786](https://github.com/tesseract-robotics/tesseract_planning/pull/786) and [Planning #812](https://github.com/tesseract-robotics/tesseract_planning/pull/812) overlap on the final pair. [Planning #845](https://github.com/tesseract-robotics/tesseract_planning/pull/845) covers controller samples separately. | Check the final pair, nonfinite values, and a parent clock resumed after a child restarts. A local reversal can disappear when a large time offset is added. |
+
+The legacy OSQP adapter allows 16,384 iterations. The arm and table regression
+needed more than 8,192 iterations to satisfy the original tolerances. The SQP
+adapter starts with `rho = 0.15` and clears a failed warm start before retrying.
+Both adapters reject `OSQP_SOLVED_INACCURATE`. In an online step the stopping
+test and trial projection must use the current per-joint trust region.
+
+A gradient predicts a local change in the cast model. A change of active feature can change
+that derivative discontinuously. Verify the resulting path with fresh collision queries,
+especially for relative sweeps and arc padding. The rotating-box check uses the unpadded hull.
 
 ## Updating the ledger
 
@@ -86,9 +97,14 @@ a fresh check with the same scene and margin. A sampled check can miss contact b
     python -m pytest -n auto --testmon --testmon-noselect \
       tests/tesseract_collision/test_aligned_shapes_backends.py \
       tests/tesseract_collision/test_plane_pair_margins.py \
+      tests/tesseract_collision/test_voxel_enclosure.py \
+      tests/tesseract_motion_planners/test_motion_planners.py \
+      tests/trajopt_ifopt/test_cast_support_derivatives.py \
       tests/trajopt_ifopt/test_contact_row_cap.py \
       tests/trajopt_ifopt/test_collision_endpoint_derivatives.py \
-      tests/trajopt_sqp/test_piqp_derivatives.py
+      tests/trajopt_sqp/test_piqp_derivatives.py \
+      tests/trajopt_sqp/test_qp_solver_interface.py \
+      tests/tesseract_time_parameterization/test_time_parameterization.py
     ```
 
     The [manager matrix](https://github.com/tesseract-robotics/tesseract_nanobind/blob/main/tests/contact_manager_backends.py)
