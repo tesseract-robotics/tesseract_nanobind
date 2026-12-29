@@ -133,6 +133,22 @@ def _problem() -> tsqp.TrajOptQPProblem:
     return problem
 
 
+@pytest.mark.parametrize("solver_type", [tsqp.OSQPEigenSolver, tsqp.PIQPSolver])
+def test_warm_start_requires_a_live_convex_problem(solver_type):
+    problem = _problem()
+    solver = solver_type()
+    assert solver.init(2, 2)
+    assert solver.clear()
+    # setup() has two physical variables but no QP rows before convexify().
+    assert problem.getNumNLPVars() == 2
+    assert problem.getNumQPVars() == 0
+    with pytest.raises(tsqp.QPSizeError):
+        solver.setWarmStart(problem)
+    problem.convexify()
+    assert solver.init(problem.getNumQPVars(), problem.getNumQPConstraints())
+    assert solver.setWarmStart(problem)
+
+
 class _Callback(tsqp.SQPCallback):
     """Runs `action` once, at the first callback of a solve."""
 
