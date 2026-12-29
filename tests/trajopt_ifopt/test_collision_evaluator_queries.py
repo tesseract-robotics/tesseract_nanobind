@@ -12,10 +12,10 @@ import numpy as np
 import pytest
 
 from tesseract_robotics import trajopt_ifopt as ti
-from tesseract_robotics.collision import CollisionEvaluatorType
+from tesseract_robotics.collision import CollisionEvaluatorType, ContactTestType
 from tesseract_robotics.common import LinkIdPair
 
-from .scenes import OVERLAP_X, TwoBoxes, two_boxes_at
+from .scenes import COLLISION_MARGIN, OVERLAP_X, TwoBoxes, two_boxes_at
 
 PAIR = LinkIdPair("base_link", "slider_link")
 # max contacts per link pair the evaluator keeps
@@ -153,3 +153,31 @@ def test_too_many_continuous_casts_raise_before_allocation(two_boxes: TwoBoxes) 
     evaluator = ti.LVSContinuousCollisionEvaluator(two_boxes.manip, two_boxes.env, config)
     with pytest.raises(OverflowError, match="subdivision"):
         evaluator.getCastCount(np.array([0.0]), np.array([1.0]))
+
+
+def test_winning_gradient_identifies_the_contact_at_a_free_endpoint(two_boxes: TwoBoxes) -> None:
+    config = two_boxes.config()
+    config.collision_check_config.type = CollisionEvaluatorType.LVS_DISCRETE
+    config.collision_check_config.contact_request.type = ContactTestType.CLOSEST
+    # Three exact slider positions, in m. Overlap increases at each sample.
+    x_m = np.array([3 / 16, 5 / 32, 1 / 8])
+    config.collision_check_config.longest_valid_segment_length = x_m[0] - x_m[1]
+    evaluator = ti.LVSDiscreteCollisionEvaluator(two_boxes.manip, two_boxes.env, config)
+    data = evaluator.calcCollisionData(x_m[:1], x_m[-1:], False, False, MAX_ALLOWED)
+    contacts = _pair_results(data)
+    assert len(contacts) == len(x_m)
+    (group,) = data.gradient_results_sets
+    last = group.getMaxErrorResult(False, False)
+    middle = group.getMaxErrorResult(False, True)
+    assert last is not None and middle is not None
+    assert last.contributes(False, False) and not last.contributes(False, True)
+    assert middle.contributes(False, True)
+    assert group.getMaxErrorResult(True, True) is None
+    # The returned gradients must outlive the vector from which they were selected.
+    group.results = []
+    assert group.getMaxErrorResult(False, False) is None
+    for result, fraction in [(last, 1.0), (middle, 0.5)]:
+        contact = contacts[result.contact_index]
+        slot = list(contact.link_ids).index("slider_link")
+        assert contact.cc_time[slot] == fraction
+        assert result.error == pytest.approx(COLLISION_MARGIN - contact.distance)

@@ -74,3 +74,28 @@ def test_rotating_box_supports(continuous_manager_name: str, reverse: bool) -> N
         assert block[slot].has_gradient
         actual.append(block[slot].scale * block[slot].gradient[0])
     np.testing.assert_allclose(actual, expected, rtol=0, atol=SLOPE_TOL_M_RAD)
+
+    # A saved cast must survive reuse of the contact. In the box link frame,
+    # its two supports are opposite ends of the x=2 m face. Each backend can
+    # choose a different height on the vertical edge.
+    saved = contact.cc_supports[slot]
+    assert saved is not None
+    assert contact.cc_supports[1 - slot] is None
+    assert contact.cc_supports[slot] == saved
+    assert contact.cc_supports[slot] is not saved
+    with pytest.raises(AttributeError):
+        setattr(saved, "start_time", 0.0)
+    with pytest.raises(AttributeError):
+        setattr(contact, "cc_supports", [None, None])
+    contact.clear()
+    assert contact.cc_supports == [None, None]
+    start_local = saved.start_local
+    end_local = saved.end_local
+    assert not start_local.flags.writeable
+    assert not end_local.flags.writeable
+    assert (saved.start_time, saved.end_time) == pytest.approx((1 / 3, 2 / 3))
+    del saved
+    # The arrays keep the snapshot alive after the last Python name is gone.
+    start_y_m = -3 if reverse else 3
+    np.testing.assert_allclose(start_local[:2], [2, start_y_m], rtol=0, atol=GAP_TOL_M)
+    np.testing.assert_allclose(end_local[:2], [2, -start_y_m], rtol=0, atol=GAP_TOL_M)

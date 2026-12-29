@@ -36,10 +36,13 @@ Plugin #58 covers the plugin side. Track both in [Nanobind #484](https://github.
 | Order | Change | What this branch carries | Test for the next update |
 |---|---|---|---|
 | 1 | [Coal #938](https://github.com/coal-library/coal/pull/938) | Accelerated GJK recovers from a cancelled search direction. The cast manager also needs the custom shapes from [Coal #822](https://github.com/coal-library/coal/pull/822). | For two aligned 100 mm cubes whose centres are 50 mm apart, require −50 mm signed distance. Earlier builds could miss the contact entirely after a quarter turn. Run `test_aligned_shapes_backends.py`. |
-| 2 | [TrajOpt #663](https://github.com/tesseract-robotics/trajopt/pull/663) | Rank discrete contacts by maximum error across both links. | Keep the worst rows in order for all four moving-link names, all 24 peg orders and caps 1–3. Run `test_contact_row_cap.py` with Coal present. |
+| 2 | [Plugin #52](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/52) and the Bullet and FCL ports | Enclose every voxel corner in the leaf sphere. | The corner probe changed from a 58.9 mm gap to 166.0 mm penetration. Check all seven managers in `test_voxel_enclosure.py`. |
 | 3 | [Plugin #58](https://github.com/tesseract-robotics/tesseract_collision_coal/pull/58) and the Coal plane overlap correction | The plugin expands a plane for the broadphase. Coal must retain a box wholly inside the resulting slab. The library change is tracked under [Nanobind #484](https://github.com/tesseract-robotics/tesseract_nanobind/issues/484). | Raising another pair's margin from 10 to 100 mm must preserve an 8 mm gap at a 10 mm margin and exclude a 12 mm gap. See `test_plane_pair_margins.py`. |
-| 4 | [TrajOpt #654](https://github.com/tesseract-robotics/trajopt/pull/654) | Perturb the second endpoint in its own argument. The upstream merge is newer than our PIQP base. | In `test_collision_endpoint_derivatives.py`, reverse the segment. Only the endpoint with deepest penetration contributes to the derivative. |
-| 5 | [Coal #936](https://github.com/coal-library/coal/pull/936) | The repeated-vertex guard uses the exact equality variant. | Run Coal's native `repeated_support_point` test. Require finite witness points and a gap of about 0.516445 m. Also run `momentum_cancels_support_direction` from #938. |
+| 4 | [TrajOpt #588](https://github.com/tesseract-robotics/trajopt/pull/588) plus the per-pose points in core, Coal and Bullet | Preserve both lever arms through subdivision, reversal and contact ranking. | `test_rotating_edge.py` checks a derivative of ±0.25 m/rad. `test_cast_support_derivatives.py` checks that the points survive result reuse. |
+| 5 | [TrajOpt #663](https://github.com/tesseract-robotics/trajopt/pull/663) | Rank discrete contacts by maximum error across both links. | Keep the worst rows in order for all four moving-link names, all 24 peg orders and caps 1–3. Run `test_contact_row_cap.py` with Coal present. |
+| 6 | [TrajOpt #654](https://github.com/tesseract-robotics/trajopt/pull/654) | Perturb the second endpoint in its own argument. The upstream merge is newer than our PIQP base. | In `test_collision_endpoint_derivatives.py`, reverse the segment. Only the endpoint with deepest penetration contributes to the derivative. |
+| 7 | [TrajOpt #655](https://github.com/tesseract-robotics/trajopt/pull/655) and solver state checks | Validate dimensions before accepting a new QP. Expose the current bounds and prevent reads during a solve. | `test_qp_solver_interface.py` clears and reinitializes each solver with different dimensions. `test_qp_solver_threads.py` attempts access during a solve. |
+| 8 | [Coal #936](https://github.com/coal-library/coal/pull/936) | The repeated-vertex guard uses the exact equality variant. | Run Coal's native `repeated_support_point` test. Require finite witness points and a gap of about 0.516445 m. Also run `momentum_cancels_support_direction` from #938. |
 
 The row cap cannot recover a contact the manager missed. Check the geometric query first,
 then the optimizer's selected rows, then the path returned by the planner. A clear path needs
@@ -100,10 +103,13 @@ especially for relative sweeps and arc padding. The rotating-box check uses the 
       tests/tesseract_collision/test_voxel_enclosure.py \
       tests/tesseract_motion_planners/test_motion_planners.py \
       tests/trajopt_ifopt/test_cast_support_derivatives.py \
+      tests/trajopt_ifopt/test_rotating_edge.py \
+      tests/trajopt_ifopt/test_collision_evaluator_queries.py \
       tests/trajopt_ifopt/test_contact_row_cap.py \
       tests/trajopt_ifopt/test_collision_endpoint_derivatives.py \
       tests/trajopt_sqp/test_piqp_derivatives.py \
       tests/trajopt_sqp/test_qp_solver_interface.py \
+      tests/trajopt_sqp/test_qp_solver_threads.py \
       tests/tesseract_time_parameterization/test_time_parameterization.py
     ```
 

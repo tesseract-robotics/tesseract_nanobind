@@ -9,7 +9,8 @@
   cannot consume archives with these fields or with per-move path overrides.
 - **Planning rejects collision checks that inspect no states or segments.**
   Use `ALL` to cover the full sweep. A two-pose sweep with `ALL_EXCEPT_START`
-  excludes its only segment.
+  excludes its only segment and `contactCheckProgram` raises `NoCollisionCheckError`
+  (a `RuntimeError`).
 - **`JointWaypoint()` is constrained by default** — `JointWaypoint()` and `MoveInstruction.createJointWaypoint()` return a waypoint with `isConstrained() == True`, where it was `False`. The constructors that take joint values already defaulted to constrained. Call `setIsConstrained(False)` for a waypoint the planner may move.
 - **The raster tasks refuse a segment count they cannot lay out** — `RasterMotionTask` takes an odd number of segments, at least 3 (`from_start`, raster, (transition, raster)…, `to_end`), and `RasterOnlyMotionTask` an odd number (raster, (transition, raster)…). Any other count read out of bounds or dropped a segment; the task now fails with a message that states the layout and the count it got.
 - **`Node.addVar` raises `RuntimeError` on a node that is in a `NodesVariables`** — the variable set lays its nodes out when it is built, so a variable added later was never part of the problem.
@@ -19,11 +20,15 @@
 
 - **Voxel spheres cover all eight corners** in Coal, Bullet and FCL. This can report
   additional contacts near corners. Coal also keeps the motion of offset shapes and
-  TrajOpt differentiates each end of the contributing cast.
+  TrajOpt differentiates each end of the contributing cast. Inspect the two local
+  points and their interval through `ContactResult.cc_supports`.
 - **Retiming preserves short moves before I/O, full turns and nested clocks.**
   JBI and URScript reject a positive speed that would be written as zero.
 - **Solvers reject invalid steps.** Joint constraints use signed residuals. OSQP
   must report a solved problem, and an online SQP step uses the current joint bounds.
+  The TrajOpt OSQP profile allows 16,384 iterations per QP by default. Explicit
+  limits and tolerances are unchanged. Replacing the active `qp_solver` or
+  `qp_problem` raises `QPSolverBusyError`, including from a callback.
 - **Coal detects overlapping aligned shapes and keeps contacts inside a plane margin.**
   A quarter turn of a cube could hide a 50 mm overlap. Raising a different pair's margin
   could also hide a sphere 8 mm from a plane with a 10 mm margin. The wheel carries

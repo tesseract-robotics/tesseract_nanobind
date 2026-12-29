@@ -195,18 +195,30 @@ Set the type with `config.collision_check_config.type = CollisionEvaluatorType.L
 
 `CollisionCache` was removed in 0.34 — caching is internal to each evaluator.
 
-The two bases expose what a collision constraint works from. `calcCollisions(dof_vals,
-max_allowed)` (discrete) and `calcCollisionData(dof_vals0, dof_vals1, vars0_fixed, vars1_fixed,
-max_allowed)` (continuous) return a `CollisionCacheData`: the `ContactResultMap` and one
-`GradientResultsSet` per link pair. `getGradient(dofvals, contact)` /
-`calcGradientData(dof_vals0, dof_vals1, contact)` return the `GradientResults` of one contact,
-and `getJointGroup()` the evaluator's joint group.
+The evaluator returns `CollisionCacheData` from `calcCollisions(q, max_allowed)`
+for a discrete query, or `calcCollisionData(q0, q1, fixed0, fixed1, max_allowed)`
+for a segment. It groups gradients by link and shape pair. Each group's
+`getMaxErrorResult(fixed0, fixed1)` returns a copy of the first largest
+unbuffered error among contacts that can affect a free endpoint. It returns
+`None` if no contact qualifies. For a single free pose, use `False` for both flags.
 
 ```python
 data = evaluator.calcCollisions(q, 3)
-for results_set in data.gradient_results_sets:
-    print(results_set.key, results_set.getMaxError())
+contacts = data.contact_results_map.getContainer()
+for group in data.gradient_results_sets:
+    best = group.getMaxErrorResult(False, False)
+    if best is not None:
+        contact = contacts[group.key][best.contact_index]
+        print(group.key, contact.distance, best.error)
 ```
+
+For a segment, pass the same `fixed0` and `fixed1` flags to `calcCollisionData`
+and `getMaxErrorResult`. The returned `contact_index` addresses the original
+vector for that link pair, before grouping.
+Use it with the same query's contact map. A gradient computed separately has
+no such map. For a single contact, call `getGradient` on the module. For a
+continuous query, pass `cast_count=evaluator.getCastCount(q0, q1)` so the
+calculation uses the correct subinterval.
 
 ## Info Structs (for Cartesian / IK constraints)
 

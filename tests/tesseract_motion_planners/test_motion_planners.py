@@ -42,6 +42,7 @@ from tesseract_robotics.geometry import GeometriesConst, Sphere
 from tesseract_robotics.kinematics import KinGroupIKInput
 from tesseract_robotics.motion_planners import (
     MotionPlanner,
+    NoCollisionCheckError,
     PlannerRequest,
     RobotConfig,
     contactCheckProgram,
@@ -470,6 +471,7 @@ class TestContactCheckProgram:
             assert bool(result) == expected, mode
             assert (maps[0].count() > 0) == expected, mode
 
+        assert issubclass(NoCollisionCheckError, RuntimeError)
         # Exclusions remove casts, not instants. With one cast, no edge remains to certify.
         for excluded in (
             CollisionCheckProgramType.ALL_EXCEPT_START,
@@ -479,7 +481,7 @@ class TestContactCheckProgram:
             for kind in (CollisionEvaluatorType.CONTINUOUS, CollisionEvaluatorType.LVS_CONTINUOUS):
                 config = CollisionCheckConfig(type=kind, check_program_mode=excluded)
                 config.longest_valid_segment_length = 2 * np.pi
-                with pytest.raises(RuntimeError, match="no sweeps.*ALL"):
+                with pytest.raises(NoCollisionCheckError, match="no sweeps.*ALL"):
                     contactCheckProgram(continuous_manager, solver, program, config)
 
         # The same two poses produce four casts at this resolution. Excluding the first
@@ -505,7 +507,7 @@ class TestContactCheckProgram:
                 _state_program(IRB2400_START),
                 _state_program(IRB2400_START, IRB2400_END),
             ):
-                with pytest.raises(RuntimeError, match="no states.*ALL"):
+                with pytest.raises(NoCollisionCheckError, match="no states.*ALL"):
                     contactCheckProgram(discrete_manager, solver, program, config)
 
 

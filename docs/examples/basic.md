@@ -188,8 +188,9 @@ differs, which is what makes the result fair to eyeball.
 !!! note "Why a larger QP budget?"
     Every voxel near the arm adds rows to TrajOpt's QP. On `sample.ply`, OSQP
     converged in about 7k iterations at 0.04 m, 19k at 0.02 m and 42k at
-    0.01 m, past its default cap of 8192, so the example raised `max_iter` to
-    65536. The example now solves with PIQP, an interior-point solver that needs
+    0.01 m. The two finer grids exceeded the former OSQP profile limit of 8,192
+    and also exceed the current 16,384. That example used `max_iter=65536`.
+    The example now solves with PIQP, an interior-point solver that needs
     far fewer iterations; the cap on its `TrajOptPIQPSolverProfile` stays as an
     upper bound.
 

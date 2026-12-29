@@ -197,6 +197,8 @@ _QP_SOLVER_CALLS: dict[str, Callable[[tsqp.QPSolver], object]] = {
     "solve": lambda s: s.solve(),
     "getSolution": lambda s: s.getSolution(),
     "getSolverStatus": lambda s: s.getSolverStatus(),
+    "getNumVars": lambda s: s.getNumVars(),
+    "getNumConstraints": lambda s: s.getNumConstraints(),
     "updateHessianMatrix": lambda s: s.updateHessianMatrix(_IDENTITY),
     "updateGradient": lambda s: s.updateGradient(_VECTOR),
     "updateLowerBound": lambda s: s.updateLowerBound(_VECTOR),
@@ -416,3 +418,50 @@ def test_a_direct_solve_refuses_a_second_thread(make_solver):
         solving.result(HANDSHAKE_TIMEOUT_S)
     assert refused.is_set(), "no read was refused: solve() held the GIL or did not mark the solver"
     assert solver.solve()
+
+
+@pytest.mark.parametrize("method", ["solve", "stepSQPSolver"])
+@pytest.mark.parametrize("other_thread", [False, True])
+@pytest.mark.parametrize("member", ["qp_solver", "qp_problem"])
+def test_sqp_keeps_its_active_solver_and_problem(method, other_thread, member):
+    qp = _piqp_solver()
+    problem = _problem()
+    sqp = tsqp.TrustRegionSQPSolver(qp)
+    replacement = _piqp_solver() if member == "qp_solver" else _problem()
+    observed = []
+
+    def attempt_swap():
+        with pytest.raises(tsqp.QPSolverBusyError):
+            setattr(sqp, member, replacement)
+
+    def callback_action():
+        # Both references must stay stable until the native step returns.
+        if other_thread:
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(attempt_swap).result(HANDSHAKE_TIMEOUT_S)
+        else:
+            attempt_swap()
+        assert sqp.qp_solver is qp
+        assert sqp.qp_problem is problem
+        observed.append(qp.getNumVars())
+
+    callback = _Callback(callback_action)
+    sqp.registerCallback(callback)
+    sqp.init(problem)
+    if method == "solve":
+        sqp.solve(problem)
+    else:
+        sqp.stepSQPSolver()
+    assert observed == [problem.getNumQPVars()]
+
+    setattr(sqp, member, replacement)
+    assert getattr(sqp, member) is replacement
+
+
+def test_an_idle_wrapper_can_detach_from_a_busy_solver() -> None:
+    qp = _piqp_solver()
+    idle = tsqp.TrustRegionSQPSolver(qp)
+    replacement = _piqp_solver()
+    with _busy(qp):
+        idle.qp_solver = replacement
+        assert idle.qp_solver is replacement

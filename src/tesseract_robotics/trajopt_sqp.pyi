@@ -457,6 +457,16 @@ class QPSolver:
     def clear(self) -> bool:
         """Clear the QP solver"""
 
+    def getNumVars(self) -> int:
+        """
+        Number of QP variables including slacks. Zero before init() and after clear().
+        """
+
+    def getNumConstraints(self) -> int:
+        """
+        Number of constraint rows passed to init(). Zero before init() and after clear().
+        """
+
     def solve(self) -> bool:
         """Solve the QP. Releases the GIL."""
 
@@ -576,6 +586,11 @@ class QPProblem:
 
     def setup(self) -> None:
         """Setup the QP problem (call after adding all sets)"""
+
+    def getVariableBounds(self) -> list[tesseract_robotics.trajopt_ifopt.Bounds]:
+        """
+        Physical variable bounds in getVariableValues() order, as copies. Excludes QP slack variables.
+        """
 
     def getVariableValues(self) -> Annotated[NDArray[numpy.float64], dict(shape=(None,), order='C')]:
         """Get current optimization variable values"""
@@ -1471,14 +1486,14 @@ class TrustRegionSQPSolver:
 
     @property
     def qp_solver(self) -> QPSolver:
-        """The QP solver used internally"""
+        """The QP solver used internally. Replace only between operations."""
 
     @qp_solver.setter
     def qp_solver(self, arg: QPSolver, /) -> None: ...
 
     @property
     def qp_problem(self) -> QPProblem:
-        """The current QP problem"""
+        """The current QP problem. Replace only between operations."""
 
     @qp_problem.setter
     def qp_problem(self, arg: QPProblem, /) -> None: ...

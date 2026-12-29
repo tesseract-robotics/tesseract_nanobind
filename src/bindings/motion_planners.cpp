@@ -149,15 +149,18 @@ NB_MODULE(_motion_planners, m) {
           nb::overload_cast<const tcl::InstructionPoly&, const te::Environment&>(&tp::toToolpath),
           "instruction"_a, "env"_a, nb::call_guard<nb::gil_scoped_release>(), "World-frame TCP poses of a composite or move instruction.");
 
+    nb::exception<tp::NoCollisionCheckError>(m, "NoCollisionCheckError", PyExc_RuntimeError)
+        .attr("__doc__") = "The selected program range left no states or sweeps to check.";
+
     m.def("contactCheckProgram", &contact_check_program<tcol::ContinuousContactManager>,
           "manager"_a, "state_solver"_a, "program"_a, "config"_a,
           "Continuous collision check over a program. "
-          "Use ALL for a complete sweep. Exclusions remove intervals. Raises RuntimeError if no checks remain. "
+          "Use ALL for a complete sweep. Exclusions remove intervals. Raises NoCollisionCheckError if no checks remain. "
           "Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.");
     m.def("contactCheckProgram", &contact_check_program<tcol::DiscreteContactManager>,
           "manager"_a, "state_solver"_a, "program"_a, "config"_a,
           "Discrete collision check over a program. "
-          "Raises RuntimeError if no states would be checked. "
+          "Raises NoCollisionCheckError if no states would be checked. "
           "Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.");
 
     // ========== Robot configuration (robot_config.h, planner_utils.h; double instances) ==========
