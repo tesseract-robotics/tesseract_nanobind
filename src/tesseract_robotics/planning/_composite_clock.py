@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from math import isfinite, nextafter
 
 from tesseract_robotics.command_language import CompositeInstruction, MoveInstructionPoly
+from tesseract_robotics.planning._trajectory_time import Seconds
+
+ZERO_S = Seconds(0.0)
 
 
 class CompositeClockError(RuntimeError):
@@ -15,15 +18,15 @@ class CompositeClockError(RuntimeError):
 
 @dataclass
 class CompositeClock:
-    offset_s: float | None = None
-    previous_s: float = 0.0
+    offset_s: Seconds | None = None
+    previous_s: Seconds = ZERO_S
 
 
 def composite_moves(
     composite: CompositeInstruction, parent_clocks: tuple[CompositeClock, ...] = ()
 ) -> Iterator[tuple[MoveInstructionPoly, tuple[CompositeClock, ...]]]:
     """Yield moves in execution order with their enclosing clocks."""
-    clocks = (*parent_clocks, CompositeClock(offset_s=None if parent_clocks else 0.0))
+    clocks = (*parent_clocks, CompositeClock(offset_s=None if parent_clocks else ZERO_S))
     for instruction in composite:
         if instruction.isCompositeInstruction():
             yield from composite_moves(instruction.asCompositeInstruction(), clocks)
@@ -32,15 +35,15 @@ def composite_moves(
 
 
 def elapsed_times(
-    times_s: Sequence[float | None],
+    times_s: Sequence[Seconds | None],
     move_clocks: list[tuple[CompositeClock, ...]],
     same_pose: Callable[[int], bool],
-) -> list[float]:
+) -> list[Seconds]:
     """Return seconds since program start. An untimed state can still open a child clock."""
-    elapsed_times_s: list[float] = []
+    elapsed_times_s: list[Seconds] = []
     for index, (time_s, clocks) in enumerate(zip(times_s, move_clocks, strict=True)):
-        previous_elapsed_s = elapsed_times_s[-1] if elapsed_times_s else 0.0
-        offset_s = 0.0
+        previous_elapsed_s = elapsed_times_s[-1] if elapsed_times_s else ZERO_S
+        offset_s = ZERO_S
         # A child inherits its parent's clock unless it starts over at the boundary.
         for depth, scope in enumerate(clocks):
             if scope.offset_s is None:
@@ -66,7 +69,7 @@ def elapsed_times(
             raise CompositeClockError(
                 f"move {index} time decreases from {clock.previous_s} s to {time_s} s"
             )
-        elapsed_s = offset_s + time_s
+        elapsed_s = Seconds(offset_s + time_s)
         if not isfinite(elapsed_s):
             raise CompositeClockError(f"move {index} has nonfinite elapsed time {elapsed_s} s")
         if elapsed_s < previous_elapsed_s:

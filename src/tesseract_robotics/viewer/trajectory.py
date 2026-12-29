@@ -27,6 +27,7 @@ from tesseract_robotics.planning._joint_vectors import (
     real_joint_values,
     require_unmasked_joint_values,
 )
+from tesseract_robotics.planning._trajectory_time import Seconds
 from tesseract_robotics.planning.errors import (
     DuplicateJointError,
     JointCountMismatchError,
@@ -164,7 +165,7 @@ class Trajectory:
             )
         joint_names: list[str] | None = None
         rows: list[NDArray[np.float64]] = []
-        times_s: list[float] = []
+        times_s: list[Seconds] = []
         move_clocks: list[tuple[CompositeClock, ...]] = []
         move_types: list[MoveInstructionType] = []
         has_timing = False
@@ -178,7 +179,7 @@ class Trajectory:
                 time_s = state.getTime()
                 if not isfinite(time_s) or time_s < 0.0:
                     raise TrajectoryShapeError(f"move {index} has invalid time {time_s} s")
-                times_s.append(time_s)
+                times_s.append(Seconds(time_s))
                 move_clocks.append(clocks)
                 # Like planning, distinguish default zero from a state carrying timing data.
                 has_timing = (

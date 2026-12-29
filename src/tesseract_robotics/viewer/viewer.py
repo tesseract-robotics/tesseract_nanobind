@@ -539,11 +539,14 @@ class TesseractViewer:
         traj = self._trajectory
         if traj is None or not self._gui_play.value:
             return
-        t_s = self._t_s + PLAYBACK_DT_S * self._gui_speed.value
+        step_s = PLAYBACK_DT_S * self._gui_speed.value
+        t_s = self._t_s + step_s
         at_end = False
         if t_s > traj.duration_s:
             if self._gui_loop.value:
-                if self._t_s >= traj.duration_s:  # Endpoint shown, including a single pose.
+                # Show the start on each wrap. Only a loop shorter than a frame
+                # needs a remainder, otherwise every tick would land at zero.
+                if step_s <= traj.duration_s or self._t_s >= traj.duration_s:
                     t_s = 0.0
                 else:
                     t_s %= traj.duration_s
