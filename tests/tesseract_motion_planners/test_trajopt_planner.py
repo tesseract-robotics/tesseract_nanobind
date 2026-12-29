@@ -372,7 +372,7 @@ class TestOSQPSettings:
         assert isinstance(s, trajopt.OSQPSettings)
         assert s.eps_abs == 1e-4
         assert s.eps_rel == 1e-6
-        assert s.max_iter == 8192
+        assert s.max_iter == 16384
         assert s.polishing == 1
         assert s.adaptive_rho == 1
         assert s.check_dualgap == 0

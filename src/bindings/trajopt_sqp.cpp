@@ -187,6 +187,10 @@ void require_size(const char* method, const char* what, Eigen::Index size, const
 
 bool set_warm_start_checked(tsqp::QPSolver& self, const tsqp::QPProblem& qp_problem) {
     const auto [n_vars, n_cnts] = qp_solver_size(self);
+    if (n_vars <= 0 || self.getSolverStatus() == tsqp::QPSolverStatus::kUninitialized)
+        throw QPSizeError("setWarmStart requires an initialized solver with a positive variable count");
+    if (qp_problem.getNumNLPVars() > n_vars)
+        throw QPSizeError("setWarmStart requires space for every physical variable");
     require_size("setWarmStart", "the problem's getNumQPVars()", qp_problem.getNumQPVars(), "num_vars", n_vars);
     require_size("setWarmStart", "the problem's getNumQPConstraints()", qp_problem.getNumQPConstraints(),
                  "num_cnts", n_cnts);

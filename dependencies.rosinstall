@@ -48,7 +48,7 @@
     # derivatives, signed joint constraints and QP outcome checks.
     # Branch integration/nanobind-constraint-contracts on the fork.
     uri: https://github.com/jf---/trajopt.git
-    version: a810fd3e6799185fcd553b8e525d2c7320d2744b
+    version: 616566d9c4691e67e28b0de20f1a8c7f1c05aed9
 - git:
     local-name: descartes_light
     uri: https://github.com/swri-robotics/descartes_light.git
@@ -96,4 +96,4 @@
     # and checks for stale transforms.
     # Branch integration/nanobind-voxel-corners on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: bf34e74b99358e546ab3dcb71013b8fa0a3934b9
+    version: 2384524e63d4e17bc3ce114f6fe5075013b57629
