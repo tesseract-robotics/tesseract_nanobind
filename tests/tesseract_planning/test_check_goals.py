@@ -31,6 +31,8 @@ GROUP = "manipulator"
 TURN_RAD = 0.2
 INSIDE_RAD = 0.000099
 OUTSIDE_RAD = 0.000101
+# The old one-way plan stopped 1 mrad below the ABB upper bound of 3.1416 rad.
+CLIPPED_RAD = 3.1406
 
 
 @pytest.fixture(scope="module")
@@ -72,10 +74,16 @@ def test_abb_clipping(robot: Robot, composer: TaskComposer, turn: float, round_t
     if round_trip:
         program.move_to(JointTarget(_q(0)))
     result = composer.plan(robot, program)
-    # The solver reaches 3.1415 on the round trip, but stops short on the one-way move.
-    if turn == 3.1 or (round_trip and turn == 3.1415):
+    if turn in (3.1, 3.1415):
         assert result.successful and result, result.message
         robot.check_goals(program, result)
+        if turn == 3.1415 and not round_trip:
+            # Exercise the original rejection even when the solver reaches the goal.
+            _set_state(result, -1, _q(CLIPPED_RAD))
+            with pytest.raises(
+                errors.GoalValidationError, match=r"move 2.*joint_1.*residual.*rad.*limit"
+            ):
+                robot.check_goals(program, result)
     else:
         assert not result.successful and not result
         assert not result.trajectory and result.raw_results is None
@@ -164,15 +172,18 @@ REQUEST_CHANGE_RAD = 1e-7
 
 
 def test_subthreshold_interval_still_binds(robot: Robot, composer: TaskComposer) -> None:
-    # The ABB optimizer stops at 3.1406 rad, within the default but outside this interval.
+    # The old 50 microradian error is within the default but outside this interval.
     request = _program(robot, 0, 3.14065).to_composite_instruction()
     joint = request[1].asMoveInstruction().getWaypoint().asJointWaypoint()
     joint.setLowerTolerance([-TIGHT_RAD] * 6)
     joint.setUpperTolerance([TIGHT_RAD] * 6)
     result = composer.plan(robot, request)
-    assert not result and not result.successful
-    assert "move 2" in result.message and "joint_1" in result.message
-    assert "limit [-1e-08, 1e-08] rad" in result.message
+    assert result.successful and result, result.message
+    robot.check_goals(request, result)
+    _set_state(result, -1, _q(CLIPPED_RAD))
+    with pytest.raises(errors.GoalValidationError, match=r"move 2.*joint_1") as exc:
+        robot.check_goals(request, result)
+    assert "limit [-1e-08, 1e-08] rad" in str(exc.value)
 
 
 @pytest.mark.parametrize("change", ["position", "lower", "upper", "builder"])
