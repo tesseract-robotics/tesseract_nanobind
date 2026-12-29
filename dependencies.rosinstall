@@ -96,4 +96,4 @@
     # and checks for stale transforms.
     # Branch integration/nanobind-voxel-corners on the fork.
     uri: https://github.com/jf---/tesseract_collision_coal.git
-    version: 2384524e63d4e17bc3ce114f6fe5075013b57629
+    version: f441c57f896dd71c09f22c8f97e02248fcf92258
