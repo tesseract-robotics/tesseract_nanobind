@@ -59,6 +59,7 @@ from tesseract_robotics.planning._goal_request import (
 )
 from tesseract_robotics.planning._goals import capture_tools
 from tesseract_robotics.planning._joint_vectors import joint_order, joint_vector
+from tesseract_robotics.planning._trajectory_time import Seconds
 from tesseract_robotics.planning.errors import (
     ConflictingExecutorError,
     DuplicateJointError,
@@ -913,7 +914,7 @@ class TaskComposer:
 
         try:
             timeline = elapsed_times(
-                [point.time for point in trajectory],
+                [Seconds(point.time) if point.time is not None else None for point in trajectory],
                 move_clocks,
                 lambda i: trajectory[i - 1].as_dict() == trajectory[i].as_dict(),
             )

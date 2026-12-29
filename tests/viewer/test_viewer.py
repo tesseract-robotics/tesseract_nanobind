@@ -593,6 +593,22 @@ def test_loop_displays_wrapped_poses(viewer, env, duration_s, fractions):
             assert viewer._gui_time.value == viewer._t_s
 
 
+@pytest.mark.parametrize("duration_s", [0.05, 0.1])
+def test_loop_replays_the_move_before_a_hold(viewer, env, duration_s):
+    viewer.update_environment(env)
+    move_s = 0.01
+    traj = Trajectory.build(JOINT_NAMES, [np.zeros(6), Q, Q], [0.0, move_s, duration_s])
+    with viewer._pose_lock:
+        viewer.update_trajectory(traj)
+        # Three 30 Hz frames span 100 ms. Cover two cycles and a restart.
+        times = []
+        for _ in range(8):
+            viewer._tick()
+            times.append(viewer._t_s)
+        assert max(times) >= move_s
+        assert min(times) < move_s
+
+
 def test_single_pose_loop_holds_zero(viewer, env):
     viewer.update_environment(env)
     with viewer._pose_lock:
