@@ -1,5 +1,8 @@
 {
   "collision": {
+    "CastSupportPoints.__init__": {
+      "wont_fix": "A cast manager computes both points and the interval together. The native default constructor leaves the coordinates uninitialized. Read the populated snapshot from `ContactResult.cc_supports`."
+    },
     "CoalDiscreteBVHManager": {
       "wont_fix": "The plugin factory returns a `DiscreteContactManager`. Python uses that interface to clone and query Coal. Only the batch engine needs the concrete type to call `contactTestIndependent`."
     },
@@ -56,6 +59,12 @@
     },
     "processResult": {
       "wont_fix": "A backend updates its internal `ContactTestData` and returns a borrowed pointer into the result map. Python reads contacts from the map after the query."
+    },
+    "tesseract/collision/cast_support.h": {
+      "wont_fix": "Coal and Bullet reconstruct a point on a swept face here. `FaceVertex` borrows backend vertex storage. Python gets the resulting link-frame points through `ContactResult.cc_supports`."
+    },
+    "tesseract/collision/cereal_serialization.h": {
+      "wont_fix": "The C++ archive reader selects the contact record layout and validates the serialized supports. Python receives the decoded `ContactResult`."
     },
     "tesseract/collision/per_thread_contact_manager.h": {
       "wont_fix": "Per-thread clones for the C++ planners' parallel collision evaluators, keyed by `std::thread::id`; a Python thread calls `clone()` for its own manager."
@@ -573,6 +582,12 @@
     }
   },
   "motion_planners": {
+    "NoCollisionCheckError(RuntimeError)": {
+      "wont_fix": "`std::runtime_error` maps to Python `RuntimeError`. Existing handlers still catch the more specific exception."
+    },
+    "NoCollisionCheckError.__init__": {
+      "wont_fix": "The planner throws this exception when no state or sweep is checked. Python constructs exceptions through `RuntimeError`."
+    },
     "PlannerResponse.failed_instructions": {
       "wont_fix": "Declared in motion_planners/types.h but no upstream planner writes it, so the Python list would always be empty."
     },
@@ -646,6 +661,9 @@
   "serialization": {
     "Serialization": {
       "wont_fix": "Static template class; its instances are the bound `<type>_to_xml` … functions."
+    },
+    "WaypointWithPathOverrides": {
+      "wont_fix": "Private archive type used only while encoding a waypoint with per-move path overrides. Python reads and writes the overrides on the move instruction."
     }
   },
   "srdf": {
@@ -714,11 +732,32 @@
     }
   },
   "trajopt_ifopt": {
+    "ContactInterval": {
+      "wont_fix": "Intermediate for `getGradient`. The actual end fractions are available as `CastSupportPoints.start_time` and `end_time` when the manager supplies a pair."
+    },
+    "ContinuousCollisionConstraint.visitContactPlanes": {
+      "wont_fix": "Internal C++ visitor for constructing QP rows with a shared slack. Python can inspect the selected gradient with `getMaxErrorResult()` and the assembled QP with `getConstraintMatrix()`."
+    },
+    "IntervalWeights": {
+      "wont_fix": "Intermediate coefficients in the C++ cast derivative. Python reads each endpoint's scale from the returned `LinkGradientResults`."
+    },
     "Var.__init__": {
       "wont_fix": "`Var() = default` leaves index -1 and no values, and nothing public sets them (var.h:55); the scalar and vector constructors are bound (#297). Their `parent` stays unbound: a raw `Node*` that dangles after solve."
     },
     "appendGradientResultsSets": {
       "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
+    },
+    "blendIntervalEnds": {
+      "wont_fix": "Templated arithmetic used to combine the interval derivatives in `getGradient`."
+    },
+    "castCount": {
+      "wont_fix": "The evaluator exposes `getCastCount(q0, q1)` with the request parameters it used for the query."
+    },
+    "castRequest": {
+      "wont_fix": "Internal adjustment of a contact request to retain eligible features when the nearest one is fixed. `calcCollisionData` applies it for the given fixed endpoints."
+    },
+    "contactInterval": {
+      "wont_fix": "C++ calculation of the interval used by `getGradient`. `cc_supports` exposes the recorded interval when the backend splits the cast."
     },
     "debugPrintInfo": {
       "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
@@ -729,6 +768,15 @@
     "getShapePairKey": {
       "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
     },
+    "intervalState": {
+      "wont_fix": "Joint interpolation internal to the two-state `getGradient` overload. The caller passes the enclosing states and the evaluator's cast count."
+    },
+    "intervalWeights": {
+      "wont_fix": "The native derivative calculation applies the weights for the selected contact. Python reads the scaled endpoint terms from `gradients` and `cc_gradients`."
+    },
+    "selectCastContacts": {
+      "wont_fix": "In-place native filter for the evaluator's private contact buffer. `calcCollisionData` returns the filtered contacts and matching gradients."
+    },
     "selectRows": {
       "wont_fix": "Internal to the `bounds` constructors of `JointVelConstraint`, `JointAccelConstraint` and `JointJerkConstraint` (#290): with `RangeBoundHandling.kSplitToTwoInequalities` they split each range bound into two rows (`splitRangeBounds`) and pick the Jacobian rows to match (`selectRows`); Python constructs those constraints."
     },
@@ -737,6 +785,9 @@
     },
     "removeInvalidContactResults": {
       "wont_fix": "Helper behind the collision constraints; the binding includes `collision_utils.h` only for `getGradient`."
+    },
+    "subdivisionCount": {
+      "wont_fix": "Checked segment subdivision inside the evaluators. Python passes the motion to `getCastCount()` to account for the configured evaluator type."
     }
   },
   "trajopt_sqp": {
@@ -782,6 +833,12 @@
     "PIQPSolver.defaultSettings": {
       "wont_fix": "Returning form of `setDefaultPIQPSettings`, whose out-param Python can't use."
     },
+    "PIQPSolver.numConstraints": {
+      "wont_fix": "Existing Python spelling for `QPSolver.getNumConstraints()`. Keep it for callers of the PIQP adapter."
+    },
+    "PIQPSolver.numVars": {
+      "wont_fix": "Existing Python spelling for `QPSolver.getNumVars()`. Keep it for callers of the PIQP adapter."
+    },
     "PIQPSolver.setDefaultPIQPSettings": {
       "wont_fix": "Fills an out-param; `PIQPSolver.defaultSettings()` returns the same settings."
     },
@@ -790,6 +847,15 @@
     },
     "PIQPVJPResult": {
       "wont_fix": "piqp has no binding module of its own; trajopt_sqp owns the Python type, as the solver profiles' settings."
+    },
+    "QPInput": {
+      "wont_fix": "C++ discriminator used by `QPSizeMismatchError`. Python checks dimensions before dispatch and names the offending input in `QPSizeError`."
+    },
+    "QPSizeMismatchError": {
+      "wont_fix": "The binding checks shapes before calling native updates and raises the established `QPSizeError` for both solvers. A second exception for the same input would split the public contract."
+    },
+    "toString": {
+      "wont_fix": "The additional overload formats the native `QPInput` tag. The Python size exception names the input directly. The overload for `SQPStatus` remains available."
     }
   },
   "urdf": {
