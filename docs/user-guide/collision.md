@@ -212,7 +212,7 @@ A loop variable counts as a reference: after `for i in range(len(results)): r = 
 
 A `ContactResult` describes two bodies, and every two-item field (`nearest_points`,
 `nearest_points_local`, `transform`, `shape_id`, `subshape_id`, `type_id`, `cc_time`, `cc_type`,
-`cc_transform`) keeps them in the same slots as `link_ids`: entry `k` belongs to `link_ids[k]`.
+`cc_transform`, `cc_supports`) keeps them in the same slots as `link_ids`: entry `k` belongs to `link_ids[k]`.
 `normal` points from `link_ids[0]` towards `link_ids[1]`, the direction that moves `link_ids[1]`
 out of contact.
 
@@ -452,7 +452,7 @@ within the errors below. They differ in:
 | Worst distance error, a cylinder above a box | 1.7e-9 m | 1.5e-10 m | 1.4e-11 m |
 | Worst distance error, the same above an octree of boxes | 4.4e-7 m, always too far | 4.6e-12 m | 1.3e-11 m |
 | A 0.1 m gap between two boxes | exact | exact | about 5e-11 m short, and about 4e-11 m apart between two queries of one manager (warm start) |
-| Contact time and local point of a cast | from the hull vertices within 1 mm of the support | no cast | from those within 1 µm: the exact time of closest approach |
+| Contact time and local point of a cast | support vertices of the swept hull | no cast | support vertices with a shape-specific time estimate |
 | Two links that both move within one cast | each link's own swept hull, tested without time | no cast | one link swept relative to the other |
 
 The distance errors are the worst of 240 poses, 0.05 to 0.4 m apart;
@@ -462,14 +462,11 @@ What follows from the last three rows, all measured on macOS arm64:
 
 - **A pair exactly at the margin.** Do not rely on it: at a 0.1 m gap and a 0.1 m margin Bullet
   and FCL report nothing, and Coal reported the pair.
-- **Contact time and point of a cast.** Every cast manager reports the same pairs, distances,
-  normals and world points. Where a face of a link's hull is within a millimetre of level with
-  the contact normal, Bullet's `cc_time` and `nearest_points_local` belong to that face's
-  centroid and Coal's to its extreme vertex. TrajOpt's continuous collision terms build their
-  gradient from these two fields, so the same problem produces different joint paths:
-  1.2e-2 rad apart on the glass-upright example with `CONTINUOUS`, 2.2e-3 rad with
-  `LVS_CONTINUOUS`. A contact at one end of its sweep (`CCType_Time0`, `CCType_Time1`) carries
-  the nearest point as `nearest_points_local` on every cast manager.
+- **Contact time and point of a cast.** Two backends can agree on the gap and
+  disagree on the instant of contact. The choice of support point matters on
+  a nearly parallel face. For a rotating link, inspect both local supports in
+  `cc_supports` when interpreting a TrajOpt gradient. The nearest point alone
+  can give the wrong sign for the change in clearance.
 - **Two moving links in one cast.** Either backend can report a contact on a motion that is
   clear at every sampled state; neither hides a real one in these cases. Bullet does when two
   links pass through the same space at different moments: an IRB2400 lowering a stick past its
@@ -569,6 +566,24 @@ manager.contactTest(contacts, ContactRequest(ContactTestType.ALL))
 ```
 
 Each continuous `ContactResult` locates a contact on the cast. `cc_time[i]` is in `[0, 1]` for a cast link `i` and `-1` for a static one. `cc_type[i]` is a `ContinuousCollisionType`: `CCType_Time0`, `CCType_Time1`, `CCType_Between`, or `CCType_None` for a link that was not cast.
+
+For a rotating link, a different corner can touch the supporting plane at
+each end of a cast. Use `contact.cc_supports[i]` to inspect both. The entry
+is `None` if the backend supplied no pair. Otherwise it is a snapshot that
+survives `contact.clear()`.
+
+```python
+for contact in contacts.flattenCopyResults():
+    for link, pair in zip(contact.link_ids, contact.cc_supports, strict=True):
+        if pair is not None:
+            print(link, pair.start_time, pair.start_local)
+            print(link, pair.end_time, pair.end_local)
+```
+
+The two points are in metres in the link frame at the corresponding pose.
+The times are fractions of the enclosing segment. For example, the middle
+of three equal casts spans `1/3` to `2/3`. The two points can have different
+lever arms even if there is only one reported contact.
 
 For several candidate motions, [`ContinuousContactManager.contactTest_each`](batched.md#independent-sweeps)
 checks just the supplied start and end pairs. Use `link_index` to identify the moving body in
@@ -786,9 +801,10 @@ Python shapes are correct but slow.
 
 For a full sweep, use `CollisionCheckProgramType.ALL`. In a continuous check,
 `ALL_EXCEPT_START` removes the first **interval**. With two poses and one cast,
-that leaves no coverage. `contactCheckProgram` raises `RuntimeError` when no
-checks remain. The low-level `checkTrajectory` keeps the native range semantics,
-so an empty contact list alone cannot establish coverage. `START_ONLY` and
+that leaves no coverage. If no checks remain, `contactCheckProgram` raises
+`NoCollisionCheckError`, a subclass of `RuntimeError`. The low-level
+`checkTrajectory` keeps the native range semantics, so an empty contact list
+alone cannot establish coverage. `START_ONLY` and
 `END_ONLY` request individual states.
 
 TrajOpt can exclude a fixed state from an optimization row because the solver

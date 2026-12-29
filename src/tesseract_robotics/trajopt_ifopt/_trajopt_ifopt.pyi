@@ -580,6 +580,15 @@ class GradientResults:
     @error_with_buffer.setter
     def error_with_buffer(self, arg: float, /) -> None: ...
 
+    @property
+    def contact_index(self) -> int:
+        """
+        For a grouped result, the index in its link pair's original contact vector.
+        """
+
+    def contributes(self, fixed0: bool, fixed1: bool) -> bool:
+        """Whether this contact contributes at a free endpoint."""
+
     def clear(self) -> None: ...
 
 class LinkMaxError:
@@ -651,6 +660,11 @@ class GradientResultsSet:
     def results(self, arg: Sequence[GradientResults], /) -> None: ...
 
     def add(self, gradient_result: GradientResults) -> None: ...
+
+    def getMaxErrorResult(self, fixed0: bool, fixed1: bool) -> GradientResults | None:
+        """
+        Copy the first largest unbuffered error at a free endpoint, or return None if none contributes.
+        """
 
     def getMaxError(self) -> float: ...
 

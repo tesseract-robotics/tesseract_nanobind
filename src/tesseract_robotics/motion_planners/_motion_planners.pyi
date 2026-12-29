@@ -128,16 +128,19 @@ def toToolpath(mi: tesseract_robotics.command_language.MoveInstructionPoly, env:
 def toToolpath(instruction: tesseract_robotics.command_language.InstructionPoly, env: tesseract_robotics.environment.Environment) -> list[list[tesseract_robotics.common.Isometry3d]]:
     """World-frame TCP poses of a composite or move instruction."""
 
+class NoCollisionCheckError(RuntimeError):
+    """The selected program range left no states or sweeps to check."""
+
 @overload
 def contactCheckProgram(manager: tesseract_robotics.collision.ContinuousContactManager, state_solver: tesseract_robotics.state_solver.StateSolver, program: tesseract_robotics.command_language.CompositeInstruction, config: tesseract_robotics.collision.CollisionCheckConfig) -> tuple[tesseract_robotics.collision.ContactTrajectoryResults, list[tesseract_robotics.collision.ContactResultMap]]:
     """
-    Continuous collision check over a program. Use ALL for a complete sweep. Exclusions remove intervals. Raises RuntimeError if no checks remain. Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.
+    Continuous collision check over a program. Use ALL for a complete sweep. Exclusions remove intervals. Raises NoCollisionCheckError if no checks remain. Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.
     """
 
 @overload
 def contactCheckProgram(manager: tesseract_robotics.collision.DiscreteContactManager, state_solver: tesseract_robotics.state_solver.StateSolver, program: tesseract_robotics.command_language.CompositeInstruction, config: tesseract_robotics.collision.CollisionCheckConfig) -> tuple[tesseract_robotics.collision.ContactTrajectoryResults, list[tesseract_robotics.collision.ContactResultMap]]:
     """
-    Discrete collision check over a program. Raises RuntimeError if no states would be checked. Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.
+    Discrete collision check over a program. Raises NoCollisionCheckError if no states would be checked. Returns (ContactTrajectoryResults, list[ContactResultMap]), one map per step.
     """
 
 class RobotConfig(enum.Enum):

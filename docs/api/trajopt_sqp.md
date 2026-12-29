@@ -38,6 +38,10 @@ lower ≤ A x ≤ upper over `getNumQPConstraints()` rows. `getHessian()` and
 `getConstraintMatrix()` return `scipy.sparse` copies; `getGradient()`, `getBoundsLower()`,
 `getBoundsUpper()` and `getConstraintMeritCoeff()` vectors.
 
+`problem.getVariableBounds()` returns independent copies of the bounds in
+`getVariableValues()` order. There is one per NLP variable. QP slack variables
+have no entries in this list.
+
 `problem.setVariables(x)` sets the NLP variables and then updates every component, so a
 dynamic set recounts its rows; `NodesVariables.setVariables` only writes the values. It raises
 `VariablesSizeError` (a `ValueError`) unless `len(x) == getNumNLPVars()`.
@@ -94,6 +98,9 @@ through the `QPSolver` interface: `init(num_vars, num_cnts)`, then `updateHessia
 `updateGradient(g)`, `updateLinearConstraintsMatrix(A)` and `updateBounds(lower, upper)`, then
 `solve()` and `getSolution()`. The objective is x'Hx + g'x (the solver doubles H for OSQP's
 ½ x'Px). Each update raises `QPSizeError` (a `ValueError`) unless its size matches `init()`.
+On both solvers, `getNumVars()` and `getNumConstraints()` report the dimensions
+passed to `init()`. Both return zero before initialization and after `clear()`.
+
 Before the first `solve()` only `updateBounds` stores bounds; `updateLowerBound` and
 `updateUpperBound` return `False` until OSQP is set up.
 
@@ -144,7 +151,9 @@ release the GIL too.
 
 One solver serves one thread at a time. While a thread is inside it, in its own `solve()` or in a
 `TrustRegionSQPSolver`'s, any use from another thread raises `QPSolverBusyError` (a `RuntimeError`).
-An `SQPCallback` may read the QP solver of its own solve.
+An `SQPCallback` may read the QP solver of its own solve. Assign `qp_solver` or
+`qp_problem` only between operations. Replacing either during initialization, a
+solve, or a solver step raises `QPSolverBusyError`, even from a callback.
 
 ## Parameters and Results
 

@@ -119,8 +119,10 @@ step = TrajOptDefaultCompositeProfile.computeLongestValidSegmentLength(
 The solver profile holds the SQP parameters (`opt_params`, a
 `BasicTrustRegionSQPParameters`) and the QP solver's `settings`, an
 `OSQPSettings`. A new profile holds trajopt's OSQP defaults
-(`eps_abs=1e-4`, `eps_rel=1e-6`, `max_iter=8192`, polishing and adaptive rho
-on); `OSQPSettings()` on its own holds OSQP's defaults.
+(`eps_abs=1e-4`, `eps_rel=1e-6`, `max_iter=16384`, polishing and adaptive rho
+on). `OSQPSettings()` on its own uses OSQP's defaults, including `max_iter=4000`.
+`settings.max_iter` limits each QP solve. `opt_params.max_iter` limits the outer
+SQP iterations.
 
 ```python
 from tesseract_robotics.motion_planners_trajopt import (

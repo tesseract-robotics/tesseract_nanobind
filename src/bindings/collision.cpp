@@ -489,6 +489,23 @@ NB_MODULE(collision, m) {
         .value("ONE_PER_STEP", tc::CollisionCheckExitType::ONE_PER_STEP)
         .value("ALL", tc::CollisionCheckExitType::ALL);
 
+    // The points refer to the same link frame at two different poses. They
+    // are backend results, so Python never constructs an uninitialized pair.
+    nb::class_<tc::CastSupportPoints>(m, "CastSupportPoints",
+        "Support points at the two ends of a cast. Times are fractions of the enclosing segment.")
+        // A plain Eigen member still exports writable NumPy storage through
+        // def_ro. Const maps retain the snapshot and expose read-only views.
+        .def_prop_ro("start_local", [](const tc::CastSupportPoints& pair) {
+            return Eigen::Map<const Eigen::Vector3d>(pair.start_local.data());
+        }, "Point in the link frame at start_time, in m.")
+        .def_prop_ro("end_local", [](const tc::CastSupportPoints& pair) {
+            return Eigen::Map<const Eigen::Vector3d>(pair.end_local.data());
+        }, "Point in the link frame at end_time, in m.")
+        .def_ro("start_time", &tc::CastSupportPoints::start_time, "Start fraction of the cast interval.")
+        .def_ro("end_time", &tc::CastSupportPoints::end_time, "End fraction of the cast interval.")
+        .def("__eq__", &tc::CastSupportPoints::operator==, TNB_EQ_ATTRS)
+        .attr("__hash__") = nb::none();
+
     // ========== ContactResult ==========
     // Pair fields are std::array<T, 2>: nanobind's array caster raises TypeError on any other length.
     // operator== (types.cpp): almostEqualRelativeAndAbs on the scalars and points, isApprox on
@@ -499,7 +516,7 @@ NB_MODULE(collision, m) {
     // Slot 0 is the first object of the backend's broadphase pair, which the binding cannot fix.
     auto contact_result = nb::class_<tc::ContactResult>(m, "ContactResult",
         "One contact between two links. Entry k of every two-slot field (link_ids, type_id, shape_id,\n"
-        "subshape_id, nearest_points, nearest_points_local, transform, cc_time, cc_type, cc_transform)\n"
+        "subshape_id, nearest_points, nearest_points_local, transform, cc_time, cc_type, cc_transform, cc_supports)\n"
         "describes the same body, link_ids[k]; normal points from link_ids[0] towards link_ids[1].\n\n"
         "Which body is slot 0 is chosen by the contact manager and not alphabetical. FCL takes the\n"
         "ContactResultMap key's first(); elsewhere it can change with insertion order, object names and\n"
@@ -534,6 +551,10 @@ NB_MODULE(collision, m) {
         .def_rw("cc_transform", &tc::ContactResult::cc_transform,
                 "[k]: world end pose of the cast of link_ids[k] (identity when it was not cast). The pose at "
                 "contact interpolates transform[k] and cc_transform[k] at cc_time[k].")
+        // clear() destroys the optional values in place. Copy the pair so
+        // saved supports remain valid after the manager reuses a result.
+        .def_prop_ro("cc_supports", [](const tc::ContactResult& r) { return r.cc_supports; },
+                     "[k]: snapshot of the two cast supports for link_ids[k], or None without a pair.")
         .def_rw("single_contact_point", &tc::ContactResult::single_contact_point,
                 "True when the checker gave one contact point, so nearest_points[0] == nearest_points[1].")
         .def("clear", &tc::ContactResult::clear);

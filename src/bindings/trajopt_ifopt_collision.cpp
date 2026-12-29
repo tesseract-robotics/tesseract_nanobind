@@ -6,6 +6,7 @@
 #include "trajopt_ifopt_bindings.h"
 
 #include <limits>
+#include <optional>
 
 namespace {
 struct NonFiniteCollisionStateError : std::invalid_argument {
@@ -88,6 +89,10 @@ void bind_collision_terms(nb::module_& m) {
         .def_rw("cc_gradients", &tc::GradientResults::cc_gradients)
         .def_rw("error", &tc::GradientResults::error)
         .def_rw("error_with_buffer", &tc::GradientResults::error_with_buffer)
+        .def_ro("contact_index", &tc::GradientResults::contact_index,
+                "For a grouped result, the index in its link pair's original contact vector.")
+        .def("contributes", &tc::GradientResults::contributes, "fixed0"_a, "fixed1"_a,
+             "Whether this contact contributes at a free endpoint.")
         .def("clear", &tc::GradientResults::clear);
 
     nb::class_<tc::LinkMaxError>(m, "LinkMaxError")
@@ -108,6 +113,15 @@ void bind_collision_terms(nb::module_& m) {
         .def_rw("max_error", &tc::GradientResultsSet::max_error)
         .def_rw("results", &tc::GradientResultsSet::results)
         .def("add", &tc::GradientResultsSet::add, "gradient_result"_a)
+        .def("getMaxErrorResult",
+             [](const tc::GradientResultsSet& group, bool fixed0, bool fixed1) -> std::optional<tc::GradientResults> {
+                 // The native pointer is invalidated when the results vector changes.
+                 if (const auto* best = group.getMaxErrorResult(fixed0, fixed1))
+                     return *best;
+                 return std::nullopt;
+             },
+             "fixed0"_a, "fixed1"_a,
+             "Copy the first largest unbuffered error at a free endpoint, or return None if none contributes.")
         .def("getMaxError", &tc::GradientResultsSet::getMaxError)
         .def("getMaxErrorT0", &tc::GradientResultsSet::getMaxErrorT0)
         .def("getMaxErrorT1", &tc::GradientResultsSet::getMaxErrorT1)

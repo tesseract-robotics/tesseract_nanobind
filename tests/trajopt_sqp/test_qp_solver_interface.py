@@ -178,3 +178,28 @@ def test_piqp_rejected_bounds_preserve_row_partition():
     assert solver.solve()
     assert not solver.reusedSetup()
     assert solver.equalityRows() == [0, 1]
+
+
+@pytest.mark.parametrize("solver_type", SOLVERS)
+def test_dimensions_follow_solver_lifetime(solver_type: type[tsqp.QPSolver]) -> None:
+    solver = solver_type()
+    assert (solver.getNumVars(), solver.getNumConstraints()) == (0, 0)
+    assert solver.init(2, 1)
+    assert (solver.getNumVars(), solver.getNumConstraints()) == (2, 1)
+    with pytest.raises(tsqp.QPSizeError):
+        solver.updateGradient(np.zeros(1))
+    assert (solver.getNumVars(), solver.getNumConstraints()) == (2, 1)
+    assert solver.clear()
+    assert (solver.getNumVars(), solver.getNumConstraints()) == (0, 0)
+    assert solver.init(1, 2)
+    assert (solver.getNumVars(), solver.getNumConstraints()) == (1, 2)
+
+
+def test_variable_bounds_are_independent_of_slack_and_returned_by_value() -> None:
+    problem = _convexified_problem()
+    bounds = problem.getVariableBounds()
+    assert len(bounds) == problem.getNumNLPVars() == 2
+    assert problem.getNumQPVars() > len(bounds)
+    assert [(b.getLower(), b.getUpper()) for b in bounds] == [(-1, 1), (-1, 1)]
+    bounds[0].setLower(0.0)
+    assert problem.getVariableBounds()[0].getLower() == -1

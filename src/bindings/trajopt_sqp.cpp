@@ -429,13 +429,35 @@ struct TrustRegionSQPSolverAccess : tsqp::TrustRegionSQPSolver {
     }
 };
 
-// The solvers inside solve(), which releases the GIL and then assigns qp_problem (init()). The
+// Active SQP operations. solve() releases the GIL and then assigns qp_problem (init()). The
 // GC must not read qp_problem meanwhile. Read and written with the GIL held; never freed, as a
 // solve may still be running on a C++ thread at shutdown.
 std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>& solvers_in_solve() {
     static auto* solvers = new std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>;
     return *solvers;
 }
+
+// The owner must keep the same problem and solver throughout an operation.
+// A callback runs on the solving thread and may read the current QP, but it
+// cannot transfer that operation to a different, unguarded solver.
+void require_idle_sqp(const tsqp::TrustRegionSQPSolver& solver) {
+    if (solvers_in_solve().count(&solver) != 0)
+        throw QPSolverBusyError("TrustRegionSQPSolver is active. Reconfigure it between steps.");
+}
+
+class SQPSolverUse {
+public:
+    explicit SQPSolverUse(const tsqp::TrustRegionSQPSolver& solver)
+        : solver_(solver), qp_(*solver.qp_solver) {
+        require_idle_sqp(solver);
+        solvers_in_solve().insert(&solver);
+    }
+    ~SQPSolverUse() { solvers_in_solve().erase(&solver_); }
+
+private:
+    const tsqp::TrustRegionSQPSolver& solver_;
+    QPSolverUse qp_;
+};
 
 int trajopt_qp_problem_traverse(PyObject* self, visitproc visit, void* arg) {
     Py_VISIT(Py_TYPE(self));  // heap type
@@ -697,6 +719,10 @@ NB_MODULE(trajopt_sqp, m) {
              },
              "num_vars"_a, "num_cnts"_a, "Initialize the QP solver")
         .def("clear", [](tsqp::QPSolver& self) { return idle(self).clear(); }, "Clear the QP solver")
+        .def("getNumVars", [](const tsqp::QPSolver& self) { return idle(self).getNumVars(); },
+             "Number of QP variables including slacks. Zero before init() and after clear().")
+        .def("getNumConstraints", [](const tsqp::QPSolver& self) { return idle(self).getNumConstraints(); },
+             "Number of constraint rows passed to init(). Zero before init() and after clear().")
         .def("solve", &solve_without_gil, "Solve the QP. Releases the GIL.")
         .def("getSolution", [](tsqp::QPSolver& self) { return idle(self).getSolution(); },
              "Get the solution vector")
@@ -793,6 +819,8 @@ NB_MODULE(trajopt_sqp, m) {
              "Add a cost term with specified penalty type")
         .def("setup", &tsqp::QPProblem::setup,
              "Setup the QP problem (call after adding all sets)")
+        .def("getVariableBounds", &tsqp::QPProblem::getVariableBounds,
+             "Physical variable bounds in getVariableValues() order, as copies. Excludes QP slack variables.")
         .def("getVariableValues", &tsqp::QPProblem::getVariableValues,
              "Get current optimization variable values")
         .def("setVariables",
@@ -1206,28 +1234,21 @@ NB_MODULE(trajopt_sqp, m) {
              "Construct with a QP solver (e.g., OSQPEigenSolver)")
         .def("init",
              [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {
-                 const QPSolverUse use(*self.qp_solver);
+                 const SQPSolverUse use(self);
                  return self.init(qp_prob);
              },
              "qp_prob"_a,
              "Initialize the solver with a QP problem for incremental solving")
         .def("solve",
              [](tsqp::TrustRegionSQPSolver& self, const std::shared_ptr<tsqp::QPProblem>& qp_prob) {
-                 const QPSolverUse use(*self.qp_solver);
-                 auto& in_solve = solvers_in_solve();
-                 in_solve.insert(&self);
-                 struct Leave {  // after the GIL is back; also when solve raises
-                     std::unordered_multiset<const tsqp::TrustRegionSQPSolver*>& in_solve;
-                     const tsqp::TrustRegionSQPSolver* solver;
-                     ~Leave() { in_solve.erase(in_solve.find(solver)); }
-                 } leave{ in_solve, &self };
+                 const SQPSolverUse use(self);
                  nb::gil_scoped_release release;
                  self.solve(qp_prob);
              },
              "qp_prob"_a, "Run complete SQP optimization")
         .def("stepSQPSolver",
              [](tsqp::TrustRegionSQPSolver& self) {
-                 const QPSolverUse use(*self.qp_solver);
+                 const SQPSolverUse use(self);
                  return self.stepSQPSolver();
              },
              "Run a SINGLE SQP convexification step.\n\n"
@@ -1248,13 +1269,13 @@ NB_MODULE(trajopt_sqp, m) {
              "Increase penalty on constraints when SQP reports convergence but constraints violated")
         .def("runTrustRegionLoop",
              [](tsqp::TrustRegionSQPSolver& self) {
-                 const QPSolverUse use(*self.qp_solver);
+                 const SQPSolverUse use(self);
                  return self.runTrustRegionLoop();
              },
              "Run trust region loop (adjusts box size)")
         .def("solveQPProblem",
              [](tsqp::TrustRegionSQPSolver& self) {
-                 const QPSolverUse use(*self.qp_solver);
+                 const SQPSolverUse use(self);
                  return self.solveQPProblem();
              },
              "Solve current QP problem, store results, call callbacks")
@@ -1274,8 +1295,23 @@ NB_MODULE(trajopt_sqp, m) {
                 "If true, print debug info to console")
         .def_rw("params", &tsqp::TrustRegionSQPSolver::params,
                 "SQP parameters (modify before calling init/solve)")
-        .def_rw("qp_solver", &tsqp::TrustRegionSQPSolver::qp_solver,
-                "The QP solver used internally")
-        .def_rw("qp_problem", &tsqp::TrustRegionSQPSolver::qp_problem,
-                "The current QP problem");
+        .def_prop_rw("qp_solver",
+                     [](const tsqp::TrustRegionSQPSolver& self) { return self.qp_solver; },
+                     [](tsqp::TrustRegionSQPSolver& self, std::shared_ptr<tsqp::QPSolver> solver) {
+                         require_idle_sqp(self);
+                         self.qp_solver = std::move(solver);
+                     },
+                     "The QP solver used internally. Replace only between operations.")
+        .def_prop_rw("qp_problem",
+                     [](const tsqp::TrustRegionSQPSolver& self) {
+                         // solve() assigns qp_problem without the GIL during initialization.
+                         if (solvers_in_solve().count(&self) != 0)
+                             idle(*self.qp_solver);
+                         return self.qp_problem;
+                     },
+                     [](tsqp::TrustRegionSQPSolver& self, std::shared_ptr<tsqp::QPProblem> problem) {
+                         require_idle_sqp(self);
+                         self.qp_problem = std::move(problem);
+                     },
+                     "The current QP problem. Replace only between operations.");
 }

@@ -91,10 +91,35 @@ class CollisionCheckExitType(enum.Enum):
 
     ALL = 2
 
+class CastSupportPoints:
+    """
+    Support points at the two ends of a cast. Times are fractions of the enclosing segment.
+    """
+
+    @property
+    def start_local(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C', writable=False)]:
+        """Point in the link frame at start_time, in m."""
+
+    @property
+    def end_local(self) -> Annotated[NDArray[numpy.float64], dict(shape=(3), order='C', writable=False)]:
+        """Point in the link frame at end_time, in m."""
+
+    @property
+    def start_time(self) -> float:
+        """Start fraction of the cast interval."""
+
+    @property
+    def end_time(self) -> float:
+        """End fraction of the cast interval."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    __hash__: None = None
+
 class ContactResult:
     """
     One contact between two links. Entry k of every two-slot field (link_ids, type_id, shape_id,
-    subshape_id, nearest_points, nearest_points_local, transform, cc_time, cc_type, cc_transform)
+    subshape_id, nearest_points, nearest_points_local, transform, cc_time, cc_type, cc_transform, cc_supports)
     describes the same body, link_ids[k]; normal points from link_ids[0] towards link_ids[1].
 
     Which body is slot 0 is chosen by the contact manager and not alphabetical. FCL takes the
@@ -209,6 +234,12 @@ class ContactResult:
 
     @cc_transform.setter
     def cc_transform(self, arg: Sequence[tesseract_robotics.common.Isometry3d], /) -> None: ...
+
+    @property
+    def cc_supports(self) -> list[CastSupportPoints | None]:
+        """
+        [k]: snapshot of the two cast supports for link_ids[k], or None without a pair.
+        """
 
     @property
     def single_contact_point(self) -> bool:
