@@ -100,8 +100,11 @@ CONSTRAINT_BUFFER_M = 0.005
 COST_MARGIN_M = 0.005
 COST_COEFF = 50
 COST_BUFFER_M = 0.01
-# SQP iteration limit [-] (pick_and_place_example.cpp, solver profile opt_params).
-SOLVER_MAX_ITER = 100
+# The attached-box place phase took 453 QP solves including rejected steps
+# with legacy SCO. Leave room for convergence without changing its tolerances.
+SCO_MAX_ITER = 500
+# The IFOPT port retains the C++ example's SQP budget.
+IFOPT_MAX_ITER = 100
 
 
 JOINT_START = np.array([0.0, 0.0, 0.0, -1.57, 0.0, 0.0, 0.0])
@@ -133,7 +136,7 @@ def create_pick_and_place_profiles(ifopt: bool = False) -> ProfileDictionary:
     Move profile: joint constraint coeff 5, Cartesian constraint coeff 10 on all six axes.
     Composite profile: LVS-discrete collision constraint (margin 0, coeff 10, buffer 5 mm)
     and cost (margin 5 mm, coeff 50, buffer 10 mm), velocity, acceleration and jerk
-    smoothing. Solver: PIQP, max_iter 100.
+    smoothing. PIQP solves each subproblem. SCO allows 500 iterations and IFOPT 100.
     """
     if ifopt:
         namespace = TRAJOPT_IFOPT_DEFAULT_NAMESPACE
@@ -168,7 +171,7 @@ def create_pick_and_place_profiles(ifopt: bool = False) -> ProfileDictionary:
     composite_profile.smooth_jerks = True
     composite_profile.jerk_coeff = np.ones(1)
 
-    solver_profile.opt_params.max_iter = SOLVER_MAX_ITER
+    solver_profile.opt_params.max_iter = IFOPT_MAX_ITER if ifopt else SCO_MAX_ITER
 
     profiles = ProfileDictionary()
     profiles.addProfile(namespace, "CARTESIAN", move_profile)
